@@ -10,10 +10,10 @@
 //     Narrow (only the contenders that stepped in the ring), but confound-free.
 //
 // When they agree, that's the strongest signal available. When they disagree, that's a
-// prompt to look — not an error. Only the one marked "following" is what automation
-// acts on, which is the crowning policy's job (top-bar Follow best).
+// prompt to look — not an error. The ring decides the crown (the Verdict); the duel
+// champion is marked "following" and the rest are evidence, never followed.
 import { useCallback, useEffect, useState } from "react";
-import { Link as RouterLink, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Card from "@mui/material/Card";
@@ -62,7 +62,7 @@ function CrownTile({
   title: string;
   subtitle: string;
   detail?: string;
-  governing: boolean;
+  governing?: boolean;
   muted?: boolean;
   onOpen?: () => void;
   href: string;
@@ -94,11 +94,11 @@ function CrownTile({
               {kind}
             </Typography>
             {governing ? (
-              <Tooltip title="Auto-apply acts on this verdict. Which ranking it follows is chosen in the top-bar Auto-apply popover.">
+              <Tooltip title="Auto-apply acts on this verdict: the overnight ring decides the crown.">
                 <Chip size="small" color="primary" label="following" sx={{ height: 18 }} />
               </Tooltip>
             ) : (
-              <Tooltip title="Recorded and displayed, but Auto-apply isn't acting on it. Change which ranking it follows in the top-bar Auto-apply popover.">
+              <Tooltip title="Evidence: recorded and displayed, but Auto-apply never acts on it. The ring decides the crown.">
                 <Chip size="small" variant="outlined" label="for reference" sx={{ height: 18 }} />
               </Tooltip>
             )}
@@ -178,9 +178,9 @@ export default function TwoCrowns() {
             <Typography variant="h6">Evidence · two ways of naming a winner</Typography>
             <Typography variant="caption" color="text.secondary">
               The all-history average and the head-to-head duels can disagree.{" "}
-              {governing.source === "fused"
-                ? "Auto-apply follows neither alone: it acts on the combined ranking that fits both together."
-                : 'Only the one marked "following" is applied.'}
+              {governing.source === "ring"
+                ? "The overnight ring decides the crown: Auto-apply follows the duel champion, and the rest are evidence."
+                : "The ring has decided nothing yet, so the overall crown stands in."}
             </Typography>
           </Box>
           {agree && (
@@ -196,8 +196,8 @@ export default function TwoCrowns() {
           )}
         </Stack>
 
-        {/* The speed budget passed the policy's choice over: say which crown, by how much,
-            and what Auto-apply follows instead — the trade made visible, not implied. */}
+        {/* The speed budget passed the ring's champion over: say by how much and who holds
+            the crown instead — the trade made visible, not implied. */}
         {governing.speed_budget?.replaced && (
           <Alert severity="warning" variant="outlined" sx={{ mb: 2, py: 0 }}>
             Over the speed budget: {governing.detail}.
@@ -264,7 +264,7 @@ export default function TwoCrowns() {
                     }`
                   : `Verdict expired (older than ${duel.freshness_days}d) — run another duel to renew it`
               }
-              governing={governing.source === "duel"}
+              governing={governing.source === "ring"}
               cost={duel.vs_paper}
               gaps={duel.vs_fastest}
               fastest={data.fastest}
@@ -279,7 +279,7 @@ export default function TwoCrowns() {
               what="Winner of the head-to-head ladder — decided by interleaved same-weather bouts."
               title="No duel yet"
               subtitle="Run a duel to adjudicate the crown head to head."
-              governing={governing.source === "duel"}
+              governing={governing.source === "ring"}
               muted
               href="/duels"
               onOpen={() => navigate("/duels")}
@@ -290,7 +290,7 @@ export default function TwoCrowns() {
             <CrownTile
               icon={<SpeedIcon sx={{ color: "success.main", fontSize: 34 }} />}
               kind="Fastest on paper"
-              what="The mathematical crown: the confident profile with the lowest median FCP × median LCP in raw milliseconds. No perception curve and no weights, so it is not a judgement of how a load feels. Auto-apply follows it only if you choose it."
+              what="The mathematical crown: the confident profile with the lowest median FCP × median LCP in raw milliseconds. No perception curve and no weights, so it is not a judgement of how a load feels. Evidence only: Auto-apply never follows it."
               title={data.math.name || data.math.label || data.math.fingerprint}
               subtitle={`FCP ${fmtNum(data.math.fcp_ms, 0)} ms × LCP ${fmtNum(data.math.lcp_ms, 0)} ms`}
               detail={
@@ -301,7 +301,6 @@ export default function TwoCrowns() {
                     )} × ${fmtNum(data.math.runner_up.lcp_ms, 0)} ms`
                   : `${data.math.iterations} iterations`
               }
-              governing={governing.source === "math"}
               gaps={data.math.vs_fastest}
               fastest={data.fastest}
               href={`/profiles/${encodeURIComponent(data.math.fingerprint)}`}
@@ -322,7 +321,6 @@ export default function TwoCrowns() {
                     )} ms faster FCP · ${data.lcp_first.qualifiers} qualified`
                   : `best LCP and fastest FCP of ${data.lcp_first.qualifiers} qualifying`
               }
-              governing={governing.source === "lcp_first"}
               gaps={data.lcp_first.vs_fastest}
               fastest={data.fastest}
               href={`/profiles/${encodeURIComponent(data.lcp_first.fingerprint)}`}
@@ -343,36 +341,12 @@ export default function TwoCrowns() {
                     )} ms faster LCP · ${data.fcp_first.qualifiers} qualified`
                   : `best FCP and fastest LCP of ${data.fcp_first.qualifiers} qualifying`
               }
-              governing={governing.source === "fcp_first"}
               gaps={data.fcp_first.vs_fastest}
               fastest={data.fastest}
               href={`/profiles/${encodeURIComponent(data.fcp_first.fingerprint)}`}
             />
           )}
         </Stack>
-
-        {governing.source === "fused" && (
-          <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 2 }} flexWrap="wrap" useFlexGap>
-            <Chip size="small" color="primary" label="following · combined ranking" sx={{ height: 20 }} />
-            <Typography variant="caption" color="text.secondary">
-              {data.fused ? (
-                <>
-                  The fit names <b>{data.fused.name || data.fused.label || data.fused.fingerprint.slice(0, 8)}</b>
-                  {" "}(Overall {fmtNum(data.fused.fused, 1)} ± {fmtNum(data.fused.fused_se, 2)}
-                  {data.fused.tied_count ? `, ${data.fused.tied_count} tied` : ""}).{" "}
-                  <FastestGapLine gaps={data.fused.vs_fastest} fastest={data.fastest} />
-                  <PaperCostLine cost={data.fused.vs_paper} />
-                </>
-              ) : (
-                <>The fit names nobody yet, so the pooled crown stands in. </>
-              )}
-              <Link component={RouterLink} to="/overall">
-                See how on the Best profile page
-              </Link>
-              .
-            </Typography>
-          </Stack>
-        )}
 
         {!agree && pooled && duel && (
           <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 2 }}>

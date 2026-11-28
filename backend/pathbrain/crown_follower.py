@@ -459,11 +459,10 @@ def _do_check() -> dict:  # noqa: PLR0912, PLR0915 — one linear decision ladde
     result["crown_label"] = best.get("label")
     changed = best_fp != prev_fp
 
-    # ── Crowning policy: which verdict does the FOLLOWER act on? ────────────────────
+    # ── The Verdict: which profile does the FOLLOWER act on? ────────────────────────
     # The pooled crown above stays the tracked statistic (ledger + churn stats). The
-    # governing target — what an armed follower actually applies — is resolved by the
-    # first-class crowning policy: "pooled" (default) or "duel" (the head-to-head
-    # ladder's fresh champion, pooled fallback). One policy, one write path.
+    # governing target — what an armed follower actually applies — is the Verdict's
+    # crown, which the overnight ring decides (`crowning.resolve`). One write path.
     from . import verdict
 
     with session_scope() as session:

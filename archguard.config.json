@@ -18,6 +18,8 @@
       "id": "crown-judged-by-a-reader",
       "title": "A reader asks a single judge for the crown instead of the Verdict",
       "pattern": "\\boverall_ranking\\.crown\\(|\\blatest_champion\\(|\\bmath_crown\\(|\\blcp_first_crown\\(|\\bfcp_first_crown\\(|\\bleg_first_crown\\(|\\bactive_policy\\(|\\bcurrent_crown\\(",
+      "skipLines": "^\\s*(async\\s+)?def\\s",
+      "_skipLines": "A judge's own definition (def latest_champion in duel.py) is not a reader asking it.",
       "include": [
         "backend/pathbrain/**/*.py"
       ],

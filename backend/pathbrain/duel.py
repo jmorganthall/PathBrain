@@ -25,8 +25,8 @@ steps up until the window closes.
 Two-ledger discipline: duel *runs* flow into the pooled record like any runs; duel
 *verdicts* live beside it as the head-to-head ledger and NEVER enter the pooled score.
 The engine also never writes a winner to the firewall — it always restores the
-pre-duel baseline; acting on the verdict is the crown follower's job under the
-``crown_follow.policy`` crowning policy (see ``crowning.py``).
+pre-duel baseline; acting on the verdict is the crown follower's job, and the ring's
+champion is what it follows (see ``crowning.py``).
 """
 from __future__ import annotations
 
@@ -583,8 +583,10 @@ def _duel_config(session) -> dict:
 
 
 def _crowned_by_ring(session) -> bool:
-    """Whether the current methodology crowns by the ring (`Judgement.crowned_by`), so the
-    crown itself defends and only a ring win moves it."""
+    """Whether the current methodology states that the ring crowns (`Judgement.crowned_by`
+    is ``"ring"``, v21 on), so the crown itself defends and only a ring win moves it. Every
+    methodology crowns by the ring now (`crowning.resolve`); a legacy ``"policy"`` version
+    keeps the matchmaking it was published with (the Overall's #1 or the belt defends)."""
     try:
         from .methodology import current_judgement
 
@@ -1796,18 +1798,15 @@ def _with_ring_rated(session, field: dict) -> dict:
 
 
 def _fused_target(session, cfg: dict | None = None) -> dict | None:
-    """The Overall ranking's open question, when the fused crowning policy is in force:
-    ``overall_ranking.ring_target`` — the fused #1 and the profiles the fit over both
-    records cannot yet separate from it. None under any other policy, in lever mode, or
-    when the fit names nobody; best-effort, so a failed fit never stops a session (the
-    ladder falls back to the belt and the pooled crown, exactly as before)."""
+    """The Overall ranking's open question: ``overall_ranking.ring_target`` — the fused #1
+    and the profiles the fit over both records cannot yet separate from it, which orders the
+    ring's rivals. None in lever mode, or when the fit names nobody; best-effort, so a failed
+    fit never stops a session (the ladder falls back to the belt and the pooled crown)."""
     if cfg is not None and str(cfg.get("contenders") or "ring") == "levers":
         return None
     try:
-        from . import crowning, overall_ranking
+        from . import overall_ranking
 
-        if crowning.active_policy(session) != "fused" and not _crowned_by_ring(session):
-            return None
         return overall_ranking.ring_target(session)
     except Exception:  # noqa: BLE001 — matchmaking must never be why a session fails
         log.warning("Duel: could not read the Overall ranking's ring target", exc_info=True)
@@ -1822,15 +1821,14 @@ def select_incumbent(
     ratings: dict[str, dict] | None = None,
     fused: dict | None | bool = None,
 ) -> tuple[str | None, str]:
-    """Who stands in the ring, and why. **The Overall's #1 defends under the fused policy;
-    otherwise the champion defends — always.**
+    """Who stands in the ring, and why. **The crown defends under a methodology that states
+    the ring crowns; otherwise the Overall's #1, else the champion — always.**
 
-    ``fused`` is the Overall ranking's ring target (`_fused_target`): None reads it here
-    when the policy is fused, ``False`` disables it. When it names a best profile the live
-    environment can be set to, that profile defends — the ring's nights are then spent
-    separating the fused #1 from the profiles the fit cannot tell it from, which is the
-    measurement that moves the Overall where it is undecided. The belt and the ring's #1
-    (below) remain the defender under the pooled and duel policies, and the fallback here.
+    ``fused`` is the Overall ranking's ring target (`_fused_target`): None reads it here,
+    ``False`` disables it. When it names a best profile the live environment can be set to,
+    that profile defends — the ring's nights are then spent separating the fused #1 from
+    the profiles the fit cannot tell it from, which is the measurement that moves the
+    Overall where it is undecided. The belt and the ring's #1 (below) are the fallback.
 
     Under the lineal crown rule (`duel.crown_rule`, the default) that is the holder of the
     title, replayed from the ledger by `lineal_belt`; a title that its holder never had to

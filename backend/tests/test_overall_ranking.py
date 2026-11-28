@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from pathbrain import crowning, overall_ranking as o
+from pathbrain import overall_ranking as o
 from pathbrain.config_store import get_config, save_config
 from pathbrain.database import session_scope
 from pathbrain.models import Duel, DuelStatus
@@ -174,7 +174,7 @@ def test_rounds_fought_under_another_methodology_are_excluded_and_counted():
     assert all(r["b"] != "f" for r in rr["rounds"])
 
 
-# ── End to end: the endpoint and the crowning policy ───────────────────────────────────
+# ── End to end: the endpoint and the evidence ───────────────────────────────────
 
 
 def _ledger(matchups: list[dict]) -> None:
@@ -236,27 +236,20 @@ def test_the_endpoint_ranks_off_the_rollup_and_the_ledger(client):
         _clear_ledger()
 
 
-def test_the_fused_policy_governs_and_falls_back_to_pooled(client):
+def test_the_fused_crown_is_evidence_beside_the_verdict(client):
+    """S20: the fused ranking no longer crowns (the ring does); its #1 rides along as
+    evidence, read through the Verdict."""
+    from pathbrain import verdict
+
     _add("only", 75.0, runs=6, spread=1.0)
-    with session_scope() as s:
-        save_config(s, {"crown_follow": {"policy": "fused"}})
     try:
         with session_scope() as s:
-            assert crowning.active_policy(s) == "fused"
-            out = crowning.resolve(s, pooled_best_fp="pooled-best")
-        assert out["source"] == "fused" and out["fingerprint"] == _fp("only")
-        assert out["fused"]["fused"] == pytest.approx(75.0)
+            v = verdict.with_evidence(s)
+        assert v.policy == "ring"
+        assert v.evidence["fused"]["fingerprint"] == _fp("only")
+        assert v.evidence["fused"]["fused"] == pytest.approx(75.0)
     finally:
-        with session_scope() as s:
-            save_config(s, {"crown_follow": {"policy": "fused"}})
-
-
-def test_the_fused_policy_is_the_shipped_default():
-    from pathbrain.config_store import DEFAULT_CONFIG
-
-    assert crowning.DEFAULT_POLICY == "fused"
-    assert DEFAULT_CONFIG["crown_follow"]["policy"] == "fused"
-    assert crowning.POLICIES[0] == "fused"
+        _clear_ledger()
 
 
 def test_the_slack_is_never_a_human_setting():
@@ -273,9 +266,9 @@ def test_the_slack_is_never_a_human_setting():
 
 
 def test_the_ring_target_is_the_fused_best_and_its_tied_rivals(client):
-    """Under the fused policy the ladder fights the Overall ranking's open question: the
-    fused #1 defends and the profiles the fit cannot yet separate from it are seated
-    first, most ambiguous first. Under the pooled policy nothing changes."""
+    """The ladder fights the Overall ranking's open question: the fused #1 defends (under a
+    methodology that does not state the ring crowns) and the profiles the fit cannot yet
+    separate from it are seated first, most ambiguous first."""
     from pathbrain import duel as duel_mod
 
     _add("top", 70.30, runs=8, spread=2.0)
@@ -284,7 +277,6 @@ def test_the_ring_target_is_the_fused_best_and_its_tied_rivals(client):
     _add("far", 60.0, runs=8, spread=2.0)
     try:
         with session_scope() as s:
-            save_config(s, {"crown_follow": {"policy": "fused"}})
             t = o.ring_target(s)
             assert t["best"] == _fp("top")
             rivals = [r["fingerprint"] for r in t["rivals"]]
@@ -307,17 +299,13 @@ def test_the_ring_target_is_the_fused_best_and_its_tied_rivals(client):
             tiers = {c["fingerprint"]: c["tier"] for c in order}
             assert tiers[_fp("far")] == duel_mod.CROWN_TIER
             assert min(c["tier"] for c in order) == duel_mod.FUSED_RIVAL_TIER
-            # The pooled policy leaves the old matchmaking alone: the target is not read.
-            save_config(s, {"crown_follow": {"policy": "pooled"}})
-            assert duel_mod._fused_target(s, {}) is None
-            fp2, why2 = duel_mod.select_incumbent(s, field, None, {}, ratings={})
+            # With the target disabled, the old matchmaking stands: the pooled crown.
+            fp2, why2 = duel_mod.select_incumbent(s, field, None, {}, ratings={}, fused=False)
             assert fp2 == _fp("far") and "pooled crown defends" in why2
             # Lever sessions never take the target: the campaign's base defends.
-            save_config(s, {"crown_follow": {"policy": "fused"}})
             assert duel_mod._fused_target(s, {"contenders": "levers"}) is None
     finally:
-        with session_scope() as s:
-            save_config(s, {"crown_follow": {"policy": "fused"}})
+        _clear_ledger()
 
 
 # ── R15: fused hygiene ─────────────────────────────────────────────────────────────────

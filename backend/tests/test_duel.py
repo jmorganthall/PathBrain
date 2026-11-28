@@ -292,40 +292,29 @@ def _seed_completed_duel(champion_fp: str, champion_label: str, decisive: bool, 
         )
 
 
-def test_crowning_policy_resolves_duel_champion_with_pooled_fallback(client):
+def test_crowning_resolves_the_ring_champion_and_a_stale_one_moves_nothing(client):
+    """The ring alone decides the crown (S20): a fresh decisive champion is the crown; one
+    older than the freshness window is no answer, so the crown stays where it is (or, on a
+    fresh install, the pooled crown stands in)."""
+    from pathbrain import verdict
     from pathbrain.config_store import save_config
 
     _seed_completed_duel("duelchamp0x", "duel champ", decisive=True)
     with session_scope() as s:
-        save_config(s, {"crown_follow": {"policy": "duel"}})
-    with session_scope() as s:
         out = crowning.resolve(s, pooled_best_fp="pooledbest0")
-        assert out["policy"] == "duel"
-        assert out["source"] == "duel"
-        assert out["fingerprint"] == "duelchamp0x"
+        assert (out["policy"], out["source"], out["fingerprint"]) == ("ring", "ring", "duelchamp0x")
+        assert out["duel_champion"]["fingerprint"] == "duelchamp0x"
 
-    # Pooled policy ignores the champion (but still reports it for the UI).
     with session_scope() as s:
-        save_config(s, {"crown_follow": {"policy": "pooled"}})
-    with session_scope() as s:
-        out = crowning.resolve(s, pooled_best_fp="pooledbest0")
-        assert out["source"] == "pooled" and out["fingerprint"] == "pooledbest0"
-    with session_scope() as s:
-        save_config(s, {"crown_follow": {"policy": crowning.DEFAULT_POLICY}})
-        assert out["duel_champion"] is not None
-
-    # A stale champion (older than rematch_days) falls back to pooled even under "duel".
-    with session_scope() as s:
-        save_config(s, {"crown_follow": {"policy": "duel"}, "duel": {"rematch_days": 7}})
-    with session_scope() as s:
+        save_config(s, {"duel": {"rematch_days": 7}})
         s.query(Duel).delete()
     _seed_completed_duel("oldchamp00x", "old champ", decisive=True, days_ago=30)
     with session_scope() as s:
         out = crowning.resolve(s, pooled_best_fp="pooledbest0")
-        assert out["source"] == "pooled" and out["fingerprint"] == "pooledbest0"
-    # Cleanup: back to the default policy.
+        sitting = verdict.crown_fingerprint(s)
+        assert out["fingerprint"] == (sitting or "pooledbest0")
+        assert out["fingerprint"] != "oldchamp00x"
     with session_scope() as s:
-        save_config(s, {"crown_follow": {"policy": crowning.DEFAULT_POLICY}})
         s.query(Duel).delete()
 
 
@@ -352,15 +341,11 @@ def test_duel_endpoints(client):
     # Status/history are queryable when idle.
     assert "status" in client.get("/api/duel/status").json()
     assert "duels" in client.get("/api/duel/history").json()
-    # Crown-follow surface carries the policy + choices.
+    # Crown-follow surface: the ring's champion, and no crowning policy to pick (S20).
     cf = client.get("/api/settings/crown-follow").json()
-    assert cf["config"]["policy"] in ("fused", "pooled", "duel", "math", "lcp_first")
-    assert set(cf["policies"]) == {"fused", "pooled", "duel", "math", "lcp_first", "fcp_first"}
+    assert "policy" not in cf["config"] and "policies" not in cf
     assert "duel_champion" in cf
-    out = client.post("/api/settings/crown-follow", json={"policy": "duel"}).json()
-    assert out["config"]["policy"] == "duel"
-    assert client.post("/api/settings/crown-follow", json={"policy": "nope"}).status_code == 400
-    client.post("/api/settings/crown-follow", json={"policy": "fused"})
+    assert client.post("/api/settings/crown-follow", json={"policy": "duel"}).status_code == 400
 
 
 # ── The head-to-head league table (the dueling-champions view) ───────────────────────
@@ -705,15 +690,12 @@ def test_crowns_endpoint_shows_both_verdicts(client):
     assert out["duel"]["fresh"] is True
     assert out["agree"] is False  # the two verdicts disagree — that's the point of showing both
 
-    # Under the default (fused) policy the fit governs — or, with no rollup to fit on, the
-    # pooled crown stands in and says so; switching makes the duel govern.
-    assert out["policy"] == "fused" and out["governing"]["source"] in ("fused", "pooled")
-    assert "fused" in out  # the third verdict rides along whatever the policy
-    client.post("/api/settings/crown-follow", json={"policy": "duel"})
-    out = client.get("/api/settings/crowns").json()
-    assert out["governing"]["source"] == "duel"
+    # The ring decides the crown: the champion governs. The other judges ride along as
+    # evidence read through the Verdict, never followed.
+    assert out["policy"] == "ring"
+    assert out["governing"]["source"] == "ring"
     assert out["governing"]["fingerprint"] == "duelwinner"
-    client.post("/api/settings/crown-follow", json={"policy": "fused"})
+    assert {"fused", "math", "lcp_first", "fcp_first"} <= set(out)
 
     with session_scope() as s:
         s.query(Duel).delete()

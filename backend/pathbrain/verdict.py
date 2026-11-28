@@ -7,11 +7,10 @@ of them and draw its own conclusion, so two screens could name two different bes
 Auto-apply could act on a third. The owner's terms: one cohesive system "that follows
 whatever we say we value as being best".
 
-This module is that one place. Today :func:`current` wraps exactly what
-`crowning.resolve` decides (the active policy, the speed budget and its fallback order),
-so this sprint changes no behaviour; it only gives the answer one typed shape and one
-door. Later sprints move the judgement itself behind the door: the methodology states
-the rules, the overnight ring decides the crown, and everything reads it from here.
+This module is that one place: :func:`current` is what `crowning.resolve` decides, and
+the overnight ring alone decides it, under the methodology's rules (S20 deleted the six
+crowning policies and the speed budget's fallback chain). The other judges' crowns are
+evidence (:func:`with_evidence`), shown beside the Verdict and never followed.
 
 Readers take a :class:`Verdict` and never call `crowning.resolve` (or a ranking) to
 decide the crown for themselves; ``tests/test_archguard_chain.py`` keeps it that way.
@@ -22,12 +21,15 @@ from typing import Any
 
 from .domain.verdict import EVIDENCE_KEYS, CrownRead, Verdict
 
-__all__ = ["EVIDENCE_KEYS", "CrownRead", "Verdict", "crown", "crown_fingerprint", "current", "history", "now", "record"]
+__all__ = [
+    "EVIDENCE_KEYS", "CrownRead", "Verdict", "crown", "crown_fingerprint", "current", "history", "now",
+    "record", "with_evidence",
+]
 
 
 def current(session, pooled_best_fp: str | None) -> Verdict:
-    """The verdict now. ``pooled_best_fp`` is the pooled crown, which every policy falls
-    back to when its own judge names nobody."""
+    """The verdict now. ``pooled_best_fp`` is the pooled crown, which stands in only on a
+    fresh install before the ring has decided anything."""
     from . import crowning
 
     return Verdict.from_resolution(crowning.resolve(session, pooled_best_fp))
@@ -40,6 +42,21 @@ def now(session) -> Verdict:
 
     pooled = crown_follower.current_crown(session)
     return current(session, (pooled or {}).get("fingerprint"))
+
+
+def with_evidence(session) -> Verdict:
+    """The verdict now (`now`), carrying the other judges' crowns as ``evidence``
+    (`crowning.evidence`: pooled, fused, math, LCP first, FCP first) for a view that shows
+    them beside it. They are read, never followed: the crown is the ring's."""
+    from dataclasses import replace
+    from types import MappingProxyType
+
+    from . import crowning
+
+    seen = crowning.evidence(session)
+    pooled = seen["pooled"] if isinstance(seen["pooled"], dict) else None
+    v = current(session, pooled["fingerprint"] if pooled and "fingerprint" in pooled else None)
+    return replace(v, evidence=MappingProxyType({**v.evidence, **seen}))
 
 
 def crown(session) -> CrownRead | None:

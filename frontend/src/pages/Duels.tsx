@@ -8,8 +8,8 @@
 // table of W–L–D records, a head-to-head grid, and the match tape of every verdict with
 // the sequential test that ended it.
 //
-// The duel never writes the firewall. Acting on a verdict is the crowning policy's job
-// (top-bar "Follow best" → Crowning policy = Duel champion), surfaced here as a banner.
+// The duel never writes the firewall. The ring's champion is the crown, and keeping the
+// firewall on it is Auto-apply's job (top-bar "Follow best"), surfaced here as a banner.
 import FastestGapLine from "../components/FastestGapLine";
 import { useFastestGaps } from "../hooks/useFastestGaps";
 import type { ReactNode } from "react";
@@ -80,7 +80,6 @@ import type {
   Job,
   PortableStandings,
   DecidabilityReport,
-  CrowningPolicy,
 } from "../api/types";
 import { Countdown, JobProgressBar, useSmoothProgress } from "../components/JobStatus";
 import { fmtDateTime, fmtNum } from "../utils/format";
@@ -1759,7 +1758,6 @@ export default function Duels() {
   const [table, setTable] = useState<DuelStandings | null>(null);
   const [crowns, setCrowns] = useState<CrownsOut | null>(null);
   const [ledger, setLedger] = useState<DuelSession[]>([]);
-  const [policy, setPolicy] = useState<CrowningPolicy | null>(null);
   const [liveFp, setLiveFp] = useState<string | null>(null);
   const [health, setHealth] = useState<DuelHealth | null>(null);
   const [dismissing, setDismissing] = useState(false);
@@ -1929,7 +1927,6 @@ export default function Duels() {
     api
       .crownFollow()
       .then((cf) => {
-        setPolicy(cf.config.policy);
         // Which profile the firewall is actually on right now. The standings are a table
         // of records; without this there is nothing on the page saying which of them you
         // are currently running, which is the first thing you want to know.
@@ -2357,20 +2354,9 @@ export default function Duels() {
               </Box>
             </Stack>
             <Stack spacing={0.5} alignItems={{ xs: "flex-start", sm: "flex-end" }}>
-              <Chip
-                size="small"
-                color={policy === "duel" ? "warning" : "default"}
-                variant={policy === "duel" ? "filled" : "outlined"}
-                label={
-                  policy === "duel"
-                    ? "Auto-apply follows the duel champion"
-                    : "Auto-apply follows the Overall ranking"
-                }
-              />
+              <Chip size="small" color="warning" variant="filled" label="The ring decides the crown" />
               <Typography variant="caption" color="text.secondary">
-                {policy === "duel"
-                  ? "The firewall is kept on the champion when Auto-apply is on."
-                  : "Recorded only. Change which ranking Auto-apply follows from the top bar."}
+                The firewall is kept on the crown when Auto-apply is on.
               </Typography>
               {table && (
                 <Typography variant="caption" color="text.secondary">

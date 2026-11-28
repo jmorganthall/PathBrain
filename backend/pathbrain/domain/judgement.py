@@ -19,8 +19,11 @@ from dataclasses import dataclass
 #: version that states none) the settings and code constants that decided it before.
 SOURCES = ("methodology", "settings")
 
-#: Who names the crown. ``ring``: only a head-to-head match in the overnight ring moves it
-#: (v21 on). ``policy``: the Auto-apply card's crown policy picks it (v20 and earlier).
+#: Who names the crown, as the version was published. ``ring``: only a head-to-head match in
+#: the overnight ring moves it (v21 on). ``policy``: legacy (v20 and earlier, when the
+#: Auto-apply card's crowning policy picked it). The policies are gone (S20), so a ``policy``
+#: judgement now crowns by the ring as well (`crowning.resolve`); the value is kept because
+#: published versions are frozen and their judgement is read as it was published.
 CROWNED_BY = ("ring", "policy")
 
 #: What the speed budget is judged on. ``ring``: paired head-to-head milliseconds from
@@ -64,7 +67,8 @@ class Judgement:
     * ``version`` — the methodology version this judgement belongs to.
     * ``source`` — ``"methodology"`` when the version states a ``judgement`` block,
       ``"settings"`` when it states none and the settings and constants stand in.
-    * ``crowned_by`` — ``"ring"`` or ``"policy"`` (`CROWNED_BY`).
+    * ``crowned_by`` — ``"ring"`` or the legacy ``"policy"`` (`CROWNED_BY`); both crown by
+      the ring today.
     * ``ring_crown_rule`` — how the ring names its champion (``lineal`` / ``rating`` /
       ``floor``, `duel.CROWN_RULES`).
     * ``ring_min_margin`` — Overall points a ring match's median pair delta must clear for a

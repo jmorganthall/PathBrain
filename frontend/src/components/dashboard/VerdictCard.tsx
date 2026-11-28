@@ -20,7 +20,7 @@
 //     leaders is worth a fraction of one. Without that, the ranking looks like the
 //     important question when it is the small one.
 //   • **It never offers a firewall change.** It says what to run and whether you are
-//     running it; applying is the crowning policy's decision and lives behind the profile.
+//     running it; applying is Auto-apply's job, on the ring's crown, and lives behind the profile.
 //
 // The answer is the FUSED ranking (`GET /overall`, the Overall page): the pooled record
 // and the ring fitted together, so the card and the page can never name different

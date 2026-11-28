@@ -411,12 +411,12 @@ def test_api_status_config_and_toggle(client):
     assert res.status_code == 200
     body = res.json()
     assert body["config"]["judgement"]["source"] == "settings"  # v17 states no judgement block
-    assert {k: v for k, v in body["config"].items() if k != "judgement"} == {"enabled": False, "interval_minutes": 360.0, "policy": "fused", "lcp_band_pct": 10.0, "fcp_band_pct": 10.0, "speed_budget": {"enabled": True, "lcp_pct": 20.0, "fcp_pct": 25.0}}
+    assert {k: v for k, v in body["config"].items() if k != "judgement"} == {"enabled": False, "interval_minutes": 360.0, "lcp_band_pct": 10.0, "fcp_band_pct": 10.0, "speed_budget": {"enabled": True, "lcp_pct": 20.0, "fcp_pct": 25.0}}
     assert "stats" in body and "events" in body and "status" in body
 
     res = client.post("/api/settings/crown-follow", json={"enabled": True, "interval_minutes": 10})
     assert res.status_code == 200
-    assert res.json()["config"] == {"enabled": True, "interval_minutes": 10.0, "policy": "fused", "lcp_band_pct": 10.0, "fcp_band_pct": 10.0, "speed_budget": {"enabled": True, "lcp_pct": 20.0, "fcp_pct": 25.0}}
+    assert res.json()["config"] == {"enabled": True, "interval_minutes": 10.0, "lcp_band_pct": 10.0, "fcp_band_pct": 10.0, "speed_budget": {"enabled": True, "lcp_pct": 20.0, "fcp_pct": 25.0}}
     assert client.get("/api/settings/crown-follow").json()["config"]["enabled"] is True
 
     assert client.post("/api/settings/crown-follow", json={}).status_code == 400
@@ -460,19 +460,17 @@ def test_the_follow_best_popover_reads_in_call_signs_not_settings_summaries(clie
     assert event["label"] == summary
 
 
-# ── The crowning policy: which verdict the follower actually writes ──────────────────
+# ── The Verdict: which profile the follower actually writes ──────────────────────────
 
 
-def _duel_champion_policy(monkeypatch, champion_fp: str | None, *, decisive: bool = True):
-    """Arm `crown_follow.policy = "duel"` with a stubbed ladder champion."""
+def _ring_champion(monkeypatch, champion_fp: str | None, *, decisive: bool = True):
+    """A stubbed ring champion: the ring alone decides the crown (S20)."""
     from pathbrain import duel as duel_mod
 
-    with session_scope() as session:
-        save_config(session, {"crown_follow": {"policy": "duel"}})
     monkeypatch.setattr(
         duel_mod,
         "latest_champion",
-        lambda session, max_age_days: (
+        lambda session, max_age_days, rule=None: (
             None
             if champion_fp is None
             else {
@@ -486,15 +484,13 @@ def _duel_champion_policy(monkeypatch, champion_fp: str | None, *, decisive: boo
             }
         ),
     )
+    monkeypatch.setattr(duel_mod, "ring_order", lambda session: [champion_fp] if champion_fp else [])
 
 
-def test_under_the_duel_policy_the_follower_writes_the_CHAMPION_not_the_pooled_crown(
-    monkeypatch,
-):
-    """The policy selects, the follower applies — so "duel" must write the champion.
+def test_the_follower_writes_the_RING_CHAMPION_not_the_pooled_crown(monkeypatch):
+    """The ring decides, the follower applies — so it must write the champion.
 
-    This is the contract the whole crowning module exists for and nothing pinned it. The
-    pooled crown stays the tracked statistic (it is what the churn ledger counts), which
+    The pooled crown stays the tracked statistic (it is what the churn ledger counts), which
     is exactly why it is easy to write the wrong one.
     """
     live = _live_norm()
@@ -508,13 +504,13 @@ def test_under_the_duel_policy_the_follower_writes_the_CHAMPION_not_the_pooled_c
             _profile(pooled, overall=95.0), _profile(champion, overall=80.0), best=pooled_fp
         ),
     )
-    _duel_champion_policy(monkeypatch, champion_fp)
+    _ring_champion(monkeypatch, champion_fp)
     _enable()
 
     result = crown_follower.check()
 
-    assert result["policy"] == "duel"
-    assert result["governing_source"] == "duel"
+    assert result["policy"] == "ring"
+    assert result["governing_source"] == "ring"
     assert result["governing_fingerprint"] == champion_fp
     # The pooled crown is still tracked and reported — it is just not what was written.
     assert result["crown_fingerprint"] == pooled_fp
@@ -523,30 +519,12 @@ def test_under_the_duel_policy_the_follower_writes_the_CHAMPION_not_the_pooled_c
     assert fingerprint(_live_norm()) != pooled_fp
 
 
-def test_the_duel_policy_falls_back_to_pooled_and_says_so(monkeypatch):
-    """No fresh decisive champion → the pooled crown governs, and `governing_source`
-    reports "pooled" rather than claiming a duel verdict it doesn't have."""
-    pooled = _off_crown_target(3000)
-    pooled_fp = fingerprint(pooled)
-    monkeypatch.setattr(
-        crown_follower, "_compute_field", lambda s: _field_for(_profile(pooled), best=pooled_fp)
-    )
-    _duel_champion_policy(monkeypatch, None)
-    _enable()
-
-    result = crown_follower.check()
-    assert result["policy"] == "duel"
-    assert result["governing_source"] == "pooled"
-    assert result["governing_fingerprint"] == pooled_fp
-    assert result["applied"] is True
-
-
 def test_a_champion_missing_from_the_field_falls_back_HONESTLY(monkeypatch):
     """The champion has no row in the field (thin, or quarantined by a methodology change),
     so the follower falls back to the pooled crown — and must SAY pooled.
 
     It used to keep `governing_source: "duel"` while writing the pooled profile, which is
-    the worst of both: the firewall goes somewhere the policy didn't choose and the status
+    the worst of both: the firewall goes somewhere the ring didn't choose and the status
     reports the choice it didn't make.
     """
     pooled = _off_crown_target(3000)
@@ -554,7 +532,7 @@ def test_a_champion_missing_from_the_field_falls_back_HONESTLY(monkeypatch):
     monkeypatch.setattr(
         crown_follower, "_compute_field", lambda s: _field_for(_profile(pooled), best=pooled_fp)
     )
-    _duel_champion_policy(monkeypatch, "achampionnotinthefield")
+    _ring_champion(monkeypatch, "achampionnotinthefield")
     _enable()
 
     result = crown_follower.check()
@@ -568,8 +546,7 @@ def test_a_crown_change_row_is_only_marked_applied_when_THAT_crown_was_written(
 ):
     """The `applied` flag on a crown-change row must mean "this profile was written".
 
-    Under the duel policy the change row records the POOLED crown while the follower
-    writes the champion, so copying `applied` onto it made the popover read
+    The change row records the POOLED crown while the follower writes the ring's champion, so copying `applied` onto it made the popover read
     "Voyaging Echo → Eternal Emu · applied" for a profile that never touched the firewall.
     """
     live = _live_norm()
@@ -583,7 +560,7 @@ def test_a_crown_change_row_is_only_marked_applied_when_THAT_crown_was_written(
             _profile(pooled_a), _profile(champion), best=fingerprint(pooled_a)
         ),
     )
-    _duel_champion_policy(monkeypatch, champion_fp)
+    _ring_champion(monkeypatch, champion_fp)
     _enable()
     crown_follower.check()  # first observation: marks tracking start
 
@@ -609,7 +586,7 @@ def test_a_pooled_crown_change_is_not_marked_applied_when_the_champion_was_writt
 ):
     """The reported symptom, end to end.
 
-    Under `policy="duel"` the popover's crown-change list read *"Voyaging Echo → Eternal
+    The popover's crown-change list read *"Voyaging Echo → Eternal
     Emu · applied"* while the profile actually on the firewall was the duel champion. The
     pooled crown changed (tracking is always on) and the follower wrote the champion in the
     same check, so the `applied` flag landed on a row naming a profile it never wrote.
@@ -618,7 +595,7 @@ def test_a_pooled_crown_change_is_not_marked_applied_when_the_champion_was_writt
     champion = _off_crown_target(2000)
     pooled_a, pooled_b = _off_crown_target(3000), _off_crown_target(4000)
     champion_fp = fingerprint(champion)
-    _duel_champion_policy(monkeypatch, champion_fp)
+    _ring_champion(monkeypatch, champion_fp)
 
     monkeypatch.setattr(
         crown_follower,
@@ -646,7 +623,7 @@ def test_a_pooled_crown_change_is_not_marked_applied_when_the_champion_was_writt
     change = _events("change")[-1]
     assert change.fingerprint == fingerprint(pooled_b)
     assert change.applied is False, "the pooled crown was not what got written"
-    assert "followed the duel crown instead" in (change.detail or "")
+    assert "followed the ring crown instead" in (change.detail or "")
     # …and the write is recorded on its own row, naming what actually landed.
     apply_row = _events("apply")[-1]
     assert apply_row.fingerprint == champion_fp and apply_row.applied is True
@@ -755,8 +732,8 @@ def test_crown_grades_are_identical_whether_the_json_is_read_in_sql_or_in_python
 
 
 def test_a_firewall_on_a_different_governing_crown_is_not_cached_as_on_the_pooled_crown():
-    """Under the fused policy the follower can hold the firewall on a profile that is not
-    the pooled crown. Caching that profile's fingerprint as "the crown, live" made every
+    """The follower can hold the firewall on a profile that is not the pooled crown (the
+    ring's champion). Caching that profile's fingerprint as "the crown, live" made every
     monitoring run on it look like a run on the crown and escalate to a full field pass
     after every run. Only a firewall on the pooled crown itself is cached as on it."""
     from pathbrain import crown_follower as cf
@@ -825,180 +802,13 @@ def test_the_follower_holds_while_a_regrade_is_running(monkeypatch):
     assert len(_events("change")) == 1
 
 
-def _math_policy(monkeypatch, math_fp: str | None):
-    """Arm `crown_follow.policy = "math"` with a stubbed fastest-on-paper reading."""
-    from pathbrain import pooled_field
-
-    with session_scope() as session:
-        save_config(session, {"crown_follow": {"policy": "math"}})
-    monkeypatch.setattr(
-        pooled_field,
-        "math_crown",
-        lambda session, version, min_iterations: (
-            None
-            if math_fp is None
-            else {
-                "fingerprint": math_fp, "name": None, "label": "fast", "kind": "math",
-                "fcp_ms": 300.0, "lcp_ms": 650.0, "product": 195000.0, "iterations": 40,
-                "runner_up": None, "profiles": 3,
-            }
-        ),
-    )
-
-
-def test_under_the_math_policy_the_follower_writes_the_fastest_on_paper(monkeypatch):
-    """"Fastest on paper" is a crowning policy: chosen, it is what the follower writes —
-    not the pooled crown, which stays the tracked statistic."""
-    fast = _off_crown_target(2000)
-    pooled = _off_crown_target(3000)
-    fast_fp, pooled_fp = fingerprint(fast), fingerprint(pooled)
-    monkeypatch.setattr(
-        crown_follower,
-        "_compute_field",
-        lambda s: _field_for(_profile(pooled, overall=95.0), _profile(fast, overall=80.0), best=pooled_fp),
-    )
-    _math_policy(monkeypatch, fast_fp)
-    _enable()
+def test_the_leg_first_bands_are_settable_evidence_settings(client):
+    """The LCP-first and FCP-first crowns are evidence beside the Verdict (S20: no longer
+    crowning policies); their bands stay settings, validated on the way in."""
     try:
-        result = crown_follower.check()
-        assert result["policy"] == "math"
-        assert result["governing_source"] == "math"
-        assert result["governing_fingerprint"] == fast_fp
-        assert result["crown_fingerprint"] == pooled_fp
-        assert result["applied"] is True
-        assert result["live_fingerprint"] == fast_fp
-        assert "FCP 300 ms × LCP 650 ms" in result["governing_detail"]
-    finally:
-        with session_scope() as session:
-            save_config(session, {"crown_follow": {"policy": "fused"}})
-
-
-def test_the_math_policy_falls_back_to_pooled_and_says_so(monkeypatch):
-    pooled = _off_crown_target(3000)
-    pooled_fp = fingerprint(pooled)
-    monkeypatch.setattr(
-        crown_follower, "_compute_field", lambda s: _field_for(_profile(pooled), best=pooled_fp)
-    )
-    _math_policy(monkeypatch, None)
-    _enable()
-    try:
-        result = crown_follower.check()
-        assert result["policy"] == "math"
-        assert result["governing_source"] == "pooled"
-        assert result["governing_fingerprint"] == pooled_fp
-        assert "FCP and LCP" in result["governing_detail"]
-    finally:
-        with session_scope() as session:
-            save_config(session, {"crown_follow": {"policy": "fused"}})
-
-
-def test_the_math_policy_is_selectable_but_never_the_default(client):
-    from pathbrain import crowning
-
-    assert "math" in crowning.POLICIES and crowning.DEFAULT_POLICY == "fused"
-    try:
-        r = client.post("/api/settings/crown-follow", json={"policy": "math"})
+        r = client.post("/api/settings/crown-follow", json={"lcp_band_pct": 8})
         assert r.status_code == 200, r.text
-        assert client.get("/api/settings/crown-follow").json()["config"]["policy"] == "math"
-    finally:
-        client.post("/api/settings/crown-follow", json={"policy": "fused"})
-
-
-def test_under_the_lcp_first_policy_the_follower_writes_the_lcp_first_crown(monkeypatch):
-    """"LCP first" is a crowning policy: chosen, it is what the follower writes, and the
-    detail says the trade in numbers."""
-    from pathbrain import pooled_field
-
-    fast = _off_crown_target(2000)
-    pooled = _off_crown_target(3000)
-    fast_fp, pooled_fp = fingerprint(fast), fingerprint(pooled)
-    monkeypatch.setattr(
-        crown_follower,
-        "_compute_field",
-        lambda s: _field_for(_profile(pooled, overall=95.0), _profile(fast, overall=80.0), best=pooled_fp),
-    )
-    seen: dict = {}
-
-    def _stub(session, version, min_iterations, band_pct=10.0):
-        seen["band"] = band_pct
-        return {
-            "fingerprint": fast_fp, "name": None, "label": "fast", "kind": "lcp_first",
-            "fcp_ms": 280.0, "lcp_ms": 650.0, "iterations": 40, "band_pct": band_pct,
-            "lcp_limit_ms": 660.0, "lcp_behind_pct": 8.3, "fcp_gain_ms": 60.0,
-            "best_lcp": {"fingerprint": pooled_fp, "name": None, "label": "p",
-                         "lcp_ms": 600.0, "fcp_ms": 340.0, "iterations": 40},
-            "qualifiers": 3, "profiles": 4, "qualifying": [],
-        }
-
-    monkeypatch.setattr(pooled_field, "lcp_first_crown", _stub)
-    with session_scope() as session:
-        save_config(session, {"crown_follow": {"policy": "lcp_first", "lcp_band_pct": 12}})
-    _enable()
-    try:
-        result = crown_follower.check()
-        assert result["policy"] == "lcp_first"
-        assert result["governing_source"] == "lcp_first"
-        assert result["governing_fingerprint"] == fast_fp
-        assert result["applied"] is True
-        assert seen["band"] == 12.0
-        assert "LCP 650 ms (best 600, within 12%)" in result["governing_detail"]
-    finally:
-        with session_scope() as session:
-            save_config(session, {"crown_follow": {"policy": "fused", "lcp_band_pct": 10}})
-
-
-def test_the_lcp_first_policy_and_band_are_settable_but_not_the_default(client):
-    from pathbrain import crowning
-
-    assert "lcp_first" in crowning.POLICIES and crowning.DEFAULT_POLICY == "fused"
-    try:
-        r = client.post("/api/settings/crown-follow", json={"policy": "lcp_first", "lcp_band_pct": 8})
-        assert r.status_code == 200, r.text
-        cfg = client.get("/api/settings/crown-follow").json()["config"]
-        assert cfg["policy"] == "lcp_first" and cfg["lcp_band_pct"] == 8.0
+        assert client.get("/api/settings/crown-follow").json()["config"]["lcp_band_pct"] == 8.0
         assert client.post("/api/settings/crown-follow", json={"lcp_band_pct": 80}).status_code == 400
     finally:
-        client.post("/api/settings/crown-follow", json={"policy": "fused", "lcp_band_pct": 10})
-
-
-def test_under_the_fcp_first_policy_the_follower_writes_the_fcp_first_crown(monkeypatch):
-    """"FCP first" is the mirror policy: chosen, it is what the follower writes, read through
-    its own band, and the detail states the trade in numbers."""
-    from pathbrain import pooled_field
-
-    fast = _off_crown_target(2000)
-    pooled = _off_crown_target(3000)
-    fast_fp, pooled_fp = fingerprint(fast), fingerprint(pooled)
-    monkeypatch.setattr(
-        crown_follower,
-        "_compute_field",
-        lambda s: _field_for(_profile(pooled, overall=95.0), _profile(fast, overall=80.0), best=pooled_fp),
-    )
-    seen: dict = {}
-
-    def _stub(session, version, min_iterations, band_pct=10.0):
-        seen["band"] = band_pct
-        return {
-            "fingerprint": fast_fp, "name": None, "label": "fast", "kind": "fcp_first",
-            "lead": "fcp", "then": "lcp",
-            "fcp_ms": 320.0, "lcp_ms": 600.0, "iterations": 40, "band_pct": band_pct,
-            "fcp_limit_ms": 330.0, "fcp_behind_pct": 6.7, "lcp_gain_ms": 100.0,
-            "best_fcp": {"fingerprint": pooled_fp, "name": None, "label": "p",
-                         "lcp_ms": 700.0, "fcp_ms": 300.0, "iterations": 40},
-            "qualifiers": 3, "profiles": 4, "qualifying": [],
-        }
-
-    monkeypatch.setattr(pooled_field, "fcp_first_crown", _stub)
-    with session_scope() as session:
-        save_config(session, {"crown_follow": {"policy": "fcp_first", "fcp_band_pct": 15}})
-    _enable()
-    try:
-        result = crown_follower.check()
-        assert result["governing_source"] == "fcp_first"
-        assert result["governing_fingerprint"] == fast_fp
-        assert result["applied"] is True
-        assert seen["band"] == 15.0
-        assert "FCP 320 ms (best 300, within 15%)" in result["governing_detail"]
-    finally:
-        with session_scope() as session:
-            save_config(session, {"crown_follow": {"policy": "fused", "fcp_band_pct": 10}})
+        client.post("/api/settings/crown-follow", json={"lcp_band_pct": 10})

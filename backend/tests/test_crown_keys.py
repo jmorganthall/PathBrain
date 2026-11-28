@@ -93,13 +93,15 @@ def test_leg_first_takes_its_legs_from_the_crown_and_only_the_lead_from_policy()
     assert pooled_field._leg_first(policies, ("fcp", "lcp", "ttfb")) == {}
 
 
-def test_crowning_falls_back_to_the_pooled_crown_when_a_policy_has_no_legs(monkeypatch):
+def test_a_leg_first_crown_with_no_legs_is_absent_evidence_never_an_error(monkeypatch):
+    """The leg-first crowns are evidence beside the Verdict (S20). When the current crown
+    has no leg pair to lead with, that evidence is absent (None), and the rest still reads."""
     from pathbrain import crowning, pooled_field
 
     from pathbrain.database import session_scope
 
     monkeypatch.setattr(pooled_field, "LEG_FIRST", {})
     with session_scope() as s:
-        out = crowning._resolve_policy(s, "pooled-best", "lcp_first")
-    assert out["source"] == "pooled" and out["fingerprint"] == "pooled-best"
-    assert out["lcp_first"] is None
+        out = crowning.evidence(s)
+    assert out["lcp_first"] is None and out["fcp_first"] is None
+    assert set(out) == set(crowning.EVIDENCE_JUDGES)
