@@ -1,14 +1,14 @@
 {
   "crown-resolved-outside-verdict": 0,
-  "crown-judged-by-a-reader": 10,
+  "crown-judged-by-a-reader": 0,
   "crown-promoted-outside-auto-apply": 27,
   "frontend-crown-outside-verdict": 15,
   "shape-outside-domain": 50,
-  "bare-dict-return": 757,
+  "bare-dict-return": 752,
   "escape-hatch": 7,
   "untyped-json-column": 68,
   "nullable-without-meaning": 184,
   "runtime-ddl": 7,
-  "defensive-read": 3582,
+  "defensive-read": 3551,
   "untyped-frontend": 0
 }

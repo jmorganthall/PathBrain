@@ -1827,7 +1827,11 @@ export type AiStreamEvent =
 
 // ── Crown follower ("Follow best") ─────────────────────────────────────────────────
 
-export type CrowningPolicy = "fused" | "pooled" | "duel" | "math" | "lcp_first" | "fcp_first";
+// What named a Verdict's crown: "ring" (every methodology, S20), or "pooled" on a fresh
+// install before the ring has decided anything. Older checks and Verdict rows may name a
+// crowning policy that has since been removed ("fused", "duel", "math", "lcp_first",
+// "fcp_first"), so the field stays a string.
+export type CrownSource = "ring" | "pooled" | string;
 
 // One crown against the field's fastest median FCP and fastest median LCP, leg by leg
 // (`pooled_field.leg_gaps`). Positive delta = slower. `clear` = the gap is past twice the
@@ -1895,18 +1899,13 @@ export interface FastestLegs {
 export interface CrownFollowConfig {
   enabled: boolean;
   interval_minutes: number;
-  // The first-class CROWNING POLICY: which verdict the follower acts on.
-  // "fused" = the one ranking fitted over both records (the Overall page, the default);
-  // "pooled" = the all-time Overall argmax; "duel" = the duel ladder's fresh champion
-  // (pooled fallback when no decisive fresh verdict exists).
-  policy: CrowningPolicy;
   // The LCP-first crown's band: a profile qualifies within this many percent of the best LCP.
   lcp_band_pct?: number;
   // The FCP-first crown's band: a profile qualifies within this many percent of the best FCP.
   fcp_band_pct?: number;
   speed_budget?: SpeedBudget;
-  // Who decides the crown under the current methodology. source "methodology": the
-  // version states every number, so the policy and budget above do not crown.
+  // Who decides the crown under the current methodology: the ring, always. source
+  // "methodology": the version states every number, so the budget above does not crown.
   judgement?: CrownJudgement;
 }
 
@@ -1924,7 +1923,7 @@ export interface CrownJudgement {
   allow_unshaped_crown: boolean;
 }
 
-// The duel ladder's latest fresh champion (crowning candidate under policy "duel").
+// The ring's latest fresh champion: the profile the Verdict crowns by.
 export interface DuelChampion {
   fingerprint: string;
   label: string | null;
@@ -1950,12 +1949,12 @@ export interface CrownCheckResult {
   // view leads with the name and keeps the summary as the detail.
   crown_name?: string | null;
   crown_changed: boolean;
-  // The crowning-policy resolution this check acted on.
-  policy?: CrowningPolicy;
+  // The Verdict this check acted on: "ring" (older checks name a removed crowning policy).
+  policy?: string;
   governing_fingerprint?: string | null;
   governing_label?: string | null;
   governing_name?: string | null;
-  governing_source?: "fused" | "pooled" | "duel" | "math" | "lcp_first" | "fcp_first" | "ring";
+  governing_source?: CrownSource;
   governing_detail?: string;
   duel_champion?: DuelChampion | null;
   live_fingerprint: string | null;
@@ -2041,9 +2040,7 @@ export interface CrownEventOut {
 
 export interface CrownFollowStatus {
   config: CrownFollowConfig;
-  // The selectable crowning policies + the duel ladder's latest fresh champion (or null),
-  // so the popover can show both verdicts side by side whatever the active policy.
-  policies: CrowningPolicy[];
+  // The ring's latest fresh champion (or null), as the Verdict read it.
   duel_champion: DuelChampion | null;
   status: { last_check_at: string | null; last_result: CrownCheckResult | null };
   stats: CrownFollowStats;
@@ -2178,7 +2175,8 @@ export interface CrownsOut {
   lcp_first?: LcpFirstCrown | null;
   fcp_first?: FcpFirstCrown | null;
   fastest?: FastestLegs | null;
-  policy: CrowningPolicy;
+  // "ring": the ring decides the crown.
+  policy: string;
   pooled: PooledCrown | null;
   duel: DuelCrown | null;
   // The fused verdict (the Overall page's crown), whatever the policy.
@@ -2187,7 +2185,7 @@ export interface CrownsOut {
   // sit on the one scale they share. Null until both have a live Overall.
   overall_delta?: number | null;
   governing: {
-    source: "fused" | "pooled" | "duel" | "math" | "lcp_first" | "fcp_first";
+    source: CrownSource;
     fingerprint: string | null;
     detail: string;
     speed_budget?: SpeedBudgetCheck | null;

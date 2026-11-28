@@ -112,7 +112,6 @@ import type {
   LeverCampaignStatus,
   DecidabilityReport,
   OverallOut,
-  CrowningPolicy,
 } from "./types";
 
 // Minutes to add to UTC to reach the viewer's local time. getTimezoneOffset()
@@ -563,7 +562,6 @@ export const api = {
   crownFollowUpdate: (body: {
     enabled?: boolean;
     interval_minutes?: number;
-    policy?: CrowningPolicy;
     lcp_band_pct?: number;
     fcp_band_pct?: number;
     speed_budget?: Partial<SpeedBudget>;

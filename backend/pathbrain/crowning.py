@@ -1,19 +1,17 @@
-"""The CROWNING POLICY — the one first-class authority on "which verdict governs".
+"""THE CROWN RESOLVER: the overnight ring alone decides the crown (one chain).
 
-PathBrain now has more than one way to name a best profile:
+`verdict.current` is the one door to the crown, and this module is what stands behind it.
+The ring's champion under the methodology's crown rule (`duel.latest_champion`) holds the
+crown; the methodology's own judgement may pass it on (SQM off barred, the speed budget
+judged on paired ring milliseconds), and nothing else moves it. A win is a win.
 
-* **pooled** — the all-time pooled Overall argmax (``compute_profiles`` →
-  ``best_fingerprint``): the observational map of the whole field.
-* **duel**  — the head-to-head duel ladder's latest champion (``duel.latest_champion``):
-  the controlled-trial adjudication of the top contenders.
-
-Rather than each automation surface (crown follower, race auto-promote, duel) growing
-its own "apply the winner" switch, this module is the single resolver every writer
-consults: the policy lives in config (``crown_follow.policy``), the GUI shows and
-switches it (the Follow-best popover), and **exactly one component writes the firewall**
-(the crown follower). Engines measure and adjudicate; the policy selects; the follower
-applies. The pooled crown *statistic* is always computed and displayed regardless of
-policy — the policy only decides which verdict automation acts on.
+There used to be six selectable crowning policies here (fused, pooled, duel, math,
+lcp_first, fcp_first) and a speed-budget fallback chain across them. Both are gone (S20):
+the other judges are evidence shown beside the Verdict (`evidence`), never a crown
+Auto-apply follows. A methodology published before the ring crowned (``crowned_by ==
+"policy"``, v20 and earlier, frozen as published) resolves by the ring too, with the ring
+rules its judgement reads from the settings, so rolling back to one cannot bring a policy
+back. Exactly one component writes the firewall: the crown follower (Auto-apply).
 """
 from __future__ import annotations
 
@@ -25,36 +23,14 @@ from .logging_config import get_logger
 
 log = get_logger("crowning")
 
-#: ``"fused"`` (the default) is the one ranking fitted over BOTH records — the pooled medians
-#: as anchors, every ring round as a paired difference (`overall_ranking`). ``"pooled"`` and
-#: ``"duel"`` are its two corners, kept selectable so the three can be compared on one field.
-#: ``"math"`` follows the mathematical crown (`pooled_field.math_crown`: the confident
-#: profile with the lowest median FCP × median LCP in raw ms) — opt-in, never the default.
-#: ``"lcp_first"`` follows the LCP-first crown (`pooled_field.lcp_first_crown`: the fastest
-#: FCP among profiles within `crown_follow.lcp_band_pct` of the best LCP) — opt-in for now,
-#: written as the candidate to become the real crown. ``"fcp_first"`` is its mirror (the
-#: fastest LCP among profiles within `crown_follow.fcp_band_pct` of the best FCP), opt-in.
-#: Both run the one `pooled_field.leg_first_crown`.
-POLICIES = ("fused", "pooled", "duel", "math", "lcp_first", "fcp_first")
-DEFAULT_POLICY = "fused"
-
-
-def active_policy(session) -> str:
-    cfg = get_config(session).get("crown_follow", {}) or {}
-    policy = str(cfg.get("policy", DEFAULT_POLICY) or DEFAULT_POLICY).lower()
-    return policy if policy in POLICIES else DEFAULT_POLICY
-
-
 #: The speed budget (``crown_follow.speed_budget``): how much slower than the field's fastest
-#: median LCP and fastest median FCP a crown may be before Auto-apply will not follow it.
+#: median LCP and fastest median FCP a crown may be. A methodology with a judgement block
+#: states its own; this setting is the budget for one without (v20 and earlier).
 #: The owner's terms: "give up a little top-end speed for a smoother, more pleasing load" —
 #: never "very pleasing but slow". A gap counts only when it clears the 2σ noise rule
 #: (`pooled_field.leg_gaps`), so a crown is never refused over a difference nobody measured.
 DEFAULT_SPEED_BUDGET = {"enabled": True, "lcp_pct": 20.0, "fcp_pct": 25.0}
 SPEED_BUDGET_RANGE = (0.0, 200.0)
-#: Where Auto-apply looks when the chosen crown is over budget, in order: the speed-aware
-#: candidates first, the fastest on paper last. The first one within budget is followed.
-BUDGET_FALLBACK_ORDER = ("lcp_first", "fused", "fcp_first", "pooled", "duel", "math")
 
 
 def speed_budget(cfg: dict | None, judged: Judgement | None = None) -> dict:
@@ -123,82 +99,25 @@ def budget_checks(session, fingerprints, budget: dict | None = None) -> dict[str
     return out
 
 
-def _over_text(check: dict) -> str:
-    return ", ".join(
-        f"{o['leg'].upper()} +{o['pct']:.0f}% slower than the fastest (budget {o['limit_pct']:g}%)"
-        for o in check["over"]
-    )
+def resolve(session, pooled_best_fp: str | None) -> Mapping[str, object]:
+    """Resolve the governing crown: the ring's, under the current methodology's judgement.
 
-
-def resolve(session, pooled_best_fp: str | None) -> dict:
-    """Resolve the governing crown under the active policy, within the speed budget.
-
-    The policy names a profile (`_resolve_policy`); when that profile is clearly slower
-    than the field's fastest LCP or FCP by more than the budget allows, the first crown in
-    `BUDGET_FALLBACK_ORDER` that fits is followed instead and ``detail`` says why. When
-    none fits, the policy's choice stands and ``detail`` says that too. ``speed_budget``
-    on the result records the check either way."""
+    Every methodology crowns by the ring. A judgement with ``crowned_by == "policy"`` (a
+    version published before the ring crowned, v20 and earlier, frozen as published) is
+    legacy: the policies it named are gone, so it resolves by the ring too, with the ring
+    rules that judgement reads from the settings (`methodology.judgement`)."""
     from .methodology import current_judgement  # lazy: methodology imports this module
 
-    judged = current_judgement(session)
-    if judged.crowned_by == "ring":
-        return _resolve_ring(session, pooled_best_fp, judged)
-    policy = active_policy(session)
-    chosen = _resolve_policy(session, pooled_best_fp, policy)
-    budget = speed_budget(get_config(session), judged)
-    if not budget["enabled"] or not chosen.get("fingerprint"):
-        chosen["speed_budget"] = {**budget, "checked": False}
-        return chosen
-    check = budget_check(session, chosen["fingerprint"], budget)
-    if check is None or check["within"]:
-        chosen["speed_budget"] = {**budget, "checked": check is not None, "within": True}
-        return chosen
-
-    tried = {chosen["fingerprint"]}
-    for alt_policy in BUDGET_FALLBACK_ORDER:
-        if alt_policy == policy:
-            continue
-        try:
-            alt = _resolve_policy(session, pooled_best_fp, alt_policy)
-        except Exception:  # noqa: BLE001
-            log.warning("Crowning: fallback %s could not be resolved", alt_policy, exc_info=True)
-            continue
-        fp = alt.get("fingerprint")
-        if not fp or fp in tried:
-            continue
-        tried.add(fp)
-        alt_check = budget_check(session, fp, budget)
-        if alt_check is not None and alt_check["within"]:
-            log.info("Crowning: %s crown %s is over the speed budget (%s); following %s %s",
-                     chosen["source"], chosen["fingerprint"], _over_text(check), alt["source"], fp)
-            return {
-                **alt,
-                "policy": policy,
-                "detail": (
-                    f"speed budget — the {chosen['source']} crown is {_over_text(check)}, so "
-                    f"Auto-apply follows the {alt['source']} crown instead ({alt['detail']})"
-                ),
-                "duel_champion": chosen.get("duel_champion"),
-                "speed_budget": {**budget, "checked": True, "within": False, "over": check["over"],
-                                 "replaced": {"fingerprint": chosen["fingerprint"],
-                                              "source": chosen["source"]}},
-            }
-    chosen["detail"] = (
-        f"{chosen['detail']} — over the speed budget ({_over_text(check)}), but no other "
-        "crown fits it either, so this one stands"
-    )
-    chosen["speed_budget"] = {**budget, "checked": True, "within": False, "over": check["over"],
-                              "replaced": None}
-    return chosen
+    return _resolve_ring(session, pooled_best_fp, current_judgement(session))
 
 
-#: The Verdict's ``policy`` when the methodology crowns by the ring: no crowning policy
-#: applies, so the Auto-apply card's picker has nothing to say.
+#: The Verdict's ``policy``: the ring decides, under every methodology. Stored on each
+#: Verdict row, so older rows that name a crowning policy still read as what they were.
 RING_POLICY = "ring"
 
 
 def _resolve_ring(session, pooled_best_fp: str | None, judged: Judgement) -> Mapping[str, object]:
-    """The crown when the methodology crowns by the ring (``judged.crowned_by == "ring"``).
+    """The crown, decided by the ring under ``judged`` (any ``crowned_by``, see `resolve`).
 
     The ring's champion under the methodology's crown rule (`duel.latest_champion`, which
     reads the rule from the judgement) holds the crown. Two things can pass it on, both the
@@ -278,13 +197,11 @@ def _resolve_ring(session, pooled_best_fp: str | None, judged: Judgement) -> Map
                              "over": over.as_dict()["over"], "replaced": None}}
 
 
+
 def preview_ring(session, judged: Judgement) -> Mapping[str, object]:
     """What the crown would be under ``judged`` if its version were current: the same
     resolution (`_resolve_ring`) on today's ring, with the pooled crown as last observed as
-    the fresh-install stand-in, for the Crown agreement card before a publish. Read-only;
-    ``judged`` must crown by the ring."""
-    if judged.crowned_by != "ring":
-        raise ValueError(f"{judged.version} does not crown by the ring")
+    the fresh-install stand-in, for the Crown agreement card before a publish. Read-only."""
     from .crown_follower import current_crown
 
     pooled = current_crown(session)
@@ -299,188 +216,65 @@ def _ring_over_text(check) -> str:
     )
 
 
-def _resolve_policy(session, pooled_best_fp: str | None, policy: str) -> dict:
-    """Resolve the governing crown under one policy, before the speed budget.
+#: The judges whose crowns `evidence` reads: shown beside the Verdict, never followed.
+#: ``pooled`` is the crown ledger's pooled argmax; ``fused`` the Overall ranking's #1
+#: (`overall_ranking.crown`); ``math`` the fastest on paper (`pooled_field.math_crown`);
+#: ``lcp_first`` / ``fcp_first`` the two leg-first crowns (`pooled_field.leg_first_crown`).
+EVIDENCE_JUDGES = ("pooled", "fused", "math", "lcp_first", "fcp_first")
 
-    Returns ``{policy, fingerprint, source, detail, duel_champion}``:
 
-    * ``fingerprint`` — the profile the automation should treat as "the crown".
-    * ``source`` — where it came from: ``"pooled"`` or ``"duel"`` (under the duel policy
-      the pooled crown is the fallback when no fresh decisive duel verdict exists, and
-      ``source`` says so honestly).
-    * ``duel_champion`` — the latest fresh champion info (or None), always included so
-      the UI can show both verdicts side by side whatever the policy.
-    """
-    from . import duel as duel_mod
+def evidence(session) -> Mapping[str, object]:
+    """The other judges' crowns, read for display beside the Verdict (`verdict.with_evidence`).
 
-    # Champion freshness, NOT the rematch cooldown — they used to share a field, and the
-    # cooldown is now measured in hours. Automation must not abandon the champion just
-    # because the ladder paused for an afternoon.
-    freshness = duel_mod.champion_freshness_days(get_config(session).get("duel", {}) or {})
-    champion = duel_mod.latest_champion(session, max_age_days=freshness)
+    ``{judge: crown or None}`` for every judge in `EVIDENCE_JUDGES`. None of them decides
+    anything: the ring does (`resolve`). Each is best-effort, so one that cannot be read is
+    None and says so in the log, never a reason the reading fails."""
+    from . import overall_ranking
+    from .crown_follower import current_crown
+    from .methodology import ensure_current_methodology
+    from .pooled_field import band_pct, leg_first_crown, math_crown
 
-    if policy == "fused":
-        from . import overall_ranking
+    out: dict[str, object] = {judge: None for judge in EVIDENCE_JUDGES}
 
-        fused = None
+    def read(judge: str, fn) -> None:
         try:
-            fused = overall_ranking.crown(session)
-        except Exception:  # noqa: BLE001 — a failed fit falls back, it never stops the follower
-            log.warning("Crowning: the fused ranking could not be computed", exc_info=True)
-        if fused and fused.get("fingerprint"):
-            return {
-                "policy": policy,
-                "fingerprint": fused["fingerprint"],
-                "source": "fused",
-                "detail": (
-                    f"fused ranking — Overall {fused['fused']:.1f} ± {fused['fused_se']:.2f}"
-                    + (f", leads by {fused['lead']:.2f}" if fused.get("lead") is not None else "")
-                    + (" (clear)" if fused.get("clear") else
-                       f" ({fused.get('tied_count') or 0} tied)" if fused.get("lead") is not None else "")
-                ),
-                "duel_champion": champion,
-                "fused": fused,
-            }
-        return {
-            "policy": policy,
-            "fingerprint": pooled_best_fp,
-            "source": "pooled",
-            "detail": "the fused ranking names nobody yet — falling back to the pooled crown",
-            "duel_champion": champion,
-            "fused": None,
-        }
+            out[judge] = fn()
+        except Exception:  # noqa: BLE001 — a reading, never a reason the card fails
+            log.warning("Crowning: the %s crown could not be read", judge, exc_info=True)
 
-    if policy == "math":
-        from .methodology import ensure_current_methodology
-        from .pooled_field import math_crown
-
-        math = None
-        try:
-            cfg = get_config(session)
-            version = ensure_current_methodology(session, cfg).version
-            min_iter = int((cfg.get("correlation") or {}).get("min_iterations") or 15)
-            math = math_crown(session, version, min_iter)
-        except Exception:  # noqa: BLE001 — a failed read falls back, it never stops the follower
-            log.warning("Crowning: the mathematical crown could not be computed", exc_info=True)
-        if math and math.get("fingerprint"):
-            return {
-                "policy": policy,
-                "fingerprint": math["fingerprint"],
-                "source": "math",
-                "detail": (
-                    f"fastest on paper — FCP {math['fcp_ms']:.0f} ms × LCP {math['lcp_ms']:.0f} ms"
-                    f" over {math['iterations']} iterations"
-                ),
-                "duel_champion": champion,
-                "math": math,
-            }
-        return {
-            "policy": policy,
-            "fingerprint": pooled_best_fp,
-            "source": "pooled",
-            "detail": "no confident profile has both FCP and LCP medians yet — falling back to the pooled crown",
-            "duel_champion": champion,
-            "math": None,
-        }
-
-    if policy in ("lcp_first", "fcp_first"):
-        from . import pooled_field
-        from .methodology import ensure_current_methodology
-        from .pooled_field import LEG_FIRST, band_pct
-
-        spec = LEG_FIRST.get(policy)
-        if spec is None:
-            # The current crown has no leg pair this policy can lead with (`pooled_field`).
-            return {
-                "policy": policy,
-                "fingerprint": pooled_best_fp,
-                "source": "pooled",
-                "detail": f"the current crown has no legs for {policy} — falling back to the pooled crown",
-                "duel_champion": champion,
-                policy: None,
-            }
-        lead, then = spec["lead"], spec["then"]
-        lf = None
-        try:
-            cfg = get_config(session)
-            version = ensure_current_methodology(session, cfg).version
-            min_iter = int((cfg.get("correlation") or {}).get("min_iterations") or 15)
-            # Read by name (`lcp_first_crown` / `fcp_first_crown`), the two public entry
-            # points onto the one `leg_first_crown` rule.
-            lf = getattr(pooled_field, f"{policy}_crown")(session, version, min_iter, band_pct(cfg, policy))
-        except Exception:  # noqa: BLE001 — a failed read falls back, it never stops the follower
-            log.warning("Crowning: the %s crown could not be computed", policy, exc_info=True)
-        if lf and lf.get("fingerprint"):
-            best = lf[f"best_{lead}"]
-            return {
-                "policy": policy,
-                "fingerprint": lf["fingerprint"],
-                "source": policy,
-                "detail": (
-                    f"{lead.upper()} first — {lead.upper()} {lf[f'{lead}_ms']:.0f} ms "
-                    f"(best {best[f'{lead}_ms']:.0f}, within {lf['band_pct']:g}%), fastest "
-                    f"{then.upper()} {lf[f'{then}_ms']:.0f} ms of {lf['qualifiers']} qualifying"
-                ),
-                "duel_champion": champion,
-                policy: lf,
-            }
-        return {
-            "policy": policy,
-            "fingerprint": pooled_best_fp,
-            "source": "pooled",
-            "detail": "no confident profile has both FCP and LCP medians yet — falling back to the pooled crown",
-            "duel_champion": champion,
-            policy: None,
-        }
-
-    if policy == "duel":
-        if champion and champion.get("decisive"):
-            return {
-                "policy": policy,
-                "fingerprint": champion["fingerprint"],
-                "source": "duel",
-                "detail": f"duel #{champion['duel_id']} champion ({champion['finished_at']})",
-                "duel_champion": champion,
-            }
-        detail = (
-            "no decisive duel verdict within the freshness window — falling back to the pooled crown"
-            if champion is None or not champion.get("decisive")
-            else "duel champion unavailable"
-        )
-        return {
-            "policy": policy,
-            "fingerprint": pooled_best_fp,
-            "source": "pooled",
-            "detail": detail,
-            "duel_champion": champion,
-        }
-
-    return {
-        "policy": policy,
-        "fingerprint": pooled_best_fp,
-        "source": "pooled",
-        "detail": "pooled all-time Overall argmax",
-        "duel_champion": champion,
-    }
+    read("pooled", lambda: current_crown(session))
+    read("fused", lambda: overall_ranking.crown(session))
+    try:
+        cfg = get_config(session)
+        version = ensure_current_methodology(session, cfg).version
+        corr = cfg["correlation"] if "correlation" in cfg and isinstance(cfg["correlation"], dict) else {}
+        min_iter = int((corr["min_iterations"] if "min_iterations" in corr else None) or 15)
+    except Exception:  # noqa: BLE001
+        log.warning("Crowning: the pooled field could not be read for evidence", exc_info=True)
+        return out
+    read("math", lambda: math_crown(session, version, min_iter))
+    for kind in ("lcp_first", "fcp_first"):
+        read(kind, lambda kind=kind: leg_first_crown(session, version, min_iter, kind, band_pct(cfg, kind)))
+    return out
 
 
 __all__ = [
-    "POLICIES",
+    "EVIDENCE_JUDGES",
     "RING_POLICY",
     "preview_ring",
-    "DEFAULT_POLICY",
     "RANKINGS",
     "RING_SOURCE",
     "POOLED_SOURCE",
     "UNMEASURED_SOURCE",
-    "active_policy",
     "active_ranking",
+    "evidence",
     "rank_field",
     "resolve",
     "speed_budget",
     "budget_check",
     "budget_checks",
     "DEFAULT_SPEED_BUDGET",
+    "SPEED_BUDGET_RANGE",
 ]
 
 

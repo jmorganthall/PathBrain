@@ -115,17 +115,14 @@ def test_the_ring_names_the_rating_leader_while_the_belt_holder_defends():
         _clear()
 
 
-def test_the_crowning_policy_applies_the_rating_leader():
+def test_the_ring_crowns_the_rating_leader():
     _with_ledger(_split_ledger())
     try:
         with session_scope() as s:
-            save_config(s, {"crown_follow": {"policy": "duel"}})
             out = crowning.resolve(s, pooled_best_fp="pooled-one")
-        assert out["source"] == "duel" and out["fingerprint"] == "sweeper"
+        assert out["source"] == "ring" and out["fingerprint"] == "sweeper"
     finally:
         _clear()
-        with session_scope() as s:
-            save_config(s, {"crown_follow": {"policy": "pooled"}})
 
 
 def test_the_standings_report_the_belt_beside_the_champion():
@@ -210,29 +207,25 @@ def test_the_upgrade_moves_only_the_old_defaults_and_runs_once():
                                      "streak_wins": 3, "iterations_per_round": 3,
                                      "crown_rule": "lineal", "min_margin": 0.0, "hour": 4,
                                      "belt_every": 2},
-                            # …and on the pooled crowning policy and the ring-first field
-                            # order, the old defaults the pages stored the moment a chip
-                            # was pressed.
-                            "crown_follow": {"policy": "pooled", "ranking": "ring"}})
+                            # …and on the ring-first field order, the old default the
+                            # pages stored the moment a chip was pressed.
+                            "crown_follow": {"ranking": "ring"}})
             applied = upgrade_config(s)
             assert applied == ["duel-rounds-of-five", "duel-balanced-stopping-rule",
-                               "duel-winner-by-rating", "crown-policy-fused",
-                               "field-order-fused", "duel-belt-every-three"]
+                               "duel-winner-by-rating", "field-order-fused", "duel-belt-every-three"]
             d = get_config(s)["duel"]
             assert d["iterations_per_round"] == 5 and d["crown_rule"] == "rating"
             assert d["belt_every"] == 3
             assert preset_for(d) == "balanced"
             assert d["hour"] == 4 and d["min_margin"] == 0.0, "untouched fields stay"
-            assert get_config(s)["crown_follow"]["policy"] == "fused"
             assert get_config(s)["crown_follow"]["ranking"] == "fused"
             # Recorded, so the next start does nothing — even after a hand edit back.
             assert set(applied_upgrades(s)) == set(applied) == {n for n, _ in CONFIG_UPGRADES}
             save_config(s, {"duel": {"iterations_per_round": 3, "crown_rule": "lineal"},
-                            "crown_follow": {"policy": "pooled", "ranking": "ring"}})
+                            "crown_follow": {"ranking": "ring"}})
             assert upgrade_config(s) == []
             d = get_config(s)["duel"]
             assert d["iterations_per_round"] == 3 and d["crown_rule"] == "lineal"
-            assert get_config(s)["crown_follow"]["policy"] == "pooled"
     finally:
         _reset_upgrades()
 
@@ -243,13 +236,11 @@ def test_the_upgrade_leaves_a_deliberate_choice_alone():
         with session_scope() as s:
             save_config(s, {"duel": {"alpha": 0.10, "min_pairs": 5, "max_pairs": 20,
                                      "streak_wins": 0,  # the quick preset
-                                     "iterations_per_round": 4, "crown_rule": "rating_floor"},
-                            "crown_follow": {"policy": "duel"}})
+                                     "iterations_per_round": 4, "crown_rule": "rating_floor"}})
             assert upgrade_config(s) == []
             d = get_config(s)["duel"]
             assert preset_for(d) == "quick"
             assert d["iterations_per_round"] == 4 and d["crown_rule"] == "rating_floor"
-            assert get_config(s)["crown_follow"]["policy"] == "duel"
             # Every upgrade is still recorded as considered.
             assert len(applied_upgrades(s)) == len(CONFIG_UPGRADES)
     finally:

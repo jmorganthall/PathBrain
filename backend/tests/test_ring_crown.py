@@ -53,13 +53,67 @@ def _champ(fp):
     return {"fingerprint": fp, "decisive": True, "duel_id": 1, "finished_at": "2026-11-26"}
 
 
-def test_the_ring_champion_is_the_crown_whatever_the_policy(ring, monkeypatch):
+def test_the_ring_champion_is_the_crown(ring):
     ring["champion"], ring["order"] = _champ("champ"), ["champ", "second"]
-    monkeypatch.setattr(crowning, "active_policy", lambda session: "math")
     with session_scope() as s:
         out = crowning.resolve(s, "pooledbest")
     assert (out["fingerprint"], out["source"], out["policy"]) == ("champ", "ring", "ring")
     assert "lineal rule" in out["detail"]
+
+
+def test_the_six_crown_policies_and_the_budget_fallback_chain_are_gone():
+    """S20: the overnight ring alone decides the crown. No crowning policy to pick, no
+    chain of other judges to fall back to when the crown is over the speed budget."""
+    for gone in ("POLICIES", "DEFAULT_POLICY", "active_policy", "_resolve_policy",
+                 "BUDGET_FALLBACK_ORDER"):
+        assert not hasattr(crowning, gone), f"crowning.{gone} is back"
+    from pathbrain.config_store import DEFAULT_CONFIG
+
+    assert "policy" not in DEFAULT_CONFIG["crown_follow"]
+
+
+def test_a_legacy_policy_judgement_crowns_by_the_ring_too(ring):
+    """A methodology published before the ring crowned (``crowned_by == "policy"``, v20 and
+    earlier, frozen as published) resolves by the ring as well: rolling back to one cannot
+    bring a crowning policy back. A stored legacy ``policy`` setting is ignored."""
+    from pathbrain.config_store import save_config
+
+    ring["judged"] = replace(ring["judged"], source="settings", crowned_by="policy")
+    ring["champion"], ring["order"] = _champ("champ"), ["champ", "second"]
+    with session_scope() as s:
+        save_config(s, {"crown_follow": {"policy": "math"}})
+    try:
+        with session_scope() as s:
+            out = crowning.resolve(s, "pooledbest")
+        assert (out["fingerprint"], out["source"], out["policy"]) == ("champ", "ring", "ring")
+        with session_scope() as s:
+            v = verdict.current(s, "pooledbest")
+        assert (v.fingerprint, v.source, v.policy) == ("champ", "ring", "ring")
+    finally:
+        with session_scope() as s:
+            from pathbrain.models import AppConfig
+            from pathbrain.config_store import CONFIG_KEY
+
+            row = s.get(AppConfig, CONFIG_KEY)
+            if row is not None and "crown_follow" in (row.value or {}):
+                value = dict(row.value)
+                value["crown_follow"] = {k: v for k, v in value["crown_follow"].items() if k != "policy"}
+                row.value = value
+                s.commit()
+
+
+def test_rolling_back_to_v19_crowns_by_the_ring(ring):
+    """The real v19 judgement (no judgement block: read from the settings, ``crowned_by ==
+    "policy"``) crowns the ring's champion."""
+    with session_scope() as s:
+        v19 = methodology.judgement("speed-smoothness-v19", methodology.build_definition_from_spec(
+            methodology.METHODOLOGY_REGISTRY["speed-smoothness-v19"]), get_config(s))
+    assert v19.crowned_by == "policy"
+    ring["judged"] = v19
+    ring["champion"], ring["order"] = _champ("champ"), ["champ"]
+    with session_scope() as s:
+        out = crowning.resolve(s, "pooledbest")
+    assert (out["fingerprint"], out["source"], out["policy"]) == ("champ", "ring", "ring")
 
 
 def test_with_no_decided_match_the_crown_stays_where_it_is(ring):
@@ -134,13 +188,11 @@ def test_the_v21_candidate_crowns_by_the_ring_and_is_not_current():
     assert methodology.same_scale(V21, "speed-smoothness-v20")
 
 
-def test_the_ring_preview_refuses_a_judgement_the_ring_does_not_crown_by():
+def test_the_ring_preview_reads_a_legacy_judgement_by_the_ring(ring):
+    ring["champion"], ring["order"] = _champ("champ"), ["champ"]
     with session_scope() as s:
-        cfg = get_config(s)
-        row = methodology.ensure_current_methodology(s, cfg)
-        today = methodology.judgement(row.version, row.definition or {}, cfg)
-        with pytest.raises(ValueError):
-            crowning.preview_ring(s, replace(today, crowned_by="pooled"))
+        out = crowning.preview_ring(s, replace(ring["judged"], source="settings", crowned_by="policy"))
+    assert (out["fingerprint"], out["source"]) == ("champ", "ring")
 
 
 def test_crown_agreement_previews_who_v21_would_crown(ring):
@@ -163,9 +215,11 @@ def test_crown_agreement_previews_who_v21_would_crown(ring):
 def test_the_crown_card_is_told_who_decides_the_crown(client, monkeypatch):
     """S19: the Auto-apply card reads the current judgement. Under v17 the settings decide;
     under a version with a judgement block the methodology does, and the card shows that
-    in place of the policy picker and budget sliders."""
+    in place of the budget sliders. There is no policy to pick (S20)."""
     body = client.get("/api/settings/crown-follow").json()
     assert body["config"]["judgement"]["source"] == "settings"
+    assert "policy" not in body["config"] and "policies" not in body
+    assert client.post("/api/settings/crown-follow", json={"policy": "math"}).status_code == 400
     v21 = methodology.judgement(V21, methodology.build_definition_from_spec(methodology.METHODOLOGY_REGISTRY[V21]), {})
     monkeypatch.setattr(methodology, "current_judgement", lambda session: v21)
     j = client.get("/api/settings/crown-follow").json()["config"]["judgement"]

@@ -332,30 +332,20 @@ DEFAULT_CONFIG: dict = {
     "crown_follow": {
         "enabled": False,
         "interval_minutes": 360,
-        # The CROWNING POLICY — the first-class choice of which verdict governs what the
-        # follower applies (and what the UI calls "the crown to follow"):
-        #   "fused"  — ONE ranking fitted over both records: the pooled medians as anchors
-        #              (each trusted to its own SE plus a measured slack) and every ring
-        #              round as a paired, weather-free difference (`overall_ranking`, the
-        #              Overall page). The default: the two below are its corners.
-        #   "pooled" — the all-time pooled Overall argmax (compute_profiles best_fingerprint).
-        #   "duel"   — the head-to-head duel ladder's latest champion (falls back to pooled
-        #              when no decisive duel verdict is fresh within duel.rematch_days).
-        # The pooled crown STATISTIC is always computed and displayed either way; the policy
-        # only selects which verdict automation acts on. One policy, one follower, one write
-        # path — engines (race/duel) only measure and adjudicate.
-        "policy": "fused",
-        # The LCP-first crown's band (`pooled_field.lcp_first_crown`): a profile qualifies
-        # when its median LCP is within this many percent of the best, and the fastest FCP
-        # among the qualifiers is crowned. The owner's stated trade: ~10% of LCP for FCP.
+        # No crowning policy: the overnight ring alone decides the crown (`crowning.resolve`,
+        # S20). A stored legacy ``policy`` value is ignored; nothing reads it.
+        # The LCP-first crown's band (`pooled_field.lcp_first_crown`, shown as evidence beside
+        # the Verdict): a profile qualifies when its median LCP is within this many percent
+        # of the best, and the fastest FCP among the qualifiers is named. The owner's stated
+        # trade: ~10% of LCP for FCP.
         "lcp_band_pct": 10.0,
         # The FCP-first crown's band (`pooled_field.fcp_first_crown`), the mirror trade: a
         # profile qualifies when its median FCP is within this many percent of the best, and
         # the fastest LCP among the qualifiers is crowned.
         "fcp_band_pct": 10.0,
-        # The speed budget (`crowning.speed_budget`): Auto-apply will not follow a crown that
-        # is clearly slower than the field's fastest median LCP by more than lcp_pct, or the
-        # fastest median FCP by more than fcp_pct; it follows the first crown that fits.
+        # The speed budget (`crowning.speed_budget`) for a methodology with no judgement block
+        # (v20 and earlier; v21 on states its own): the crown may not be clearly slower than
+        # the fastest LCP by more than lcp_pct, or the fastest FCP by more than fcp_pct.
         "speed_budget": {"enabled": True, "lcp_pct": 20.0, "fcp_pct": 25.0},
         # Which verdict ORDERS the field: "ring" (default) or "pooled" (the old behaviour).
         #
@@ -722,17 +712,6 @@ def _upgrade_winner_by_rating(stored: dict) -> dict | None:
     return None
 
 
-def _upgrade_fused_crowning_policy(stored: dict) -> dict | None:
-    """The crowning policy used to be a switch between the pooled crown and the duel
-    champion; the fused ranking is fitted over both and is the shipped default. An install
-    still on the old default ("pooled", which the Follow-best popover stores the moment a
-    chip is pressed) is moved onto it; one that chose "duel" chose that and keeps it."""
-    c = stored.get("crown_follow") or {}
-    if c.get("policy") == "pooled":
-        return {"crown_follow": {"policy": "fused"}}
-    return None
-
-
 def _upgrade_fused_field_order(stored: dict) -> dict | None:
     """The field's primary order used to be a partition — ring-rated profiles by Elo first,
     everyone else by raw pooled Overall — which put a five-iteration 95 above the
@@ -765,7 +744,6 @@ CONFIG_UPGRADES: list[tuple[str, Callable[[dict], dict | None]]] = [
     ("duel-rounds-of-five", _upgrade_rounds_of_five),
     ("duel-balanced-stopping-rule", _upgrade_balanced_stopping_rule),
     ("duel-winner-by-rating", _upgrade_winner_by_rating),
-    ("crown-policy-fused", _upgrade_fused_crowning_policy),
     ("field-order-fused", _upgrade_fused_field_order),
     ("duel-belt-every-three", _upgrade_belt_every_three),
 ]

@@ -27,8 +27,8 @@ ALLOWED: dict[str, tuple[int, int, str]] = {
     "api/routes_smoothness.py": (2, 0, "the Smoothness page's catalog of every smoothness and "
                                        "speed reading, crown or not"),
     "calibration/smoothness_calibration.py": (2, 0, "the browser's paint-timing entry name"),
-    "crowning.py": (4, 4, "to move: the speed budget's legs and the math crown's detail "
-                          "sentence name the crown's millisecond legs"),
+    "crowning.py": (2, 2, "to move: the speed budget's legs name the crown's millisecond "
+                          "legs (the math crown's detail sentence left with the policies, S20)"),
     "evidence.py": (1, 0, "EPOCH_EXCLUDED_KEYS: the named filter for a leg too coarse to "
                           "place an epoch boundary (S10)"),
     "idle_audit.py": (1, 0, "the browser's paint-timing entry name"),

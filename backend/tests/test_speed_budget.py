@@ -1,5 +1,7 @@
-"""The speed budget: Auto-apply never follows a crown that is clearly much slower than the
-field's fastest LCP or FCP; it follows the first crown that fits, and says so."""
+"""The speed budget on the pooled record (`crowning.budget_check`): whether a profile is
+clearly much slower than the field's fastest LCP or FCP. The fallback chain that used to
+follow the first crown within it is gone (S20): the ring decides the crown, and its budget
+is judged on ring milliseconds (`test_ring_crown.py`)."""
 from __future__ import annotations
 
 import pytest
@@ -19,29 +21,16 @@ def _gap(pct: float, clear: bool = True) -> dict:
 
 
 @pytest.fixture
-def field(monkeypatch):
-    """Gaps per fingerprint, and what each policy names."""
-    gaps: dict[str, dict] = {}
-    names: dict[str, str | None] = {}
+def gaps(monkeypatch):
+    """Gaps per fingerprint, as the pooled field would read them."""
+    table: dict[str, dict] = {}
 
     from pathbrain import pooled_field
 
     monkeypatch.setattr(pooled_field, "fastest_legs", lambda *a, **k: FASTEST)
     monkeypatch.setattr(pooled_field, "leg_gaps",
-                        lambda s, v, f, fps, **k: {fp: gaps[fp] for fp in fps if fp in gaps})
-
-    def _resolve(session, pooled_best_fp, policy):
-        fp = names.get(policy)
-        return {"policy": policy, "fingerprint": fp, "source": policy,
-                "detail": f"{policy} detail", "duel_champion": None}
-
-    monkeypatch.setattr(crowning, "_resolve_policy", _resolve)
-    with session_scope() as s:
-        save_config(s, {"crown_follow": {"policy": "fused"}})
-    yield gaps, names
-    with session_scope() as s:
-        save_config(s, {"crown_follow": {"policy": "fused",
-                                         "speed_budget": dict(crowning.DEFAULT_SPEED_BUDGET)}})
+                        lambda s, v, f, fps, **k: {fp: table[fp] for fp in fps if fp in table})
+    yield table
 
 
 def test_the_default_budget_is_twenty_on_lcp_and_twenty_five_on_fcp():
@@ -49,59 +38,36 @@ def test_the_default_budget_is_twenty_on_lcp_and_twenty_five_on_fcp():
         assert crowning.speed_budget(get_config(s)) == {"enabled": True, "lcp_pct": 20.0, "fcp_pct": 25.0}
 
 
-def test_a_crown_twice_as_slow_is_passed_over_for_the_first_crown_within_budget(field):
-    gaps, names = field
-    names.update({"fused": "slow", "lcp_first": "quick", "pooled": "slow"})
+def test_a_profile_twice_as_slow_is_over_the_budget(gaps):
     gaps["slow"] = {"lcp": _gap(100.0), "fcp": _gap(10.0)}
     gaps["quick"] = {"lcp": _gap(5.0), "fcp": _gap(20.0)}
     with session_scope() as s:
-        out = crowning.resolve(s, "slow")
-    assert out["fingerprint"] == "quick" and out["source"] == "lcp_first"
-    assert out["policy"] == "fused"
-    assert out["speed_budget"]["replaced"] == {"fingerprint": "slow", "source": "fused"}
-    assert "LCP +100% slower than the fastest (budget 20%)" in out["detail"]
+        slow = crowning.budget_check(s, "slow")
+        quick = crowning.budget_check(s, "quick")
+    assert slow["within"] is False and [o["leg"] for o in slow["over"]] == ["lcp"]
+    assert slow["over"][0]["limit_pct"] == 20.0
+    assert quick["within"] is True
 
 
-def test_a_gap_inside_the_noise_never_trips_the_budget(field):
-    gaps, names = field
-    names["fused"] = "noisy"
+def test_a_gap_inside_the_noise_never_trips_the_budget(gaps):
     gaps["noisy"] = {"lcp": _gap(60.0, clear=False), "fcp": _gap(0.0)}
     with session_scope() as s:
-        out = crowning.resolve(s, "noisy")
-    assert out["fingerprint"] == "noisy" and out["speed_budget"]["within"] is True
+        assert crowning.budget_check(s, "noisy")["within"] is True
 
 
-def test_fcp_has_its_own_limit(field):
-    gaps, names = field
-    names.update({"fused": "a", "lcp_first": "b"})
+def test_fcp_has_its_own_limit(gaps):
     gaps["a"] = {"lcp": _gap(0.0), "fcp": _gap(24.0)}       # under 25: within
     with session_scope() as s:
-        assert crowning.resolve(s, "a")["fingerprint"] == "a"
-    gaps["a"]["fcp"] = _gap(30.0)                              # over 25: replaced
-    gaps["b"] = {"lcp": _gap(15.0), "fcp": _gap(5.0)}
+        assert crowning.budget_check(s, "a")["within"] is True
+    gaps["a"]["fcp"] = _gap(30.0)                              # over 25: over
     with session_scope() as s:
-        assert crowning.resolve(s, "a")["fingerprint"] == "b"
+        assert [o["leg"] for o in crowning.budget_check(s, "a")["over"]] == ["fcp"]
 
 
-def test_when_nothing_fits_the_policys_choice_stands_and_says_so(field):
-    gaps, names = field
-    names.update({"fused": "slow", "lcp_first": "slower"})
-    gaps["slow"] = {"lcp": _gap(80.0), "fcp": _gap(0.0)}
-    gaps["slower"] = {"lcp": _gap(90.0), "fcp": _gap(0.0)}
+def test_a_profile_the_field_cannot_read_is_never_refused(gaps):
     with session_scope() as s:
-        out = crowning.resolve(s, "slow")
-    assert out["fingerprint"] == "slow"
-    assert "no other crown fits it either" in out["detail"]
-    assert out["speed_budget"]["replaced"] is None
-
-
-def test_a_disabled_budget_changes_nothing(field):
-    gaps, names = field
-    names.update({"fused": "slow", "lcp_first": "quick"})
-    gaps["slow"] = {"lcp": _gap(100.0), "fcp": _gap(0.0)}
-    with session_scope() as s:
-        save_config(s, {"crown_follow": {"speed_budget": {"enabled": False, "lcp_pct": 20, "fcp_pct": 25}}})
-        assert crowning.resolve(s, "slow")["fingerprint"] == "slow"
+        assert crowning.budget_check(s, "unknown") is None
+        assert crowning.budget_check(s, None) is None
 
 
 def test_the_budget_is_settable_through_the_api(client):

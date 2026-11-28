@@ -6,9 +6,10 @@ from datetime import datetime
 from types import MappingProxyType
 from typing import Any, Mapping
 
-#: The per-judge crowns a resolution may read on its way to the verdict (shown beside it,
-#: never acted on): the fused ranking's crown, the math crown, the two leg-first crowns.
-EVIDENCE_KEYS = ("fused", "math", "lcp_first", "fcp_first")
+#: The other judges' crowns a Verdict may carry as evidence (shown beside it, never acted
+#: on; `crowning.evidence`): the pooled crown, the fused ranking's crown, the math crown,
+#: the two leg-first crowns.
+EVIDENCE_KEYS = ("pooled", "fused", "math", "lcp_first", "fcp_first")
 
 
 @dataclass(frozen=True)
@@ -16,14 +17,17 @@ class Verdict:
     """Which profile is the crown, who named it, and why.
 
     * ``fingerprint`` — the crown; ``None`` when nothing can be named yet.
-    * ``source`` — the judge whose answer stands (``fused``, ``pooled``, ``duel``, ``math``,
-      ``lcp_first``, ``fcp_first``), after any speed-budget fallback.
-    * ``policy`` — the crowning policy in force when it was decided.
+    * ``source`` — what named it: ``ring``, or ``pooled`` on a fresh install before the ring
+      has decided anything. Older Verdict rows name the crowning policies that decided them
+      then (``fused``, ``duel``, ``math``, ``lcp_first``, ``fcp_first``).
+    * ``policy`` — ``ring`` (`crowning.RING_POLICY`); older rows name the crowning policy
+      that was in force.
     * ``detail`` — one human sentence on why this profile, in the words the UI shows.
-    * ``duel_champion`` — the ladder's latest fresh champion, or ``None``, whatever the policy.
+    * ``duel_champion`` — the ring's latest fresh champion, or ``None``.
     * ``speed_budget`` — the budget check as decided (``checked``, ``within``, ``over``,
       ``replaced``).
-    * ``evidence`` — the other judges' crowns read along the way (`EVIDENCE_KEYS`).
+    * ``evidence`` — the other judges' crowns, when read (`EVIDENCE_KEYS`,
+      `verdict.with_evidence`); empty otherwise.
     """
 
     fingerprint: str | None

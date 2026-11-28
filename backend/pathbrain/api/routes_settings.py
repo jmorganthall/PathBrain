@@ -2750,25 +2750,34 @@ def crowns(session: Session = Depends(get_session)) -> dict:
     across every condition we've measured"), the duel champion is the controlled-trial
     winner ("who beat whom, same weather, head to head"). They can disagree, and that
     disagreement is information — so the Dashboard shows both rather than picking one.
-    Only the ``governing`` one is what automation acts on (the crowning policy).
+    Only the ``governing`` one is what automation acts on: the Verdict, which the ring
+    decides. Every crown on the card is read through the Verdict (`verdict.with_evidence`):
+    the ring's champion as ``duel_champion``, the other judges as its ``evidence``.
 
-    Deliberately **cheap**: the pooled crown is read from the crown-churn ledger (one
-    indexed row) instead of recomputing ``compute_profiles`` on every dashboard load, and
-    the duel side reads the matchup ledger. Neither triggers a scoring pass.
+    Deliberately **cheap** on the pooled side: the pooled crown is read from the crown-churn
+    ledger (one indexed row) instead of recomputing ``compute_profiles`` on every dashboard
+    load, and the duel side reads the matchup ledger. Neither triggers a scoring pass.
     """
     from .. import crown_follower, verdict
     from .. import duel as duel_mod
 
     freshness = duel_mod.champion_freshness_days(get_config(session).get("duel", {}) or {})
-    pooled = crown_follower.current_crown(session)
-    resolution = verdict.current(session, pooled_best_fp=(pooled or {}).get("fingerprint"))
+    resolution = verdict.with_evidence(session)
+    seen = resolution.evidence
+
+    def judge(key: str):
+        """One judge's crown off the Verdict's evidence, copied so this card may annotate it."""
+        crown = seen[key] if key in seen else None
+        return dict(crown) if isinstance(crown, Mapping) else None
+
+    pooled = judge("pooled")
 
     # The duel side: the ladder's champion plus its record in the ring. `latest_champion`
     # returns None once a verdict ages past the rematch window, so a stale champion is
     # still shown — labelled expired — rather than silently vanishing from the dashboard.
     table = duel_mod.standings()
     champion = table.get("champion")
-    fresh = duel_mod.latest_champion(session, max_age_days=freshness)
+    fresh = resolution.duel_champion
     duel_out = None
     if champion:
         record = next(
@@ -2826,25 +2835,18 @@ def crowns(session: Session = Depends(get_session)) -> dict:
     if duel_out:
         duel_out["name"] = call_signs.get(duel_out["fingerprint"])
 
-    # The fused verdict (the Overall page's crown) — present whatever the policy, so the
-    # card can show all three names and say which one automation follows.
+    # The fused verdict (the Overall page's crown), the fastest on paper and the two
+    # leg-first crowns: evidence beside the Verdict, never followed.
     fused_out = None
-    fused = resolution.evidence.get("fused")
-    if fused is None and resolution.policy != "fused":
-        try:
-            from .. import overall_ranking
-
-            fused = overall_ranking.crown(session)
-        except Exception:  # noqa: BLE001 — a reading, never a reason the card fails
-            log.debug("Two-crowns: the fused crown could not be read", exc_info=True)
+    fused = judge("fused")
     if fused:
         fused_out = {**fused, "name": fused.get("name") or call_signs.get(fused["fingerprint"])}
 
     # What each verdict costs in raw time against the fastest on paper — the price of the
     # experience it was crowned for. Best-effort, like every reading on this card.
-    math = _math_crown(session)
-    lcp_first = resolution.evidence.get("lcp_first") or _leg_first(session, "lcp_first")
-    fcp_first = resolution.evidence.get("fcp_first") or _leg_first(session, "fcp_first")
+    math = judge("math")
+    lcp_first = judge("lcp_first")
+    fcp_first = judge("fcp_first")
     if math:
         try:
             from ..pooled_field import paper_cost
@@ -2917,32 +2919,6 @@ def crowns(session: Session = Depends(get_session)) -> dict:
     }
 
 
-def _leg_first(session, kind: str) -> dict | None:
-    try:
-        from ..pooled_field import band_pct, leg_first_crown
-
-        cfg = get_config(session)
-        version = ensure_current_methodology(session, cfg).version
-        min_iter = int((cfg.get("correlation") or {}).get("min_iterations") or 15)
-        return leg_first_crown(session, version, min_iter, kind, band_pct(cfg, kind))
-    except Exception:  # noqa: BLE001 — a reference tile can't be why the card fails
-        log.warning("%s crown unavailable", kind, exc_info=True)
-        return None
-
-
-def _math_crown(session) -> dict | None:
-    try:
-        from ..pooled_field import math_crown
-
-        cfg = get_config(session)
-        version = ensure_current_methodology(session, cfg).version
-        min_iter = int((cfg.get("correlation") or {}).get("min_iterations") or 15)
-        return math_crown(session, version, min_iter)
-    except Exception:  # noqa: BLE001 — a reference tile can't be why the card fails
-        log.warning("math crown unavailable", exc_info=True)
-        return None
-
-
 @router.get("/settings/fastest-gaps")
 def fastest_gaps(fp: list[str] = Query(default=[]), session: Session = Depends(get_session)) -> dict:
     """Any profiles against the field's fastest FCP and fastest LCP, leg by leg — the one
@@ -2969,15 +2945,13 @@ def crown_follow_status(session: Session = Depends(get_session)) -> dict:
     """The crown follower's config, last-check status, crown-churn statistics, and the
     newest ledger events — everything the top-bar "Follow best" switch + popover shows.
     Read-only; the churn ledger accrues whether or not following is enabled."""
-    from .. import crown_follower
-
-    from .. import crowning
-    from .. import duel as duel_mod
+    from .. import crown_follower, verdict
 
     cfg = get_config(session).get("crown_follow", {}) or {}
-    freshness = duel_mod.champion_freshness_days(get_config(session).get("duel", {}) or {})
 
-    champion = duel_mod.latest_champion(session, max_age_days=freshness)
+    # The ring's fresh champion, as the Verdict read it (the champion it crowns by).
+    fresh = verdict.now(session).duel_champion
+    champion = dict(fresh) if fresh else None
     follow_status = crown_follower.status()
     churn = crown_follower.stats(session)
     events = crown_follower.recent_events(session, limit=20)
@@ -3016,19 +2990,15 @@ def crown_follow_status(session: Session = Depends(get_session)) -> dict:
         "config": {
             "enabled": bool(cfg.get("enabled", False)),
             "interval_minutes": float(cfg.get("interval_minutes", 360) or 360),
-            # The first-class crowning policy: which verdict the follower acts on.
-            "policy": crowning.active_policy(session),
             "lcp_band_pct": _band(session),
             "fcp_band_pct": _band(session, "fcp_first"),
             "speed_budget": crowning.speed_budget(get_config(session)),
-            # Who decides the crown under the current methodology. With ``source ==
-            # "methodology"`` the version states every number, so the policy and budget
-            # above are not what crowns: the card shows these instead of its controls.
+            # Who decides the crown under the current methodology: the ring, always. With
+            # ``source == "methodology"`` the version states every number, so the budget
+            # above is not what crowns: the card shows these instead of its controls.
             "judgement": _judgement_out(session),
         },
-        "policies": list(crowning.POLICIES),
-        # The duel ladder's latest fresh champion (or null) — shown beside the pooled
-        # crown so the popover can display both verdicts whatever the policy.
+        # The ring's latest fresh champion (or null), as the Verdict read it.
         "duel_champion": champion,
         "status": follow_status,
         "stats": churn,
@@ -3083,12 +3053,10 @@ def crown_follow_update(
             )
         updates["interval_minutes"] = interval
     if "policy" in (body or {}):
-        policy = str(body["policy"] or "").lower()
-        if policy not in crowning.POLICIES:
-            raise HTTPException(
-                status_code=400, detail=f"policy must be one of {list(crowning.POLICIES)}"
-            )
-        updates["policy"] = policy
+        # The crowning policies are gone (S20): the ring alone decides the crown.
+        raise HTTPException(
+            status_code=400, detail="There is no crowning policy to set: the overnight ring decides the crown"
+        )
     for key in ("lcp_band_pct", "fcp_band_pct"):
         if key not in (body or {}):
             continue
@@ -3132,7 +3100,6 @@ def crown_follow_update(
         "config": {
             "enabled": bool(cfg.get("enabled", False)),
             "interval_minutes": float(cfg.get("interval_minutes", 360) or 360),
-            "policy": crowning.active_policy(session),
             "lcp_band_pct": _band(session),
             "fcp_band_pct": _band(session, "fcp_first"),
             "speed_budget": crowning.speed_budget(get_config(session)),

@@ -17,7 +17,6 @@ import Divider from "@mui/material/Divider";
 import IconButton from "@mui/material/IconButton";
 import Link from "@mui/material/Link";
 import Popover from "@mui/material/Popover";
-import Radio from "@mui/material/Radio";
 import Snackbar from "@mui/material/Snackbar";
 import Stack from "@mui/material/Stack";
 import Switch from "@mui/material/Switch";
@@ -27,7 +26,7 @@ import Typography from "@mui/material/Typography";
 import EmojiEventsIcon from "@mui/icons-material/EmojiEvents";
 
 import { api } from "../api/client";
-import type { CrownFollowStatus, CrowningPolicy, CrownJudgement } from "../api/types";
+import type { CrownFollowStatus, CrownJudgement } from "../api/types";
 import { fmtTimeShort } from "../utils/format";
 
 const POLL_MS = 60_000;
@@ -61,13 +60,13 @@ export default function FollowBest() {
   }, [load]);
 
   const enabled = info?.config.enabled ?? false;
-  const policy = info?.config.policy ?? "fused";
 
-  // ── The draft: pick a ranking, set its options, then Apply ─────────────────────────
-  // Nothing below the ranking list saves on its own. The choice, the chosen ranking's
-  // band and the speed budget are edited as one draft and written together by Apply, so
-  // the follower acts on a settled choice instead of on every click and keystroke on the
-  // way to it. The on/off switch stays instant: it is the master switch, not a setting.
+  // ── The draft: the speed budget, then Apply ────────────────────────────────────────
+  // Only under a methodology that states no judgement of its own (v20 and earlier) is the
+  // speed budget a setting; it is edited as one draft and written by Apply, so the
+  // follower acts on a settled budget instead of on every keystroke on the way to it. The
+  // on/off switch stays instant: it is the master switch, not a setting. There is no
+  // ranking to choose: the overnight ring alone decides the crown.
   const saved = draftFrom(info);
   const [draft, setDraft] = useState<Draft>(saved);
   const dirty = !sameDraft(draft, saved);
@@ -90,9 +89,6 @@ export default function FollowBest() {
       return;
     }
     const body: Parameters<typeof api.crownFollowUpdate>[0] = {};
-    if (draft.policy !== saved.policy) body.policy = draft.policy;
-    if (Number(draft.lcpBand) !== Number(saved.lcpBand)) body.lcp_band_pct = Number(draft.lcpBand);
-    if (Number(draft.fcpBand) !== Number(saved.fcpBand)) body.fcp_band_pct = Number(draft.fcpBand);
     const sb: { enabled?: boolean; lcp_pct?: number; fcp_pct?: number } = {};
     if (draft.budgetOn !== saved.budgetOn) sb.enabled = draft.budgetOn;
     if (Number(draft.budgetLcp) !== Number(saved.budgetLcp)) sb.lcp_pct = Number(draft.budgetLcp);
@@ -103,11 +99,10 @@ export default function FollowBest() {
     api
       .crownFollowUpdate(body)
       .then(() => {
-        const name = RANKINGS.find((r) => r.policy === draft.policy)?.label ?? draft.policy;
         setSnack({
           msg: enabled
-            ? `Applied: following ${name}. The firewall switches within a minute if that names a different profile.`
-            : `Saved: ${name} is the ranking to follow. Auto-apply is off, so the firewall stays as it is.`,
+            ? "Applied: the speed budget is saved. The firewall switches within a minute if the crown moves."
+            : "Saved: the speed budget. Auto-apply is off, so the firewall stays as it is.",
           sev: "success",
         });
         load();
@@ -164,13 +159,13 @@ export default function FollowBest() {
 
   const stats = info?.stats;
   const last = info?.status.last_result;
-  // The profile the follower actually writes, per the crowning policy. Falls back to the
-  // pooled crown for a check that predates the policy fields.
+  // The profile the follower actually writes: the Verdict's crown. Falls back to the
+  // pooled crown for a check that predates the governing fields.
   const followedFp = last?.governing_fingerprint ?? last?.crown_fingerprint ?? null;
   const followedName =
     last?.governing_name || last?.governing_label || last?.crown_name || followedFp;
   const followedLabel = last?.governing_label ?? last?.crown_label ?? null;
-  const followedSource = last?.governing_source ?? "fused";
+  const followedSource = last?.governing_source ?? "ring";
   // What the followed profile (and the duel champion) give up against the field's fastest
   // FCP and LCP — the trade automation is making, stated where it is chosen.
   const legGaps = useFastestGaps([followedFp, info?.duel_champion?.fingerprint]);
@@ -180,8 +175,9 @@ export default function FollowBest() {
     last.crown_fingerprint !== followedFp
   );
   const changes = (info?.events ?? []).filter((e) => e.kind === "change").slice(0, 5);
-  // Under a methodology that states its judgement, the version decides the crown and
-  // the policy and budget controls would move nothing, so the card says who decides instead.
+  // The ring decides the crown under every methodology. One that states its judgement
+  // fixes every number; one that does not (v20 and earlier) reads the speed budget from
+  // the settings, so only then does the card offer the budget controls.
   const judged = info?.config.judgement ?? null;
   // SQM off may hold the crown or not: a methodology number, so flipping it publishes.
   const setUnshaped = (allow: boolean) => {
@@ -278,112 +274,17 @@ export default function FollowBest() {
             />
           </Stack>
           <Typography variant="caption" color="text.secondary">
-            When on, the firewall is switched to whichever profile the chosen ranking names best.
+            When on, the firewall is switched to whichever profile the overnight ring crowns.
             Re-checked after every run, with a full check every{" "}
             {Math.round(((info?.config.interval_minutes ?? 360) / 60) * 10) / 10} h.
           </Typography>
 
-          {/* The first-class CROWNING POLICY: which verdict the follower acts on. Pick one;
-              only that ranking's own settings show under it; Apply writes the whole draft.
-              The pooled crown is always computed and shown below either way. */}
-          {judged && judged.source === "methodology" ? (
-            <MethodologyJudges j={judged} busy={busy} onAllowUnshaped={setUnshaped} />
-          ) : (
+          {/* Who decides the crown: the ring, always. The judgement says by which rules. */}
+          {judged && <MethodologyJudges j={judged} busy={busy} onAllowUnshaped={setUnshaped} />}
+          {judged && judged.source !== "methodology" && (
           <Box>
-            <Typography variant="caption" color="text.secondary">
-              Which ranking to follow
-            </Typography>
-            <Stack sx={{ mt: 0.5 }} spacing={0.25} role="radiogroup" aria-label="Which ranking to follow">
-              {RANKINGS.map((r) => {
-                const chosen = draft.policy === r.policy;
-                return (
-                  <Box
-                    key={r.policy}
-                    sx={{
-                      borderRadius: 1,
-                      border: 1,
-                      borderColor: chosen ? "warning.main" : "transparent",
-                      bgcolor: chosen ? "action.selected" : "transparent",
-                    }}
-                  >
-                    <Stack
-                      direction="row"
-                      alignItems="flex-start"
-                      spacing={0.5}
-                      onClick={() => !busy && edit({ policy: r.policy })}
-                      sx={{ cursor: busy ? "default" : "pointer", pr: 1 }}
-                    >
-                      <Radio
-                        size="small"
-                        checked={chosen}
-                        disabled={busy}
-                        onChange={() => edit({ policy: r.policy })}
-                        inputProps={{ "aria-label": r.label }}
-                        sx={{ p: 0.5 }}
-                      />
-                      <Box sx={{ py: 0.5 }}>
-                        <Typography variant="body2" sx={{ lineHeight: 1.3 }}>
-                          {r.label}
-                          {policy === r.policy && (
-                            <Typography component="span" variant="caption" color="text.secondary">
-                              {" "}· current
-                            </Typography>
-                          )}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary" sx={{ display: "block", lineHeight: 1.3 }}>
-                          {r.blurb}
-                        </Typography>
-                      </Box>
-                    </Stack>
-                    <Collapse in={chosen} unmountOnExit>
-                      <Box sx={{ pl: 4.5, pr: 1, pb: 1 }}>
-                        {(r.policy === "lcp_first" || r.policy === "fcp_first") && (
-                          <BandField
-                            leg={r.policy === "lcp_first" ? "lcp" : "fcp"}
-                            value={r.policy === "lcp_first" ? draft.lcpBand : draft.fcpBand}
-                            onChange={(v) => edit(r.policy === "lcp_first" ? { lcpBand: v } : { fcpBand: v })}
-                            disabled={busy}
-                          />
-                        )}
-                        {r.policy === "duel" &&
-                          (info?.duel_champion ? (
-                            <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
-                              Current champion:{" "}
-                              <b>
-                                {info.duel_champion.name ||
-                                  info.duel_champion.label ||
-                                  info.duel_champion.fingerprint}
-                              </b>
-                              {info.duel_champion.decisive ? "" : " (by draws only)"} · duel #
-                              {info.duel_champion.duel_id}
-                              {!info.duel_champion.decisive
-                                ? ". Not decisive, so the pooled crown is followed instead."
-                                : ""}
-                              <FastestGapLine
-                                gaps={legGaps.gaps[info.duel_champion.fingerprint]}
-                                fastest={legGaps.fastest}
-                              />
-                            </Typography>
-                          ) : (
-                            <Typography variant="caption" color="text.disabled" sx={{ display: "block" }}>
-                              No fresh duel verdict yet, so the pooled crown is followed instead.
-                            </Typography>
-                          ))}
-                        {r.policy !== "lcp_first" && r.policy !== "fcp_first" && r.policy !== "duel" && (
-                          <Typography variant="caption" color="text.disabled" sx={{ display: "block" }}>
-                            No extra settings for this ranking.
-                          </Typography>
-                        )}
-                      </Box>
-                    </Collapse>
-                  </Box>
-                );
-              })}
-            </Stack>
-
-            {/* The speed budget guards whichever ranking is chosen, so it sits under the
-                list rather than inside one option. */}
-            <Tooltip title="Auto-apply will not follow a profile that is clearly slower than the field's fastest LCP or FCP by more than this; it follows the first ranking whose pick fits and says so. Gaps inside the measurement noise never count.">
+            {/* This methodology states no budget of its own, so the setting is the budget. */}
+            <Tooltip title="The crown may not be a profile clearly slower than one it raced in the ring, on LCP or FCP, by more than this; the next profile in the ring's standings that fits holds it instead, and the card says so. Gaps inside the measurement noise never count.">
               <Box sx={{ mt: 1 }}>
                 <Stack direction="row" spacing={1} alignItems="center">
                   <Switch
@@ -394,7 +295,7 @@ export default function FollowBest() {
                     inputProps={{ "aria-label": "Speed budget" }}
                   />
                   <Typography variant="caption" color="text.secondary">
-                    Speed budget (applies to any ranking)
+                    Speed budget
                   </Typography>
                 </Stack>
                 <Collapse in={draft.budgetOn} unmountOnExit>
@@ -408,7 +309,7 @@ export default function FollowBest() {
                     </Typography>
                     <PctField value={draft.budgetFcp} onChange={(v) => edit({ budgetFcp: v })} disabled={busy} max={200} label="FCP budget" />
                     <Typography variant="caption" color="text.secondary">
-                      % slower FCP than the fastest
+                      % slower FCP than a profile it raced
                     </Typography>
                   </Stack>
                 </Collapse>
@@ -440,35 +341,16 @@ export default function FollowBest() {
 
           <Divider />
 
-          {/* What the follower actually WRITES is the governing crown — the one the crowning
-              policy resolved. This block used to render the pooled crown under the heading
-              "Crown", with the on-crown chip beside it, while `policy = "duel"` was applying
-              the duel champion: the popover named one profile and the firewall was on
-              another, and the chip belonged to neither line. The pooled crown is still
-              shown, demoted, because it is the tracked statistic the churn stats count. */}
+          {/* What the follower actually WRITES is the governing crown — the Verdict's. The
+              pooled crown is still shown, demoted, because it is the tracked statistic the
+              churn stats count. */}
           <Box>
             <Typography variant="caption" color="text.secondary">
               {followedSource === "ring"
                 ? "Following · the ring's champion"
-                : followedSource === "fused"
-                ? "Following · Overall ranking"
-                : followedSource === "duel"
-                  ? "Following · duel champion"
-                  : followedSource === "math"
-                    ? "Following · fastest on paper (FCP × LCP)"
-                    : followedSource === "lcp_first"
-                      ? "Following · LCP first"
-                      : followedSource === "fcp_first"
-                        ? "Following · FCP first"
-                      : policy === "lcp_first" || policy === "fcp_first"
-                        ? "Following · pooled crown (no confident FCP and LCP reading yet)"
-                    : policy === "math"
-                      ? "Following · pooled crown (no confident FCP × LCP reading yet)"
-                  : policy === "duel"
-                    ? "Following · pooled crown (no fresh duel verdict)"
-                    : policy === "fused"
-                      ? "Following · pooled crown (the Overall ranking names nobody yet)"
-                      : "Following · pooled crown"}
+                : followedSource === "pooled"
+                  ? "Following · pooled crown (the ring has decided nothing yet)"
+                  : `Following · ${followedSource}`}
             </Typography>
             {followedFp ? (
               <>
@@ -628,10 +510,10 @@ export default function FollowBest() {
   );
 }
 
-// ── Ranking choices and the draft ──────────────────────────────────────────────────
+// ── Who decides, and the draft ──────────────────────────────────────────────────
 
-/** Who decides the crown, when the methodology states it: read-only, because changing it
- * is publishing a new methodology, not a setting. */
+/** Who decides the crown: the ring, under every methodology. Read-only, because changing
+ * it is publishing a new methodology, not a setting. */
 function MethodologyJudges({
   j,
   busy,
@@ -649,69 +531,44 @@ function MethodologyJudges({
         Who decides the crown · methodology {short}
       </Typography>
       <Typography variant="body2" sx={{ mt: 0.5 }}>
-        {j.crowned_by === "ring"
-          ? `The ring's champion (${j.ring_crown_rule} rule${j.ring_min_margin > 0 ? `, wins by ${j.ring_min_margin} pts or more` : ", a win is a win"}). A draw leaves the crown where it is.`
-          : "The crowning policy the methodology names."}
+        {`The overnight ring's champion (${j.ring_crown_rule} rule${j.ring_min_margin > 0 ? `, wins by ${j.ring_min_margin} pts or more` : ", a win is a win"}). A draw leaves the crown where it is.`}
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
         {b.enabled
-          ? `Kept within the speed budget: at most ${b.lcp_pct}% slower LCP and ${b.fcp_pct}% slower FCP than a profile it raced, judged on ${j.budget_judged_on === "ring" ? "head-to-head milliseconds" : "the pooled record"}.`
+          ? `Kept within the speed budget: at most ${b.lcp_pct}% slower LCP and ${b.fcp_pct}% slower FCP than a profile it raced, judged on head-to-head milliseconds.`
           : "No speed budget."}{" "}
       </Typography>
-      <Tooltip title="SQM off always races in the ring. This decides whether it may win the crown. SQM is what protects the link when it is saturated or chatty, so it is off by default. Flipping it publishes the methodology with this one change; scores carry over.">
-        <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 0.5 }}>
-          <Switch
-            size="small"
-            checked={j.allow_unshaped_crown}
-            disabled={busy}
-            onChange={(e) => onAllowUnshaped(e.target.checked)}
-            inputProps={{ "aria-label": "SQM off may hold the crown" }}
-          />
-          <Typography variant="caption" color="text.secondary">
-            SQM off may hold the crown
+      {j.source === "methodology" ? (
+        <>
+          <Tooltip title="SQM off always races in the ring. This decides whether it may win the crown. SQM is what protects the link when it is saturated or chatty, so it is off by default. Flipping it publishes the methodology with this one change; scores carry over.">
+            <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 0.5 }}>
+              <Switch
+                size="small"
+                checked={j.allow_unshaped_crown}
+                disabled={busy}
+                onChange={(e) => onAllowUnshaped(e.target.checked)}
+                inputProps={{ "aria-label": "SQM off may hold the crown" }}
+              />
+              <Typography variant="caption" color="text.secondary">
+                SQM off may hold the crown
+              </Typography>
+            </Stack>
+          </Tooltip>
+          <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
+            The rest are part of the methodology, so changing them means publishing a new version.
           </Typography>
-        </Stack>
-      </Tooltip>
-      <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
-        The rest are part of the methodology, so changing them means publishing a new version.
-      </Typography>
+        </>
+      ) : (
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
+          This methodology states no judgement of its own, so the ring's rules and the speed
+          budget below come from the settings.
+        </Typography>
+      )}
     </Box>
   );
 }
 
-const RANKINGS: { policy: CrowningPolicy; label: string; blurb: string }[] = [
-  {
-    policy: "fused",
-    label: "Overall (both records)",
-    blurb: "Pooled results and head-to-head duels fitted together. The default.",
-  },
-  { policy: "pooled", label: "Pooled Overall", blurb: "The all-time best by average across every run." },
-  {
-    policy: "duel",
-    label: "Duel champion",
-    blurb: "The latest head-to-head winner, measured in the same weather.",
-  },
-  {
-    policy: "math",
-    label: "Fastest on paper",
-    blurb: "Lowest FCP × LCP in milliseconds. Can switch on small differences.",
-  },
-  {
-    policy: "lcp_first",
-    label: "LCP first",
-    blurb: "Among profiles close to the best LCP, the one with the fastest FCP.",
-  },
-  {
-    policy: "fcp_first",
-    label: "FCP first",
-    blurb: "Among profiles close to the best FCP, the one with the fastest LCP.",
-  },
-];
-
 type Draft = {
-  policy: CrowningPolicy;
-  lcpBand: string;
-  fcpBand: string;
   budgetOn: boolean;
   budgetLcp: string;
   budgetFcp: string;
@@ -720,9 +577,6 @@ type Draft = {
 function draftFrom(info: CrownFollowStatus | null): Draft {
   const budget = info?.config.speed_budget ?? { enabled: true, lcp_pct: 20, fcp_pct: 25 };
   return {
-    policy: info?.config.policy ?? "fused",
-    lcpBand: String(info?.config.lcp_band_pct ?? 10),
-    fcpBand: String(info?.config.fcp_band_pct ?? 10),
     budgetOn: budget.enabled,
     budgetLcp: String(budget.lcp_pct),
     budgetFcp: String(budget.fcp_pct),
@@ -731,10 +585,7 @@ function draftFrom(info: CrownFollowStatus | null): Draft {
 
 function sameDraft(a: Draft, b: Draft): boolean {
   return (
-    a.policy === b.policy &&
     a.budgetOn === b.budgetOn &&
-    Number(a.lcpBand) === Number(b.lcpBand) &&
-    Number(a.fcpBand) === Number(b.fcpBand) &&
     Number(a.budgetLcp) === Number(b.budgetLcp) &&
     Number(a.budgetFcp) === Number(b.budgetFcp)
   );
@@ -745,8 +596,6 @@ function validateDraft(d: Draft): string | null {
     const n = Number(v);
     return v.trim() !== "" && Number.isFinite(n) && n >= 0 && n <= max;
   };
-  if (d.policy === "lcp_first" && !inRange(d.lcpBand, 50)) return "The LCP band must be between 0 and 50%.";
-  if (d.policy === "fcp_first" && !inRange(d.fcpBand, 50)) return "The FCP band must be between 0 and 50%.";
   if (d.budgetOn && (!inRange(d.budgetLcp, 200) || !inRange(d.budgetFcp, 200)))
     return "A speed budget must be between 0 and 200%.";
   return null;
@@ -774,26 +623,5 @@ function PctField(props: {
         style: { width: 44, padding: "2px 6px", fontSize: 12 },
       }}
     />
-  );
-}
-
-function BandField(props: {
-  leg: "lcp" | "fcp";
-  value: string;
-  onChange: (v: string) => void;
-  disabled: boolean;
-}) {
-  const leg = props.leg.toUpperCase();
-  const other = props.leg === "lcp" ? "FCP" : "LCP";
-  return (
-    <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-      <Typography variant="caption" color="text.secondary">
-        Close means within
-      </Typography>
-      <PctField value={props.value} onChange={props.onChange} disabled={props.disabled} max={50} label={`${leg} band`} />
-      <Typography variant="caption" color="text.secondary">
-        % of the best {leg}, traded for a faster {other}.
-      </Typography>
-    </Stack>
   );
 }

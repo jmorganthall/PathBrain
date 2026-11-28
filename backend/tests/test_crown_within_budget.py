@@ -65,15 +65,14 @@ def budget(monkeypatch):
 
     monkeypatch.setattr(crowning, "budget_checks", fake)
     with session_scope() as s:
-        save_config(s, {"crown_follow": {"policy": "fused", "speed_budget": {"enabled": True, "lcp_pct": 10, "fcp_pct": 20}}})
+        save_config(s, {"crown_follow": {"speed_budget": {"enabled": True, "lcp_pct": 10, "fcp_pct": 20}}})
         row = s.get(Methodology, VERSION)
         saved = copy.deepcopy(row.definition)
         row.definition = {**copy.deepcopy(row.definition), "ranking": {"crown_within_speed_budget": True}}
     yield over
     with session_scope() as s:
         s.get(Methodology, VERSION).definition = saved
-        save_config(s, {"crown_follow": {"policy": "fused",
-                                         "speed_budget": dict(crowning.DEFAULT_SPEED_BUDGET)}})
+        save_config(s, {"crown_follow": {"speed_budget": dict(crowning.DEFAULT_SPEED_BUDGET)}})
 
 
 def test_a_profile_over_the_budget_cannot_wear_the_crown(budget):
@@ -90,10 +89,9 @@ def test_a_profile_over_the_budget_cannot_wear_the_crown(budget):
         assert rows[_fp("slow_best")]["over_speed_budget"][0]["pct"] == 145.0
         assert [p["fingerprint"] for p in r["crown_budget"]["passed_over"]] == [_fp("slow_best")]
         assert "over the speed budget" in r["verdict"]
-        # The crown and Auto-apply name one profile, and Auto-apply needs no fallback.
+        # The fused crown names the same profile. (It is evidence beside the Verdict now:
+        # the ring decides what Auto-apply follows, S20.)
         assert o.crown(s)["fingerprint"] == _fp("quick")
-        followed = crowning.resolve(s, pooled_best_fp=_fp("slow_best"))
-        assert followed["fingerprint"] == _fp("quick") and followed["source"] == "fused"
 
 
 def test_cannot_tell_never_refuses_the_crown(budget):
