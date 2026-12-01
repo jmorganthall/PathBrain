@@ -3010,9 +3010,11 @@ def _judgement_out(session: Session) -> Mapping[str, object]:
     """The current methodology's judgement as the crown card reads it."""
     from dataclasses import asdict
 
-    from ..methodology import current_judgement
+    from ..methodology import crown_measure, current_judgement
 
-    return asdict(current_judgement(session))
+    judged = current_judgement(session)
+    # What the ring scores head to head (the crown card's pick), beside who decides.
+    return {**asdict(judged), "crown_measure": crown_measure(judged.version)}
 
 
 def _crown_follow_names(session: Session, fingerprints: list[str | None]) -> dict[str, str]:

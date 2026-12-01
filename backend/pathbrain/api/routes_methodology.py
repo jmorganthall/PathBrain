@@ -25,6 +25,8 @@ from ..methodology import (
     current_version,
     ensure_current_methodology,
     publish_sites,
+    CROWN_MEASURES,
+    publish_crown_measure,
     publish_unshaped_crown,
     serialize,
     summarize,
@@ -408,6 +410,28 @@ def publish_unshaped_crown_route(body: dict = Body(...), session: Session = Depe
         raise HTTPException(status_code=400, detail='body must be {"allow": true|false}')
     try:
         row, info = publish_unshaped_crown(session, body["allow"])
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    session.commit()
+    if not info["changed"]:
+        return {**info, "job_id": None}
+    job_id = jobs.start("regrade", f"Re-grade under {row.version}", _regrade_job, href="/methodology")
+    return {**info, "job_id": job_id}
+
+
+@router.post("/methodologies/crown-measure", status_code=202)
+def publish_crown_measure_route(body: dict = Body(...), session: Session = Depends(get_session)) -> Mapping[str, object]:
+    """What the overnight ring scores head to head: the crown card's crown-measure pick.
+    Publishes the current methodology with its Overall set to the measure, as a version of its
+    own (`methodology.publish_crown_measure`), then the usual re-grade, which recomputes
+    because a new Overall is a new scale. Body: ``{"measure": "speed_smoothness" |
+    "fastest_on_paper"}``. 400 for another measure or when the current version states no
+    judgement block."""
+    measure = body["measure"] if isinstance(body, dict) and "measure" in body else None
+    if measure not in CROWN_MEASURES:
+        raise HTTPException(status_code=400, detail=f"body must be {{\"measure\": one of {list(CROWN_MEASURES)}}}")
+    try:
+        row, info = publish_crown_measure(session, measure)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     session.commit()
