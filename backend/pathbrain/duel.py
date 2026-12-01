@@ -595,6 +595,30 @@ def _crowned_by_ring(session) -> bool:
         return False
 
 
+def title_seed(session) -> tuple[str, str | None] | None:
+    """Where the title's chain starts under a methodology that crowns by the ring:
+    ``(the sitting crown's fingerprint, when the Verdict last decided it)``, else ``None``.
+
+    The belt used to be replayed from the first decided match in the ledger's window (the
+    newest 50 sessions), which is a different chain from the crown the ring defends: on
+    Nov 30 the replay was seeded by an October bout between two profiles neither of which
+    was the crown, so the badge, the stored champion and the next crown read a title the
+    sitting crown never held. Seeding the replay with the crown itself makes the title and
+    the crown one chain: it starts with the crown and moves only when someone beats it.
+    ``None`` (a legacy methodology, or no Verdict row yet) keeps the unseeded replay."""
+    if not _crowned_by_ring(session):
+        return None
+    try:
+        from .verdict import crown
+
+        read = crown(session)
+    except Exception:  # noqa: BLE001 — a seed is an improvement, never a reason to fail a read
+        return None
+    if read is None or not read.fingerprint or read.basis != "verdict":
+        return None
+    return str(read.fingerprint), read.since
+
+
 def _live_scoreboard(
     *,
     bout: int,
@@ -1446,8 +1470,15 @@ def chronological_matchups(sessions_data: list[dict]) -> list[dict]:
     return out
 
 
-def lineal_belt(sessions_data: list[dict]) -> dict | None:
+def lineal_belt(
+    sessions_data: list[dict], seed: tuple[str, str | None] | None = None
+) -> dict | None:
     """Replay the ledger and return who holds the belt, or None if nobody does yet.
+
+    ``seed`` (`title_seed`: the sitting crown and when it was decided) starts the chain at
+    the crown instead of at the window's first decided match, and replays only the bouts
+    since. Seeded, a decided win against the holder takes the title outright — "a win is a
+    win" (Josh, Nov 26) — with no shared-record gate and no margin; a draw keeps it.
 
     The belt is seeded by the first decided matchup — before that there is no title to
     take. It then moves only when the holder is beaten AND the winner leads their whole
@@ -1478,7 +1509,16 @@ def lineal_belt(sessions_data: list[dict]) -> dict | None:
     took_from: str | None = None
     last_bout_at: str | None = None
 
+    seed_since: datetime | None = None
+    if seed is not None:
+        holder = seed[0]
+        seed_since = _parse_finished(seed[1])
+
     for m in chronological_matchups(sessions_data):
+        if seed_since is not None:
+            done = _parse_finished(m["_finished_at"])
+            if done is not None and done <= seed_since:
+                continue  # decided before the crown was: already part of how it got there
         inc, cha = str(m["incumbent"]), str(m["challenger"])
         # Rounds accumulate from every bout, decided or drawn: a drawn bout still says
         # something about who wins rounds against whom, which is the finer of the two
@@ -1511,7 +1551,7 @@ def lineal_belt(sessions_data: list[dict]) -> dict | None:
         # The holder was beaten. The belt moves only if the winner's WHOLE record against
         # it now favours the winner on both counts — so a single snap against a profile
         # that has beaten you repeatedly is a win, not a title.
-        if (
+        if seed is not None or (
             matches.get((winner, holder), 0) > matches.get((holder, winner), 0)
             and rounds.get((winner, holder), 0) > rounds.get((holder, winner), 0)
         ):
@@ -1545,6 +1585,7 @@ def belt_holder(
     ratings: dict[str, dict],
     rule: str = DEFAULT_CROWN_RULE,
     sigma: float = 0.0,
+    seed: tuple[str, str | None] | None = None,
 ) -> tuple[str | None, dict | None, str]:
     """``(fingerprint, lineal detail or None, why)`` — the one answer to "who is champion?".
 
@@ -1563,7 +1604,7 @@ def belt_holder(
     is a separate question — `defender_reference` — and under the rating rule it is still
     the belt-holder, because a title has to be fought for to be winnable.
     """
-    belt = lineal_belt(sessions_data)
+    belt = lineal_belt(sessions_data, seed)
     if rule == LINEAL_RULE:
         if belt is not None:
             return belt["fingerprint"], belt, (
@@ -1595,6 +1636,7 @@ def defender_reference(
     ratings: dict[str, dict],
     rule: str = DEFAULT_CROWN_RULE,
     sigma: float = 0.0,
+    seed: tuple[str, str | None] | None = None,
 ) -> str | None:
     """Who walks into the ring to be challenged — **the title-holder**, under every rule
     that has a title.
@@ -1608,7 +1650,7 @@ def defender_reference(
     """
     if rule == FLOOR_RULE:
         return ledger_leader(ratings)
-    belt = lineal_belt(sessions_data)
+    belt = lineal_belt(sessions_data, seed)
     if belt is not None:
         return belt["fingerprint"]
     # No title yet: the standings' #1 under the rating rule, the floor under lineal (as
@@ -1891,7 +1933,9 @@ def select_incumbent(
     # rule, where the champion the ring names may be a different profile. That split is
     # the measured design: the belt keeps the bouts about a title that can be lost, the
     # rating reads the whole ledger to say who is best.
-    belt_fp = defender_reference(_ledger_sessions(session), ratings, rule, sigma or 0.0)
+    belt_fp = defender_reference(
+        _ledger_sessions(session), ratings, rule, sigma or 0.0, title_seed(session)
+    )
     fp, why = ring_leader(field, ratings, baseline, belt_fp, sigma)
     if fp is not None:
         return fp, why
@@ -2049,6 +2093,7 @@ def queue_with_reasons(
     ratings: dict[str, dict] | None = None,
     fused: dict | None = None,
     round_budget: int | None = None,
+    ring_leader_fp: str | None = None,
 ) -> tuple[list[str], dict[str, str]]:
     """``(queue, dropped)`` — the queue, and why each entry was refused.
 
@@ -2060,7 +2105,7 @@ def queue_with_reasons(
     order = _queue_for_mode(
         field, heirs, incumbent_fp,
         contenders=contenders, top_n=top_n, baseline=baseline, ratings=ratings, fused=fused,
-        round_budget=round_budget,
+        round_budget=round_budget, ring_leader_fp=ring_leader_fp,
     )
     blocked = undecidable_bouts(field, incumbent_fp, order)
     if blocked:
@@ -2083,6 +2128,7 @@ def _queue_for_mode(
     ratings: dict[str, dict] | None = None,
     fused: dict | None = None,
     round_budget: int | None = None,
+    ring_leader_fp: str | None = None,
 ) -> list[str]:
     """Who the champion actually fights, in order.
 
@@ -2132,7 +2178,7 @@ def _queue_for_mode(
     if contenders == "ring":
         order = contender_order(
             field, ratings or {}, incumbent_fp, baseline=baseline, heirs=heirs, fused=fused,
-            round_budget=round_budget,
+            round_budget=round_budget, ring_leader_fp=ring_leader_fp,
         )
         return [c["fingerprint"] for c in order]
     if contenders == "levers":
@@ -2270,6 +2316,7 @@ def contender_tiers(
     incumbent_fp: str | None = None,
     fused: dict | None = None,
     round_budget: int | None = None,
+    ring_leader_fp: str | None = None,
 ) -> dict[str, int]:
     """Each queued profile's priority tier, derived from the same field the queue was built
     from (so there is no second ranking to drift out of step with the first).
@@ -2280,6 +2327,7 @@ def contender_tiers(
     if ratings is not None and incumbent_fp is not None:
         by_fp = {c["fingerprint"]: c["tier"] for c in contender_order(
             field, ratings, incumbent_fp, fused=fused, round_budget=round_budget,
+            ring_leader_fp=ring_leader_fp,
         )}
         return {fp: by_fp.get(fp, UNTESTED_TIER) for fp in queue}
     profiles = {p["fingerprint"]: p for p in field.get("profiles", [])}
@@ -2367,6 +2415,47 @@ def _challenger_order(
     ]
 
 
+def promoted_ring_leader(
+    session,
+    field: dict,
+    ratings: dict[str, dict],
+    defender_fp: str,
+    *,
+    baseline: list[dict] | None = None,
+    cooldown_hours: float = 6.0,
+    fought: set[frozenset[str]] | None = None,
+    rank_sigma: float | None = None,
+) -> str | None:
+    """The ring's #1 (the best *raceable* rated profile) when it gets first billing against
+    ``defender_fp`` — not the defender itself, not fought this session, not decided against
+    it within ``cooldown_hours`` — else ``None``. One function, so the engine's pick
+    (`next_challenger`) and the fight-card preview (`fight_card`) can't disagree about
+    whether the ring's #1 is up next."""
+    fought = fought or set()
+    raceable = {
+        p["fingerprint"] for p in field.get("profiles", [])
+        if _reachable(p.get("settings"), baseline)
+    }
+    top_fp = ledger_leader(ratings, sigma=rank_sigma)
+    ring_leader_fp = ledger_leader(ratings, raceable, sigma=rank_sigma)
+    if top_fp is not None and top_fp != defender_fp and top_fp != ring_leader_fp:
+        log.info(
+            "Duel: the ring's #1 (%s) %s — promoting the best raceable rated profile (%s)",
+            top_fp,
+            "cannot be applied to the live firewall" if any(
+                p["fingerprint"] == top_fp for p in field.get("profiles", [])
+            ) else "has no stored settings to apply",
+            ring_leader_fp,
+        )
+    if ring_leader_fp is not None and (
+        ring_leader_fp == defender_fp
+        or frozenset((defender_fp, ring_leader_fp)) in fought
+        or _recently_decided(session, defender_fp, ring_leader_fp, cooldown_hours)
+    ):
+        return None
+    return ring_leader_fp
+
+
 def next_challenger(
     session,
     field: dict,
@@ -2420,27 +2509,10 @@ def next_challenger(
     # rating may have been measured on settings PathBrain no longer writes, and seating it
     # would fail every leg. The best *raceable* rated profile takes the promotion instead,
     # and the unraceable one is named in the log rather than skipped in silence.
-    raceable = {
-        p["fingerprint"] for p in field.get("profiles", [])
-        if _reachable(p.get("settings"), baseline)
-    }
-    top_fp = ledger_leader(ratings, sigma=rank_sigma)
-    ring_leader_fp = ledger_leader(ratings, raceable, sigma=rank_sigma)
-    if top_fp is not None and top_fp != defender_fp and top_fp != ring_leader_fp:
-        log.info(
-            "Duel: the ring's #1 (%s) %s — promoting the best raceable rated profile (%s)",
-            top_fp,
-            "cannot be applied to the live firewall" if any(
-                p["fingerprint"] == top_fp for p in field.get("profiles", [])
-            ) else "has no stored settings to apply",
-            ring_leader_fp,
-        )
-    if ring_leader_fp is not None and (
-        ring_leader_fp == defender_fp
-        or frozenset((defender_fp, ring_leader_fp)) in fought
-        or _recently_decided(session, defender_fp, ring_leader_fp, cooldown_hours)
-    ):
-        ring_leader_fp = None
+    ring_leader_fp = promoted_ring_leader(
+        session, field, ratings, defender_fp, baseline=baseline,
+        cooldown_hours=cooldown_hours, fought=fought, rank_sigma=rank_sigma,
+    )
     order = [
         c
         for c in _challenger_order(
@@ -2716,6 +2788,24 @@ def contender_order(
     for fp, p in profiles.items():
         if fp == incumbent_fp:
             continue
+        if fp == ring_leader_fp and (fp in heir_set or _reachable(p.get("settings"), baseline)):
+            # The ring rates this profile above the one wearing the belt. Resolve it —
+            # ahead of the fused-rival check, so a ring #1 that is also one of the Overall
+            # ranking's open rivals keeps its tier 0 rather than queueing at tier 1.
+            out.append({
+                "fingerprint": fp,
+                "tier": RING_LEADER_TIER,
+                "rating": round(ratings[fp]["rating"], 1) if ratings.get(fp) else None,
+                "ceiling": None,
+                "pooled_overall": p.get("overall"),
+                "pooled_ceiling": p.get("optimistic"),
+                "prior_overall": p.get("prior_overall"),
+                "why": (
+                    "the ring's #1 isn't the champion — two head-to-head verdicts "
+                    "disagreeing, which one match can settle"
+                ),
+            })
+            continue
         if fused and (fp == fused_best or fp in fused_rivals) and (
             fp in heir_set or _reachable(p.get("settings"), baseline)
         ) and _settleable(fp, fused_rivals.get(fp) or {}):
@@ -2745,22 +2835,6 @@ def contender_order(
                 "prior_overall": p.get("prior_overall"),
                 "fused_z": z,
                 "why": why,
-            })
-            continue
-        if fp == ring_leader_fp and (fp in heir_set or _reachable(p.get("settings"), baseline)):
-            # The ring rates this profile above the one wearing the belt. Resolve it.
-            out.append({
-                "fingerprint": fp,
-                "tier": RING_LEADER_TIER,
-                "rating": round(ratings[fp]["rating"], 1) if ratings.get(fp) else None,
-                "ceiling": None,
-                "pooled_overall": p.get("overall"),
-                "pooled_ceiling": p.get("optimistic"),
-                "prior_overall": p.get("prior_overall"),
-                "why": (
-                    "the ring's #1 isn't the champion — two head-to-head verdicts "
-                    "disagreeing, which one match can settle"
-                ),
             })
             continue
         # A profile with no pooled score is still raceable — it's simply unknown twice over
@@ -4333,11 +4407,12 @@ def _run_ring(
             # the fitted rating by default — is what the stored row carries, written every
             # cycle because it changes mid-session and a badge that waits for session end
             # reads stale. Under the lineal rule the two are the same profile.
+            seed_now = title_seed(session)
             belt_now = defender_reference(
-                _ledger_sessions(session), ratings, crown_rule(cfg), rank_sigma(cfg)
+                _ledger_sessions(session), ratings, crown_rule(cfg), rank_sigma(cfg), seed_now
             )
             champion_now, _, _ = belt_holder(
-                _ledger_sessions(session), ratings, crown_rule(cfg), rank_sigma(cfg)
+                _ledger_sessions(session), ratings, crown_rule(cfg), rank_sigma(cfg), seed_now
             )
             # Unfinished business gets its rematch — once. A challenger that WON its match
             # without taking the belt (their shared record doesn't favour it yet) has
@@ -4898,7 +4973,7 @@ def _drive(duel_id: int) -> None:
                 # apply an unreachable profile.
                 final_fp, _, _ = belt_holder(
                     _ledger_sessions(session), ledger_ratings(session), crown_rule(cfg),
-                    rank_sigma(cfg),
+                    rank_sigma(cfg), title_seed(session),
                 )
                 final_fp = final_fp or incumbent_fp
                 champion = settings_by_fp.get(final_fp) or {}
@@ -5138,6 +5213,15 @@ def fight_card(session, limit: int = 12, contenders: str | None = None,
         h["fingerprint"]: h.get("reason") for h in (heirs.get("items") or []) if h.get("fingerprint")
     }
     mode = str(cfg.get("contenders", "ring") or "ring")
+    # The same promotion the engine makes before each bout (`next_challenger`): the ring's
+    # #1 opens the card when it isn't the one defending and isn't on its rematch cooldown.
+    # Without it the preview ranked the ring's #1 as an ordinary contender and could leave
+    # it off the card entirely while the ladder was about to seat it first.
+    ring_leader_fp = promoted_ring_leader(
+        session, field, ratings, incumbent_fp, baseline=live,
+        cooldown_hours=rematch_hours(cfg),
+        rank_sigma=(rank_sigma(cfg) if crown_rule(cfg) == RATING_RULE else None),
+    ) if mode == "ring" else None
     order, dropped = queue_with_reasons(
         field,
         heirs,
@@ -5148,6 +5232,7 @@ def fight_card(session, limit: int = 12, contenders: str | None = None,
         ratings=ratings,
         fused=fused_target,
         round_budget=round_budget,
+        ring_leader_fp=ring_leader_fp,
     )
     # The ring's reason for each entry — so the preview explains the running order in the
     # ladder's own terms rather than restating the pooled standings.
@@ -5155,7 +5240,7 @@ def fight_card(session, limit: int = 12, contenders: str | None = None,
         c["fingerprint"]: c
         for c in contender_order(
             field, ratings, incumbent_fp, baseline=live, heirs=heirs, fused=fused_target,
-            round_budget=round_budget,
+            round_budget=round_budget, ring_leader_fp=ring_leader_fp,
         )
     }
     fused_rival_fps = {
@@ -5173,7 +5258,7 @@ def fight_card(session, limit: int = 12, contenders: str | None = None,
 
     tiers = contender_tiers(
         field, order, ratings if mode == "ring" else None, incumbent_fp, fused=fused_target,
-        round_budget=round_budget,
+        round_budget=round_budget, ring_leader_fp=ring_leader_fp,
     )
     # Lever mode: a generated step is not in the field, so the preview needs its label and
     # the lever it moves from the variant list itself (kept beside the field rather than
@@ -5316,7 +5401,9 @@ def latest_champion(session, max_age_days: int, rule: str | None = None) -> dict
     # ``rule`` names the crown rule to replay under (a methodology preview asks for its
     # own); by default the ring's, which a ring-crowning methodology already sets.
     rule = rule if rule in CROWN_RULES else crown_rule(duel_cfg)
-    fp, belt, _why = belt_holder(sessions_data, ratings, rule, rank_sigma(duel_cfg))
+    fp, belt, _why = belt_holder(
+        sessions_data, ratings, rule, rank_sigma(duel_cfg), title_seed(session)
+    )
     if fp is None:
         return None
 
@@ -5504,6 +5591,7 @@ def standings(limit_sessions: int = 50) -> dict:
         # Read inside the same session as the ledger: the belt rule decides which of the
         # two verdicts the badge states, and reading it later would need a second session.
         cfg = _duel_config(session)
+        title_seed_now = title_seed(session)
 
     records: dict[str, dict] = {}
     h2h: dict[str, dict[str, dict]] = {}
@@ -5763,11 +5851,12 @@ def standings(limit_sessions: int = 50) -> dict:
     # the badge honest and the title unwinnable: the holder defends every bout, so no
     # challenger accumulates the second opponent its floor would need to overtake one.)
     rule = crown_rule(cfg)
-    champion_fp, belt, champion_why = belt_holder(sessions_data, ratings, rule, sigma)
+    seed = title_seed_now
+    champion_fp, belt, champion_why = belt_holder(sessions_data, ratings, rule, sigma, seed)
     # The lineal belt is reported BESIDE the champion whatever the rule: under the default
     # rating rule the champion is row 1 and the belt is whoever defends, and the claims
     # strip needs both names to say whether they agree.
-    lineal = lineal_belt(sessions_data)
+    lineal = lineal_belt(sessions_data, seed)
     champion = None
     by_fp = {r["fingerprint"]: r for r in table}
     belt_out = None

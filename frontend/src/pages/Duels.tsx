@@ -1636,18 +1636,16 @@ function RingBoard({ live }: { live: DuelLive }) {
   );
 }
 
-// ── The claims to "best", side by side ──────────────────────────────────────────────
+// ── The crown, and the ring's #1 beside it ──────────────────────────────────────────
 //
-// Three verdicts can name three different profiles at once: the lineal BELT (who beat
-// whom — a chain of custody; it defends), the standings' RING #1 (the fitted head-to-head
-// rating over the whole ledger — the ring's named winner under the default rule), and the
-// POOLED CROWN (highest all-time Overall — the observational verdict). The ladder already
-// resolves their disagreements pairwise, in priority order — the ring #1 challenges the
-// belt, the pooled crown gets the ring when it disagrees — but the card never said you
-// were watching one edge of a triangle, which read as "we're only racing two profiles".
-// This states all the claims, whether they agree, which one the ring names as its answer,
-// and which edge the live match is testing.
-function ThreeClaims({
+// One chain names the best profile: the crown. It stands in the ring and changes hands
+// only when a challenger beats it in a match (a narrow win counts, a draw keeps it), and
+// the title the ring replays starts from the crown itself, so the two can no longer name
+// different profiles. The ring's #1 by fitted rating is evidence beside it, not a rival
+// claim: when it is a different profile it is the crown's next challenger. The pooled
+// all-time Overall used to sit here as a third "claim to best"; it is the observational
+// record, not a claim the ring answers, and it read as a contradiction on the crown card.
+function CrownClaims({
   table,
   crowns,
   live,
@@ -1658,91 +1656,70 @@ function ThreeClaims({
 }) {
   const nameOf = (x: { name?: string | null; label?: string | null; fingerprint?: string | null } | null) =>
     x ? x.name || x.label || (x.fingerprint ? x.fingerprint.slice(0, 8) : null) : null;
+  const rows = table?.standings ?? [];
   const belt = table?.belt ?? (table?.champion?.holds_belt ? table.champion : null);
-  const named = table?.champion?.fingerprint ?? null;
-  const claims = [
-    {
-      key: "belt",
-      title: "Belt",
-      tip: "The lineal title: it beat the profile that held it. A record of results — blind to third parties. The belt-holder defends.",
-      fp: belt?.fingerprint ?? null,
-      who: nameOf(belt ?? null),
-    },
-    {
-      key: "ring",
-      title: "Ring #1",
-      tip:
-        table?.ranked_by === "rating_floor"
-          ? "Top of the standings on the proven (floor) rating — what a head-to-head record has demonstrated across the whole network of opponents."
-          : "Top of the standings on the fitted head-to-head rating — the whole ledger, opponents the belt-holder never met included.",
-      fp: table?.standings?.[0]?.fingerprint ?? null,
-      who: nameOf(table?.standings?.[0] ?? null),
-    },
-    {
-      key: "pooled",
-      title: "Pooled crown",
-      tip: "Highest all-time Overall among confident profiles — the observational verdict over every run ever taken.",
-      fp: crowns?.pooled?.fingerprint ?? null,
-      who: nameOf(crowns?.pooled ?? null),
-    },
-  ].filter((c) => c.fp && c.who);
-  // Every claim's price against the field's fastest FCP and LCP — a ring verdict that
-  // paints twice as slowly as the fastest profile has to say so where it is claimed.
-  const claimGaps = useFastestGaps(claims.map((c) => c.fp));
-  if (claims.length < 2) return null;
+  const crownFp = crowns?.governing?.fingerprint ?? belt?.fingerprint ?? null;
+  const crownRow = rows.find((r) => r.fingerprint === crownFp) ?? (belt?.fingerprint === crownFp ? belt : null);
+  const crownName = crownRow ? nameOf(crownRow) : crownFp ? crownFp.slice(0, 8) : null;
+  const leader = rows[0] ?? null;
+  const leaderFp = leader?.fingerprint ?? null;
+  const leaderName = nameOf(leader);
+  const shown = [crownFp, leaderFp].filter((fp): fp is string => !!fp);
+  // Each one's price against the field's fastest FCP and LCP (same-era pooled runs) —
+  // evidence about speed, not the ring's budget check, which crowning applies on its own.
+  const gaps = useFastestGaps(shown);
+  if (!crownFp || !crownName) return null;
 
-  const distinct = new Set(claims.map((c) => c.fp));
-  // Which claims each live fighter holds — the edge of the triangle this match resolves.
-  let edge: string | null = null;
-  if (live) {
-    const held = (fp: string | null) => claims.filter((c) => c.fp === fp).map((c) => c.title);
-    const inc = held(live.incumbent.fingerprint);
-    const cha = held(live.challenger.fingerprint);
-    if (inc.length && cha.length && distinct.size > 1) {
-      edge = `the live match is testing ${inc.join(" + ")} ↔ ${cha.join(" + ")}`;
-    }
-  }
+  const same = !leaderFp || leaderFp === crownFp;
+  const liveTesting =
+    live && leaderFp && !same &&
+    new Set([live.incumbent.fingerprint, live.challenger.fingerprint]).has(crownFp) &&
+    new Set([live.incumbent.fingerprint, live.challenger.fingerprint]).has(leaderFp);
+  const tip =
+    table?.ranked_by === "rating_floor"
+      ? "Top of the standings on the proven (floor) rating, over the whole ledger of matches."
+      : "Top of the standings on the fitted head-to-head rating, over the whole ledger of matches.";
 
   return (
     <Box sx={{ mt: 2 }}>
       <Typography variant="caption" color="text.secondary" component="div">
-        Claims to best:{" "}
-        {claims.map((c, i) => (
-          <Typography key={c.key} component="span" variant="caption">
-            {i > 0 && " · "}
-            <Tooltip title={c.tip}>
+        <Tooltip title="The crown stands in the ring and changes hands only when a challenger wins a match against it. A draw keeps it.">
+          <span>
+            Crown: <b>{crownName}</b>
+          </span>
+        </Tooltip>
+        {leaderFp && leaderName && (
+          <>
+            {" · "}
+            <Tooltip title={tip}>
               <span>
-                {c.title}: <b>{c.who}</b>
-                {named && c.fp === named && (c.key === "ring" || c.key === "belt") && (
-                  <Typography component="span" variant="caption" color="text.secondary">
-                    {" "}(the ring's answer)
-                  </Typography>
-                )}
+                Ring #1 by rating: <b>{leaderName}</b>
               </span>
             </Tooltip>
-          </Typography>
-        ))}
+          </>
+        )}
         {" — "}
-        {distinct.size === 1 ? (
+        {same ? (
           <Typography component="span" variant="caption" color="success.main">
-            all {claims.length} verdicts agree.
+            the crown also leads the ring's ratings.
           </Typography>
         ) : (
           <Typography component="span" variant="caption">
-            the verdicts disagree, and resolving that is the ladder's job — one edge at a
-            time{edge ? `; ${edge}` : ""}.
+            {liveTesting
+              ? "the live match is the ring's #1 challenging the crown."
+              : "the ring's #1 challenges the crown next; only a match win moves the crown."}
           </Typography>
         )}
       </Typography>
-      {claims
-        .filter((c, i, all) => all.findIndex((x) => x.fp === c.fp) === i)
-        .map((c) =>
-          c.fp && claimGaps.gaps[c.fp] ? (
-            <Box key={`gap-${c.key}`} sx={{ display: "flex", gap: 1, alignItems: "baseline" }}>
+      {shown
+        .filter((fp, i, all) => all.indexOf(fp) === i)
+        .map((fp) =>
+          gaps.gaps[fp] ? (
+            <Box key={`gap-${fp}`} sx={{ display: "flex", gap: 1, alignItems: "baseline" }}>
               <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>
-                {claims.filter((x) => x.fp === c.fp).map((x) => x.title).join(" + ")}:
+                {fp === crownFp ? (fp === leaderFp ? "Crown + Ring #1" : "Crown") : "Ring #1"} vs the fastest (pooled):
               </Typography>
-              <FastestGapLine gaps={claimGaps.gaps[c.fp]} fastest={claimGaps.fastest} />
+              <FastestGapLine gaps={gaps.gaps[fp]} fastest={gaps.fastest} />
             </Box>
           ) : null
         )}
@@ -2368,7 +2345,7 @@ export default function Duels() {
             </Stack>
           </Stack>
 
-          <ThreeClaims table={table} crowns={crowns} live={status?.live} />
+          <CrownClaims table={table} crowns={crowns} live={status?.live} />
 
           {active && (
             <Box sx={{ mt: 2 }}>
