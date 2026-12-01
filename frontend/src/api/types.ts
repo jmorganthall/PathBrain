@@ -1921,7 +1921,12 @@ export interface CrownJudgement {
   speed_budget: SpeedBudget;
   budget_judged_on: "ring" | "pooled";
   allow_unshaped_crown: boolean;
+  // What the overnight ring scores head to head: speed plus smoothness (the version's own
+  // Overall) or fastest on paper (FCP and LCP only). Picked on the crown card.
+  crown_measure: CrownMeasure;
 }
+
+export type CrownMeasure = "speed_smoothness" | "fastest_on_paper";
 
 // The ring's latest fresh champion: the profile the Verdict crowns by.
 export interface DuelChampion {

@@ -1,6 +1,7 @@
 // Small typed API client for the PathBrain backend. Uses plain fetch.
 import type {
   SpeedBudget,
+  CrownMeasure,
   FastestLegs,
   LegGaps,
   ProfileConditions,
@@ -576,6 +577,13 @@ export const api = {
     request<{ changed: boolean; version: string; allow_unshaped_crown: boolean; job_id: string | null }>(
       "/methodologies/unshaped-crown",
       { method: "POST", body: JSON.stringify({ allow }) },
+    ),
+  // What the overnight ring scores head to head: publishes the current methodology with its
+  // Overall set to the measure, as a version of its own (a new scale, so runs re-grade).
+  publishCrownMeasure: (measure: CrownMeasure) =>
+    request<{ changed: boolean; version: string; crown_measure: CrownMeasure; job_id: string | null }>(
+      "/methodologies/crown-measure",
+      { method: "POST", body: JSON.stringify({ measure }) },
     ),
   crownFollowSync: () =>
     request<{ result: CrownCheckResult }>("/settings/crown-follow/sync", { method: "POST" }),

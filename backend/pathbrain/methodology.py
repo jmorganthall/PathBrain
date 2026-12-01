@@ -1493,6 +1493,103 @@ def publish_unshaped_crown(session: Session, allow: bool) -> tuple[Methodology, 
     return row, {"changed": True, "version": new_version, "allow_unshaped_crown": bool(allow)}
 
 
+# The crown measure Josh picks on the crown card: what the overnight ring scores head to
+# head. The ring stays the judge either way and a win is still a win; the pick changes only
+# what a leg's Overall counts. "fastest_on_paper" is first paint and main content alone
+# (FCP and LCP, equal weight); "speed_smoothness" is the base version's own Overall (today
+# FCP, LCP and delivery cadence). A different Overall is a different scale, so the fork
+# (``…+fastest-on-paper``) is its own version: the re-grade recomputes every run, and the
+# ring's ledger re-reads every past round from its legs under it (`duel` re-grade). Past
+# match results stand as decided.
+CROWN_MEASURES = ("speed_smoothness", "fastest_on_paper")
+CROWN_MEASURE_SEGMENT = "fastest-on-paper"
+FASTEST_ON_PAPER_OVERALL = {
+    "method": "weighted",
+    "metrics": ["fcp", "lcp"],
+    "required": ["fcp", "lcp"],
+    "weights": {"fcp": 1.0, "lcp": 1.0},
+}
+
+
+def crown_measure(version: str | None) -> str:
+    """Which crown measure ``version`` scores the ring on (`CROWN_MEASURES`)."""
+    parts = str(version or "").split("+")
+    return "fastest_on_paper" if CROWN_MEASURE_SEGMENT in parts else "speed_smoothness"
+
+
+def _with_measure_segment(version: str, measure: str) -> str:
+    """``version`` with the crown-measure segment set for ``measure``: placed right after the
+    root and any grading forks, before ``+sqm-off-may-crown`` (who may crown), so the two
+    switches compose in one order whichever is flipped first."""
+    parts = [p for p in version.split("+") if p != CROWN_MEASURE_SEGMENT]
+    tail = [p for p in parts if p == UNSHAPED_CROWN_SEGMENT]
+    head = [p for p in parts if p != UNSHAPED_CROWN_SEGMENT]
+    if measure == "fastest_on_paper":
+        head.append(CROWN_MEASURE_SEGMENT)
+    return "+".join(head + tail)
+
+
+def publish_crown_measure(session: Session, measure: str) -> tuple[Methodology, Mapping[str, object]]:
+    """Publish the current methodology with its Overall set to ``measure`` (`CROWN_MEASURES`),
+    as a version of its own (``…+fastest-on-paper`` for fastest on paper, the version without
+    it for speed plus smoothness), and point the runtime at it, so the ring scores head to
+    head on that measure and the crown, Auto-apply and every view read one value. The
+    judgement block (the ring decides, a win is a win, the budget, SQM off) is carried over
+    unchanged. Only a version that states a judgement block can be published this way.
+    Returns ``(row, info)``; ``info["changed"]`` is False when the current version already
+    scores ``measure``. Caller commits and kicks the re-grade (a new scale: it recomputes)."""
+    if measure not in CROWN_MEASURES:
+        raise ValueError(f"crown measure must be one of {', '.join(CROWN_MEASURES)}")
+    config = get_config(session)
+    base = ensure_current_methodology(session, config)
+    base_def = base.definition or {}
+    if "judgement" not in base_def:
+        raise ValueError(f"{base.version} states no judgement block, so the ring does not crown under it")
+    if crown_measure(base.version) == measure:
+        return base, {"changed": False, "version": base.version, "crown_measure": measure}
+    new_version = _with_measure_segment(base.version, measure)
+    new_def = copy.deepcopy(base_def)
+    if measure == "fastest_on_paper":
+        new_def["overall"] = copy.deepcopy(FASTEST_ON_PAPER_OVERALL)
+    else:
+        # Back to the Overall the version without the segment grades on: its stored row when
+        # one exists, else the registry spec it was built from.
+        prior = session.scalar(select(Methodology).where(Methodology.version == new_version))
+        root = new_version.split("+")[0]
+        if prior is not None and prior.definition:
+            source = prior.definition
+        else:
+            source = METHODOLOGY_REGISTRY[root] if root in METHODOLOGY_REGISTRY else {}
+        if "overall" not in source:
+            raise ValueError(f"cannot find the speed-plus-smoothness Overall for {new_version}")
+        new_def["overall"] = copy.deepcopy(source["overall"])
+    label = "fastest on paper (FCP and LCP)" if measure == "fastest_on_paper" else "speed plus smoothness"
+    notes = (
+        f"The overnight ring scores head to head on {label}, from {base.version}. The ring still "
+        "decides the crown and a win is a win. A new Overall is a new scale: runs re-grade and "
+        "past ring rounds are re-read under it; past match results stand."
+    )
+    row = session.scalar(select(Methodology).where(Methodology.version == new_version))
+    if row is None:
+        row = Methodology(
+            version=new_version,
+            rubric_version=base.rubric_version,
+            derivation_version=base.derivation_version,
+            notes=notes,
+            definition=new_def,
+            is_current=True,
+        )
+        session.add(row)
+    else:  # flipped back: the version it was before
+        row.definition = new_def
+        row.is_current = True
+    for other in session.scalars(select(Methodology).where(Methodology.version != new_version)):
+        other.is_current = False
+    save_config(session, {"methodology_version": new_version})
+    log.info("Published %s (%s)", new_version, notes)
+    return row, {"changed": True, "version": new_version, "crown_measure": measure}
+
+
 def _client_config(client: dict) -> dict:
     """A declared client block as browser-config keys (the config form of the same fields:
     a viewport of ``None`` is written as 0×0, which the plugin reads as "Playwright's default")."""

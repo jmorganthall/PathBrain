@@ -14,9 +14,12 @@ import Chip from "@mui/material/Chip";
 import Collapse from "@mui/material/Collapse";
 import CircularProgress from "@mui/material/CircularProgress";
 import Divider from "@mui/material/Divider";
+import FormControlLabel from "@mui/material/FormControlLabel";
 import IconButton from "@mui/material/IconButton";
 import Link from "@mui/material/Link";
 import Popover from "@mui/material/Popover";
+import Radio from "@mui/material/Radio";
+import RadioGroup from "@mui/material/RadioGroup";
 import Snackbar from "@mui/material/Snackbar";
 import Stack from "@mui/material/Stack";
 import Switch from "@mui/material/Switch";
@@ -26,7 +29,7 @@ import Typography from "@mui/material/Typography";
 import EmojiEventsIcon from "@mui/icons-material/EmojiEvents";
 
 import { api } from "../api/client";
-import type { CrownFollowStatus, CrownJudgement } from "../api/types";
+import type { CrownFollowStatus, CrownJudgement, CrownMeasure } from "../api/types";
 import { fmtTimeShort } from "../utils/format";
 
 const POLL_MS = 60_000;
@@ -199,6 +202,24 @@ export default function FollowBest() {
       .finally(() => setBusy(false));
   };
 
+  // What the ring scores head to head: a methodology's Overall, so applying it publishes.
+  const setMeasure = (measure: CrownMeasure) => {
+    setBusy(true);
+    api
+      .publishCrownMeasure(measure)
+      .then((r) => {
+        setSnack({
+          msg: `The ring now scores ${CROWN_MEASURE_LABEL[measure].toLowerCase()} head to head (published ${r.version}). History is re-grading.`,
+          sev: "success",
+        });
+        load();
+      })
+      .catch((e: unknown) => {
+        setSnack({ msg: e instanceof Error ? e.message : "Could not publish.", sev: "error" });
+      })
+      .finally(() => setBusy(false));
+  };
+
   return (
     <>
       <Box sx={{ display: "flex", alignItems: "center", mr: 1, flexShrink: 0 }}>
@@ -280,7 +301,7 @@ export default function FollowBest() {
           </Typography>
 
           {/* Who decides the crown: the ring, always. The judgement says by which rules. */}
-          {judged && <MethodologyJudges j={judged} busy={busy} onAllowUnshaped={setUnshaped} />}
+          {judged && <MethodologyJudges j={judged} busy={busy} onAllowUnshaped={setUnshaped} onMeasure={setMeasure} />}
           {judged && judged.source !== "methodology" && (
           <Box>
             {/* This methodology states no budget of its own, so the setting is the budget. */}
@@ -514,14 +535,86 @@ export default function FollowBest() {
 
 /** Who decides the crown: the ring, under every methodology. Read-only, because changing
  * it is publishing a new methodology, not a setting. */
+const CROWN_MEASURE_LABEL: Record<CrownMeasure, string> = {
+  speed_smoothness: "Speed plus smoothness",
+  fastest_on_paper: "Fastest on paper",
+};
+
+const CROWN_MEASURE_HELP: Record<CrownMeasure, string> = {
+  speed_smoothness: "Each round is scored on first paint, main content and delivery cadence.",
+  fastest_on_paper: "Each round is scored on first paint and main content time alone.",
+};
+
+/** What the overnight ring scores head to head. Pick one, then Apply: applying publishes
+ * the methodology with that Overall (a new scale, so history re-grades). */
+function CrownMeasurePick({
+  current,
+  busy,
+  onApply,
+}: {
+  current: CrownMeasure;
+  busy: boolean;
+  onApply: (m: CrownMeasure) => void;
+}) {
+  const [picked, setPicked] = useState<CrownMeasure>(current);
+  useEffect(() => setPicked(current), [current]);
+  return (
+    <Box sx={{ mt: 1 }}>
+      <Typography variant="caption" color="text.secondary">
+        What the ring scores head to head
+      </Typography>
+      <RadioGroup
+        value={picked}
+        onChange={(e) => setPicked(e.target.value as CrownMeasure)}
+        aria-label="What the ring scores head to head"
+      >
+        {(Object.keys(CROWN_MEASURE_LABEL) as CrownMeasure[]).map((m) => (
+          <FormControlLabel
+            key={m}
+            value={m}
+            disabled={busy}
+            control={<Radio size="small" />}
+            label={
+              <Box>
+                <Typography variant="body2">
+                  {CROWN_MEASURE_LABEL[m]}
+                  {m === current ? " (current)" : ""}
+                </Typography>
+                {picked === m && (
+                  <Typography variant="caption" color="text.secondary">
+                    {CROWN_MEASURE_HELP[m]}
+                  </Typography>
+                )}
+              </Box>
+            }
+          />
+        ))}
+      </RadioGroup>
+      {picked !== current && (
+        <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 0.5 }}>
+          <Button size="small" variant="contained" disabled={busy} onClick={() => onApply(picked)}>
+            Apply
+          </Button>
+          <Typography variant="caption" color="text.secondary">
+            Publishes a new methodology version. Runs re-grade and past ring rounds are re-read on
+            this measure; past match results stand. A running ring restarts its open matches.
+          </Typography>
+        </Stack>
+      )}
+    </Box>
+  );
+}
+
 function MethodologyJudges({
   j,
   busy,
   onAllowUnshaped,
+  onMeasure,
 }: {
   j: CrownJudgement;
   busy: boolean;
   onAllowUnshaped: (allow: boolean) => void;
+  onMeasure: (m: CrownMeasure) => void;
 }) {
   const short = j.version.replace(/^speed-smoothness-/, "");
   const b = j.speed_budget;
@@ -554,6 +647,7 @@ function MethodologyJudges({
               </Typography>
             </Stack>
           </Tooltip>
+          <CrownMeasurePick current={j.crown_measure} busy={busy} onApply={onMeasure} />
           <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
             The rest are part of the methodology, so changing them means publishing a new version.
           </Typography>
