@@ -312,6 +312,14 @@ DEFAULT_CONFIG: dict = {
         # Where the plugin finds its own app (the Away page it drives + the recipe API).
         "self_url": "http://127.0.0.1:8000",
     },
+    # Background load (`background_load`): a fixed household mix (a paced video-like stream
+    # plus full-speed download and upload bursts) that runs while a benchmark measures, so
+    # the shaper has a queue to act on. Off by default; the recipe defaults live in
+    # ``background_load.DEFAULT_SPEC``. Override a component here to change the mix (that
+    # changes the recipe id, so old and new runs are never pooled).
+    "background_load": {
+        "enabled": False,
+    },
     "baseline_test": {
         "enabled": False,
         "hour": 1,

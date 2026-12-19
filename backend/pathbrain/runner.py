@@ -802,10 +802,13 @@ def score_metrics_under(
             health = _health.assess_run(session, run, _get_config(session))
         except Exception:  # noqa: BLE001 — never let a machine verdict fail a scoring pass
             log.debug("Run %s: instrument health unavailable", run_id, exc_info=True)
+    from .background_load import condition_of as _condition_of
+
     comp_tag, missing = comparability(
         definition, metric_values, site_set=site_set, client_set=client_set,
         pages_missing=pages_missing,
         instrument=(health or {}).get("verdict"),
+        condition=_condition_of(getattr(run, "background_load", None)),
     )
     return upsert_score(
         session,
@@ -1210,6 +1213,7 @@ def execute_run(run_id: int, *, teardown: bool = True) -> None:
     """
     log.info("Run %s starting", run_id)
     plugins: list[BenchmarkPlugin] = []
+    load = None  # the background load (`background_load`), stopped in ``finally`` too
     try:
         with session_scope() as session:
             run = session.get(Run, run_id)
@@ -1290,6 +1294,16 @@ def execute_run(run_id: int, *, teardown: bool = True) -> None:
             # Per-iteration {plugin: metrics}, fed to the methodology-aware scorer for
             # the at-measure Score row (the new (run × methodology) record).
             iteration_plugin_metrics: list[dict] = []
+
+            # The background household mix, when enabled, runs across every iteration so
+            # each profile is measured with the same flows sharing the line
+            # (`background_load`). Off by default; it never fails a run.
+            from . import background_load as _background_load
+
+            # Every config from `get_config` carries the section (DEFAULT_CONFIG); a config
+            # without it is idle, the same as ``enabled: False``.
+            load_section = config["background_load"] if "background_load" in config else None
+            load = _background_load.BackgroundLoad(load_section).start()
 
             for i in range(iterations):
                 # Cancelled? The in-process request first (a session's own cancel, or the
@@ -1447,6 +1461,7 @@ def execute_run(run_id: int, *, teardown: bool = True) -> None:
             )
             session.add(score_result)
 
+            run.background_load = load.stop() if load.enabled else None
             try:
                 run.host_pressure = _host_pressure.summarize(pressure_start, _host_pressure.snapshot())
             except Exception:  # noqa: BLE001 — a host reading must never fail a run
@@ -1553,6 +1568,8 @@ def execute_run(run_id: int, *, teardown: bool = True) -> None:
         # and sweep variant — accumulating until the host OOMed. ``teardown_plugins`` has
         # always done this correctly; the two paths had simply drifted apart.
         _clear_stop(run_id)
+        if load is not None:
+            load.stop()  # idempotent; stops the flows on a cancel or a crash too
         if teardown:
             teardown_plugins()
 

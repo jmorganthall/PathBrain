@@ -29,6 +29,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
+from .domain.background_load import LoadReport, LoadReportJSON
 
 
 def _utcnow() -> datetime:
@@ -92,6 +93,10 @@ class Run(Base):
     # used, load and memory — so a slow stretch can be attributed to the NAS or to
     # PathBrain. Recorded only; nothing grades or gates on it. NULL on runs from before it.
     host_pressure: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # The background load that ran while this run measured (`background_load`): the raw
+    # report of what the mix asked for and delivered. None means no load was asked for (an
+    # idle run, or a run from before loaded tests existed).
+    background_load: Mapped[LoadReport | None] = mapped_column(LoadReportJSON, nullable=True)
 
 
     # Firewall/SQM settings in effect during this run, for settings-vs-score

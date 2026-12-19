@@ -345,6 +345,7 @@ def _migrate(eng=None) -> None:
             "job_group_total": "INTEGER",
             "instrument_health": "JSON",
             "host_pressure": "JSON",
+            "background_load": "JSON",
         },
         "benchmark_results": {
             "raw": "JSON",
