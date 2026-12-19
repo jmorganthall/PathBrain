@@ -92,6 +92,17 @@ the key, its ID changes; list the new origin in `PATHBRAIN_FIELD_INGEST_ORIGINS`
 (comma-separated, e.g. `chrome-extension://<id>,extension://<id>`). No private key is needed or
 kept: unpacked extensions only need the public half.
 
+## Lab mode (PathBrain's test machine)
+
+Off by default; turn it on only in a Chrome profile on the computer PathBrain should test
+from, ideally a wired desktop, used for nothing else. Once a minute the service worker asks
+PathBrain `GET /api/lab/window` (same address and token as uploading). When PathBrain has a
+run in progress (one profile applied and checked) and this computer has had no keyboard or
+mouse input for 5 minutes, it opens an unfocused window, loads each lab site twice, closes the
+window and posts the records with the run's id to `POST /api/lab/samples`. Lab records never
+go into the field outbox. Setup steps and the occlusion flags Windows needs are in
+`docs/plan-loaded-ab.md`.
+
 ## Checking it works
 
 The options page shows how many records are stored. **Export JSON** downloads them, and

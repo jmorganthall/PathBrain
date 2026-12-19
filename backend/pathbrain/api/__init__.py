@@ -14,6 +14,7 @@ from . import (
     routes_experiments,
     routes_field,
     routes_history,
+    routes_lab,
     routes_jobs,
     routes_methodology,
     routes_metrics,
@@ -34,6 +35,7 @@ from . import (
 
 api_router = APIRouter(prefix="/api")
 api_router.include_router(routes_run.router, tags=["run"])
+api_router.include_router(routes_lab.router, tags=["lab"])
 api_router.include_router(routes_results.router, tags=["results"])
 api_router.include_router(routes_history.router, tags=["history"])
 api_router.include_router(routes_score.router, tags=["score"])

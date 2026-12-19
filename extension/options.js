@@ -37,6 +37,21 @@
     }
     $("upstate").textContent = parts.join(" ");
     $("count").textContent = `${records.length} record${records.length === 1 ? "" : "s"} stored (newest ${R.MAX_RECORDS} kept).`;
+    const { lab, lab_status } = await chrome.storage.local.get({ lab: null, lab_status: null });
+    $("labon").checked = !!(lab && lab.enabled);
+    if (lab && lab.device && document.activeElement !== $("device")) $("device").value = lab.device;
+    const labParts = [lab && lab.enabled ? "This browser is PathBrain's test machine." : "Lab mode is off."];
+    if (lab_status && lab_status.at) labParts.push(`Last ${new Date(lab_status.at).toLocaleString()}: ${lab_status.message}`);
+    $("labstate").textContent = labParts.join(" ");
+  }
+
+  async function saveLab(event) {
+    event.preventDefault();
+    const enabled = $("labon").checked;
+    const device = $("device").value.trim().slice(0, 64);
+    await chrome.storage.local.set({ lab: { enabled, device } });
+    say(enabled ? "Lab mode on. Rounds run when PathBrain opens a test window and this computer is idle." : "Lab mode off.");
+    render();
   }
 
   async function addSite(raw) {
@@ -58,6 +73,7 @@
     say(`Stopped recording ${site}. Its earlier records are kept until you clear them.`);
   }
 
+  $("labform").addEventListener("submit", saveLab);
   $("add").addEventListener("submit", (e) => {
     e.preventDefault();
     addSite($("site").value).then(() => { $("site").value = ""; });

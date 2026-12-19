@@ -1,0 +1,127 @@
+"""The desktop lab (`lab`): the extension asks for a window, posts a round against the run
+whose profile was live, and only loads from completed runs, inside the run's window, count."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from pydantic import SecretStr
+
+from pathbrain import lab
+from pathbrain.config import get_settings
+from pathbrain.config_store import save_config
+from pathbrain.database import session_scope
+from pathbrain.domain.lab import LabBatch
+from pathbrain.models import LabSample, Run, RunStatus
+
+TOKEN = "lab-test-token-3c1d"
+AUTH = {"Authorization": f"Bearer {TOKEN}"}
+EXT = "chrome-extension://ocfdagedpmcnfecmanjblkkjejeoakkf"
+NOW = datetime.now(timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def _no_running_runs():
+    """Runs left RUNNING by earlier tests would hold the window; this file owns its runs."""
+    with session_scope() as s:
+        s.query(Run).filter(Run.status == RunStatus.RUNNING).update({"status": RunStatus.FAILED})
+        s.commit()
+
+
+@pytest.fixture()
+def token(monkeypatch):
+    monkeypatch.setattr(get_settings(), "field_ingest_token", SecretStr(TOKEN))
+
+
+def _lab_on(**over):
+    with session_scope() as s:
+        save_config(s, {"lab": {"enabled": True, **over}})
+
+
+def _run(status=RunStatus.RUNNING, fp="fp-a", started=None, finished=None) -> int:
+    with session_scope() as s:
+        run = Run(label="lab", status=status, settings_fingerprint=fp,
+                  started_at=started or NOW - timedelta(minutes=1), finished_at=finished)
+        s.add(run)
+        s.commit()
+        return run.id
+
+
+def _rec(host="www.wikipedia.org", fcp=200.0, lcp=400.0, at=None, hidden=False) -> dict:
+    return {"v": 1, "host": host, "recorded_at": (at or NOW).isoformat(), "nav_type": "navigate",
+            "ttfb_ms": 50.0, "fcp_ms": fcp, "lcp_ms": lcp, "cls": 0.0,
+            "long_tasks": {"count": 0, "total_ms": 0, "tbt_ms": 0, "window_ms": 10000},
+            "hidden_before_paint": hidden}
+
+
+def test_the_window_is_closed_while_the_lab_is_off(client, token):
+    _run()
+    r = client.get("/api/lab/window", headers=AUTH)
+    assert r.status_code == 200 and r.json()["open"] is False and r.json()["reason"] == "lab_off"
+
+
+def test_the_window_needs_the_token(client, token):
+    assert client.get("/api/lab/window").status_code == 401
+    assert client.get("/api/lab/window", headers={"Authorization": "Bearer nope"}).status_code == 403
+
+
+def test_a_running_run_opens_a_window_with_its_profile(client, token):
+    _lab_on(sites=["wikipedia.org"], loads_per_site=3)
+    rid = _run(fp="fp-live")
+    body = client.get("/api/lab/window", headers=AUTH).json()
+    assert body["open"] is True and body["window_id"] == rid and body["fingerprint"] == "fp-live"
+    assert body["sites"] == ["wikipedia.org"] and body["loads_per_site"] == 3
+
+
+def test_a_stale_or_unread_run_opens_nothing():
+    cfg = {"lab": {"enabled": True, "max_window_minutes": 30}}
+    stale = _run(started=NOW - timedelta(hours=2))
+    with session_scope() as s:
+        assert lab.current_window(s, cfg, now=NOW).reason == "run_too_old"
+        s.get(Run, stale).status = RunStatus.FAILED
+        s.commit()
+    _run(fp=None)
+    with session_scope() as s:
+        assert lab.current_window(s, cfg, now=NOW).reason == "profile_unknown"
+
+
+def test_a_round_is_stored_unchanged_and_needs_a_real_run(client, token):
+    rid = _run()
+    r = client.post("/api/lab/samples", headers={**AUTH, "Origin": EXT},
+                    json={"window_id": rid, "device": "JM-HPDT", "records": [_rec(), _rec(fcp=None)]})
+    assert r.status_code == 200 and r.json()["stored"] == 2
+    assert r.headers["access-control-allow-origin"] == EXT
+    with session_scope() as s:
+        rows = s.query(LabSample).filter_by(run_id=rid).order_by(LabSample.seq).all()
+        assert [x.seq for x in rows] == [0, 1]
+        assert rows[1].record.fcp_ms is None  # unmeasurable stays absent, never 0
+    assert client.post("/api/lab/samples", headers=AUTH,
+                       json={"window_id": 999999, "records": [_rec()]}).status_code == 422
+    # A URL in place of a hostname is refused by the record shape.
+    bad = client.post("/api/lab/samples", headers=AUTH,
+                      json={"window_id": rid, "records": [_rec(host="https://x.com/a?b")]})
+    assert bad.status_code == 422
+
+
+def test_only_completed_runs_inside_their_window_count():
+    start, end = NOW - timedelta(minutes=10), NOW - timedelta(minutes=5)
+    good = _run(RunStatus.COMPLETE, "fp-a", start, end)
+    failed = _run(RunStatus.FAILED, "fp-a", start, end)
+    other = _run(RunStatus.COMPLETE, "fp-b", start, end)
+    inside = start + timedelta(minutes=2)
+    with session_scope() as s:
+        lab.store_batch(s, LabBatch(window_id=good, records=[
+            _rec(fcp=100, lcp=300, at=inside), _rec(fcp=300, lcp=500, at=inside),
+            _rec(fcp=9999, at=end + timedelta(minutes=1)),        # after the run: dropped
+            _rec(fcp=9999, at=inside, hidden=True)]))             # painted hidden: dropped
+        lab.store_batch(s, LabBatch(window_id=failed, records=[_rec(fcp=9999, at=inside)]))
+        lab.store_batch(s, LabBatch(window_id=other, records=[_rec(fcp=150, lcp=350, at=inside)]))
+        rows = {r.fingerprint: r for r in lab.summary(s, days=1).rows}
+    assert rows["fp-a"].loads == 2 and rows["fp-a"].fcp_ms_median == 200.0
+    assert rows["fp-a"].lcp_ms_median == 400.0 and rows["fp-a"].condition is None
+    assert rows["fp-b"].fcp_ms_median == 150.0
+
+
+def test_the_summary_is_readable(client):
+    r = client.get("/api/lab/summary?days=3")
+    assert r.status_code == 200 and r.json()["days"] == 3
