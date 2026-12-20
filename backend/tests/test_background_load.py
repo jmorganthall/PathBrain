@@ -71,6 +71,7 @@ def _spec(base: str, **over) -> dict:
         "stream": {"url": f"{base}/down?bytes=500000000", "mbps": 40},
         "down_burst": {"url": f"{base}/down?bytes=2000000", "every_s": 0.5},
         "up_burst": {"url": f"{base}/up", "bytes": 200000, "every_s": 0.5},
+        "probe": {"url": f"{base}/down?bytes=0", "every_s": 0.2},
     }
     spec.update(over)
     return spec
@@ -96,6 +97,7 @@ def test_the_mix_runs_paces_the_stream_and_stops_promptly(server):
     assert report.delivered is True, report.shortfall
     assert BL.condition_of(report) == f"load:{BL.recipe_id(load.spec)}"
     assert report.stream_samples, "per-second samples are kept as raw"
+    assert len(report.probe_ms) >= 5 and report.probe_failures == 0, "latency under load is probed"
     assert load.stop() is report  # idempotent
 
 

@@ -42,12 +42,22 @@ class UpBurstSpec(BurstSpec):
     bytes: int = 10_000_000
 
 
+class ProbeSpec(BaseModel):
+    """A tiny request every ``every_s`` seconds over a kept-open connection: its round trip
+    is the latency under load. ``url`` None means no probe."""
+
+    model_config = ConfigDict(extra="forbid")
+    url: Optional[str] = "https://speed.cloudflare.com/__down?bytes=0"
+    every_s: float = 1.0
+
+
 class LoadRecipe(BaseModel):
     """The part of the mix that defines the condition (`recipe_id`)."""
 
     stream: StreamSpec
     down_burst: BurstSpec
     up_burst: BurstSpec
+    probe: ProbeSpec
 
 
 class LoadSpec(BaseModel):
@@ -59,10 +69,12 @@ class LoadSpec(BaseModel):
     stream: StreamSpec = Field(default_factory=StreamSpec)
     down_burst: DownBurstSpec = Field(default_factory=DownBurstSpec)
     up_burst: UpBurstSpec = Field(default_factory=UpBurstSpec)
+    probe: ProbeSpec = Field(default_factory=ProbeSpec)
     warmup_s: float = 3
 
     def recipe(self) -> LoadRecipe:
-        return LoadRecipe(stream=self.stream, down_burst=self.down_burst, up_burst=self.up_burst)
+        return LoadRecipe(stream=self.stream, down_burst=self.down_burst, up_burst=self.up_burst,
+                          probe=self.probe)
 
 
 class LoadEvent(BaseModel):
@@ -87,6 +99,9 @@ class LoadReport(BaseModel):
     events: list[LoadEvent] = Field(default_factory=list)
     #: ``[seconds from start, cumulative stream bytes]`` once a second.
     stream_samples: list[tuple[float, int]] = Field(default_factory=list)
+    #: ``[seconds from start, round trip ms]`` for each probe that answered.
+    probe_ms: list[tuple[float, float]] = Field(default_factory=list)
+    probe_failures: int = 0
     delivered: bool = False
     shortfall: list[str] = Field(default_factory=list)
     stream_mbps: float = 0.0

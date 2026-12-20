@@ -94,6 +94,57 @@ class LabSummary(BaseModel):
     rows: list[LabSummaryRow] = Field(default_factory=list)
 
 
+#: The head-to-head metrics, in the order that decides a pair: largest paint decides, first
+#: paint breaks a tie, then latency under load. No blended score.
+HEAD_TO_HEAD_ORDER = ("largest_paint", "first_paint", "latency_under_load")
+Metric = Literal["largest_paint", "first_paint", "latency_under_load"]
+
+
+class WindowReading(BaseModel):
+    """One completed run's medians: the desktop's paint timings and the load's probe."""
+
+    window_id: int
+    fingerprint: str
+    started_at: str
+    largest_paint_ms: Optional[float] = None  # None means no load produced it
+    first_paint_ms: Optional[float] = None
+    latency_under_load_ms: Optional[float] = None  # None means no probe ran
+
+
+class MetricTally(BaseModel):
+    """Who won one metric across the pairs where both sides measured it.
+    ``median_gap_ms`` is the median of (b minus a): positive means a was faster."""
+
+    metric: Metric
+    a_wins: int = 0
+    b_wins: int = 0
+    ties: int = 0
+    median_gap_ms: Optional[float] = None  # None means no pair measured it
+
+
+class PairResult(BaseModel):
+    a_window: int
+    b_window: int
+    winner: Literal["a", "b", "tie"]
+    decided_by: Optional[Metric] = None  # None means every metric tied or was missing
+
+
+class HeadToHead(BaseModel):
+    """Profile a against profile b, back-to-back windows paired, each metric won separately.
+    The pair's winner is whoever won largest paint; a tie there falls to first paint, then
+    to latency under load."""
+
+    a: str
+    b: str
+    days: int
+    pairs: int
+    a_wins: int
+    b_wins: int
+    ties: int
+    metrics: list[MetricTally]
+    results: list[PairResult] = Field(default_factory=list)
+
+
 class LabRecordJSON(TypeDecorator):
     """Stores a ``LabRecord`` as JSON and parses it back on every read."""
 

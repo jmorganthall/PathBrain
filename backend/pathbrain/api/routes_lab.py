@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from .. import lab
 from ..config_store import get_config
 from ..database import get_session
-from ..domain.lab import LabBatch, LabStored, LabSummary, LabWindow
+from ..domain.lab import HeadToHead, LabBatch, LabStored, LabSummary, LabWindow
 from .routes_field import _token_ok
 
 router = APIRouter()
@@ -41,3 +41,11 @@ def lab_samples(batch: LabBatch, session: Session = Depends(get_session)) -> Lab
 def lab_summary(days: int = 7, session: Session = Depends(get_session)) -> LabSummary:
     """Median FCP and LCP per profile and load condition, from completed runs."""
     return lab.summary(session, days=max(1, min(days, 90)))
+
+
+@router.api_route("/lab/head-to-head", methods=["GET"], response_model=HeadToHead)
+def lab_head_to_head(a: str, b: str, days: int = 7,
+                     session: Session = Depends(get_session)) -> HeadToHead:
+    """Profile a against profile b: who won largest paint, first paint and latency under
+    load in each back-to-back pair of windows, and who won the pair (largest paint decides)."""
+    return lab.head_to_head(session, a, b, days=max(1, min(days, 90)))
