@@ -1316,6 +1316,14 @@ def collection(definition: dict | None) -> dict | None:
     return c if isinstance(c, dict) and c.get("site_set") else None
 
 
+def definition_condition(definition: dict | None) -> str | None:
+    """The load condition a version declares (`background_load.condition_of`), or ``None``
+    for a version that admits runs under any condition (every version before loaded tests)."""
+    if not definition or "condition" not in definition or not definition["condition"]:
+        return None
+    return str(definition["condition"])
+
+
 def definition_site_set(definition: dict | None) -> str | None:
     c = collection(definition)
     return c.get("site_set") if c else None
@@ -2059,6 +2067,7 @@ def at_measure_comparability(metric_values: dict | None) -> tuple[str, list[str]
 SITE_SET_MARKER = "site_set"  #: the `missing_metrics` token for "measured against other sites"
 CLIENT_SET_MARKER = "client_set"  #: … and for "measured as a different browser client"
 SITE_COVERAGE_MARKER = "site_coverage"  #: … and for "a declared page failed to load"
+CONDITION_MARKER = "condition"  #: … and for "measured under another load condition"
 INSTRUMENT_MARKER = "instrument"  #: … and for "the machine was degraded while measuring"
 
 
@@ -2069,6 +2078,7 @@ def comparability(
     client_set: str | None = None,
     pages_missing: list[str] | None = None,
     instrument: str | None = None,
+    condition: str | None = None,
 ) -> tuple[str, list[str]]:
 
     """Can a run's raw reproduce this methodology's metrics? (the at-present check)
@@ -2123,6 +2133,14 @@ def comparability(
     # "we could not tell" is not that. See `instrument_health`.
     if instrument == "degraded":
         tokens.append(INSTRUMENT_MARKER)
+    # The load condition: what else was using the line while it measured. A version that
+    # declares one (``definition["condition"]``, e.g. ``"load:3fa1c2d9"`` from
+    # `background_load.condition_of`) quarantines a run measured idle, under another
+    # recipe, or under a mix that was not delivered. A version that declares none admits
+    # every run, as before.
+    declared_condition = definition_condition(definition)
+    if declared_condition is not None and condition != declared_condition:
+        tokens.append(CONDITION_MARKER)
     if tokens:
 
         return "incomparable", tokens

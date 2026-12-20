@@ -129,6 +129,11 @@ app.add_middleware(
 
 
 
+#: The routes the field recorder extension calls: field ingest, and the desktop lab's window
+#: and upload (`lab`). Every other route keeps the app-wide CORS policy.
+_EXTENSION_PATHS = frozenset({field_ingest.INGEST_PATH, "/api/lab/window", "/api/lab/samples"})
+
+
 @app.middleware("http")
 async def _field_ingest_cors(request: Request, call_next):
     """CORS for the field recorder extension on its one endpoint only (S34).
@@ -139,7 +144,7 @@ async def _field_ingest_cors(request: Request, call_next):
     keeps the app-wide policy, which does not list the extension. No credentials are allowed:
     the extension authenticates with its bearer token, never a cookie.
     """
-    if request.url.path != field_ingest.INGEST_PATH:
+    if request.url.path not in _EXTENSION_PATHS:
         return await call_next(request)
     origin = request.headers.get("origin")
     allowed = bool(origin) and origin in field_ingest.allowed_origins()
@@ -148,7 +153,7 @@ async def _field_ingest_cors(request: Request, call_next):
             return Response(status_code=403, headers={"Vary": "Origin"})
         return Response(status_code=204, headers={
             "Access-Control-Allow-Origin": origin,
-            "Access-Control-Allow-Methods": "POST",
+            "Access-Control-Allow-Methods": "GET, POST",
             "Access-Control-Allow-Headers": "authorization, content-type",
             "Access-Control-Max-Age": "600",
             "Vary": "Origin",

@@ -1,0 +1,40 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert");
+const L = require("../lib/lab.js");
+
+test("a round loads every site, then every site again", () => {
+  assert.deepStrictEqual(L.roundPlan(["a.com", "b.org"], 2),
+    ["https://a.com/", "https://b.org/", "https://a.com/", "https://b.org/"]);
+});
+
+test("a round refuses anything that isn't a bare hostname, and is capped", () => {
+  assert.deepStrictEqual(L.roundPlan(["https://x.com/a", "ok.com", "x.com/../y"], 1), ["https://ok.com/"]);
+  const many = Array.from({ length: 100 }, (_, i) => `s${i}.com`);
+  assert.strictEqual(L.roundPlan(many, 10).length, L.MAX_LOADS);
+});
+
+test("a round runs only when idle, on a window not yet measured", () => {
+  const win = { open: true, window_id: 7 };
+  assert.strictEqual(L.shouldRun({ labEnabled: true, idleState: "idle", window: win, lastWindowId: 6 }), true);
+  assert.strictEqual(L.shouldRun({ labEnabled: true, idleState: "locked", window: win, lastWindowId: null }), true);
+  assert.strictEqual(L.shouldRun({ labEnabled: true, idleState: "active", window: win, lastWindowId: 6 }), false);
+  assert.strictEqual(L.shouldRun({ labEnabled: true, idleState: "idle", window: win, lastWindowId: 7 }), false);
+  assert.strictEqual(L.shouldRun({ labEnabled: false, idleState: "idle", window: win, lastWindowId: 6 }), false);
+  assert.strictEqual(L.shouldRun({ labEnabled: true, idleState: "idle", window: { open: false }, lastWindowId: 6 }), false);
+});
+
+test("the upload body names the window and the device, and nothing else", () => {
+  assert.deepStrictEqual(L.batchBody(7, "  JM-HPDT ", [{ v: 1 }]), { window_id: 7, device: "JM-HPDT", records: [{ v: 1 }] });
+  assert.strictEqual(L.batchBody(7, "   ", []).device, null);
+});
+
+test("requests carry the bearer token and never cookies", () => {
+  const get = L.authInit(" t0k ", "GET");
+  assert.strictEqual(get.headers.Authorization, "Bearer t0k");
+  assert.strictEqual(get.credentials, "omit");
+  assert.strictEqual(get.body, undefined);
+  const post = L.authInit("t", "POST", { a: 1 });
+  assert.strictEqual(post.headers["Content-Type"], "application/json");
+  assert.strictEqual(post.body, '{"a":1}');
+});

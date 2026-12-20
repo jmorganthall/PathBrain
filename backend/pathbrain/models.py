@@ -29,6 +29,8 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
+from .domain.background_load import LoadReport, LoadReportJSON
+from .domain.lab import LabRecord, LabRecordJSON
 
 
 def _utcnow() -> datetime:
@@ -92,6 +94,10 @@ class Run(Base):
     # used, load and memory — so a slow stretch can be attributed to the NAS or to
     # PathBrain. Recorded only; nothing grades or gates on it. NULL on runs from before it.
     host_pressure: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # The background load that ran while this run measured (`background_load`): the raw
+    # report of what the mix asked for and delivered. None means no load was asked for (an
+    # idle run, or a run from before loaded tests existed).
+    background_load: Mapped[LoadReport | None] = mapped_column(LoadReportJSON, nullable=True)
 
 
     # Firewall/SQM settings in effect during this run, for settings-vs-score
@@ -1314,6 +1320,22 @@ class FieldRecord(Base):
     firewall_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     fingerprint_source: Mapped[str | None] = mapped_column(String(40), nullable=True)
     fingerprint_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class LabSample(Base):
+    """One page load the desktop lab measured (`lab`): the extension's record, unchanged,
+    against the run whose profile was live. Append-only; whether it counts is decided at
+    read time (`lab.summary`: the run completed, and the load fell inside its window)."""
+
+    __tablename__ = "lab_samples"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+    run_id: Mapped[int] = mapped_column(Integer, ForeignKey("runs.id"), index=True)
+    # The device name set in the extension. None means the extension was given no name.
+    device: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    seq: Mapped[int] = mapped_column(Integer, default=0)
+    record: Mapped[LabRecord] = mapped_column(LabRecordJSON)
 
 
 class VerdictRecord(Base):

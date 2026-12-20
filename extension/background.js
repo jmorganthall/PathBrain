@@ -3,9 +3,10 @@
  * the keeper of the content-script registration: the recorder runs only on allow-listed
  * hosts the user has granted.
  */
-importScripts("lib/record.js", "lib/upload.js");
+importScripts("lib/record.js", "lib/upload.js", "lib/lab.js");
 const R = globalThis.PathBrainRecord;
 const U = globalThis.PathBrainUpload;
+const L = globalThis.PathBrainLab;
 const SCRIPT_ID = "pathbrain-recorder";
 
 async function granted(sites) {
@@ -128,14 +129,116 @@ async function ensureAlarm() {
   if (!have) chrome.alarms.create(ALARM, { periodInMinutes: U.UPLOAD_EVERY_MIN, delayInMinutes: 1 });
 }
 
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === ALARM) uploadNow(); });
+// ── Lab mode: this computer is PathBrain's test machine (lib/lab.js) ─────────────────
+// Records from the lab's own tab go into the round, never into the field outbox.
+
+const LAB_ALARM = "pathbrain-lab";
+let labTabId = null;
+let labRecords = null;
+let labBusy = false;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function setLabStatus(message) {
+  await chrome.storage.local.set({ lab_status: { at: new Date().toISOString(), message } });
+}
+
+/** Navigate the lab tab and resolve when it finishes loading (or after ``timeoutMs``). */
+function navigate(tabId, url, timeoutMs) {
+  return new Promise((resolve) => {
+    let timer = null;
+    function done() {
+      clearTimeout(timer);
+      chrome.tabs.onUpdated.removeListener(onUpdated);
+      resolve();
+    }
+    function onUpdated(id, info) {
+      if (id === tabId && info.status === "complete") done();
+    }
+    timer = setTimeout(done, timeoutMs);
+    chrome.tabs.onUpdated.addListener(onUpdated);
+    chrome.tabs.update(tabId, { url }).catch(done);
+  });
+}
+
+async function runRound(urls) {
+  labRecords = [];
+  // A normal, unfocused window: a minimized or hidden tab never paints, so it would
+  // record no FCP/LCP. It closes again when the round ends.
+  const win = await chrome.windows.create({ url: "about:blank", focused: false, state: "normal",
+    width: 1280, height: 900 });
+  labTabId = win.tabs[0].id;
+  try {
+    await sleep(500);
+    for (const url of urls) {
+      await navigate(labTabId, url, L.PAGE_TIMEOUT_MS);
+      await sleep(L.SETTLE_MS);
+      await navigate(labTabId, "about:blank", 5000); // leaving the page sends its record
+      await sleep(300);
+    }
+    return labRecords.slice();
+  } finally {
+    labTabId = null;
+    labRecords = null;
+    try { await chrome.windows.remove(win.id); } catch (_e) { /* already closed */ }
+  }
+}
+
+async function labTick() {
+  if (labBusy) return;
+  const { lab, upload, lab_last_window } = await chrome.storage.local.get({ lab: null, upload: null, lab_last_window: null });
+  if (!lab || !lab.enabled || !U.configured(upload)) return;
+  const origin = U.normalizeServer(upload.server);
+  if (!(await chrome.permissions.contains({ origins: [U.originPattern(origin)] }))) return;
+  let window;
+  try {
+    const res = await fetch(L.windowUrl(origin), L.authInit(upload.token, "GET"));
+    if (!res.ok) { await setLabStatus(`PathBrain answered ${res.status} when asked for a test window.`); return; }
+    window = await res.json();
+  } catch (_e) {
+    await setLabStatus("Couldn't reach PathBrain to ask for a test window.");
+    return;
+  }
+  const idleState = await chrome.idle.queryState(L.IDLE_SECONDS);
+  if (!L.shouldRun({ labEnabled: true, idleState, window, lastWindowId: lab_last_window })) return;
+  labBusy = true;
+  try {
+    const records = await runRound(L.roundPlan(window.sites, window.loads_per_site));
+    await chrome.storage.local.set({ lab_last_window: window.window_id });
+    const res = await fetch(L.samplesUrl(origin),
+      L.authInit(upload.token, "POST", L.batchBody(window.window_id, lab.device, records)));
+    await setLabStatus(res.ok
+      ? `Measured ${records.length} page load(s) for test window ${window.window_id}.`
+      : `PathBrain refused the round for window ${window.window_id} (${res.status}).`);
+  } catch (_e) {
+    await setLabStatus("A test round failed part-way; it will try the next window.");
+  } finally {
+    labBusy = false;
+  }
+}
+
+async function ensureLabAlarm() {
+  const have = await chrome.alarms.get(LAB_ALARM);
+  if (!have) chrome.alarms.create(LAB_ALARM, { periodInMinutes: 1, delayInMinutes: 1 });
+}
+
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === ALARM) uploadNow();
+  else if (a.name === LAB_ALARM) labTick();
+});
 
 chrome.runtime.onMessage.addListener((msg, sender) => {
   if (sender.id !== chrome.runtime.id || !msg) return;
-  if (msg.type === "pb-record") store(msg.record);
-  else if (msg.type === "pb-upload-now") uploadNow();
+  if (msg.type === "pb-record") {
+    if (labTabId !== null && sender.tab && sender.tab.id === labTabId) {
+      if (labRecords) labRecords.push(msg.record);
+    } else {
+      store(msg.record);
+    }
+  } else if (msg.type === "pb-upload-now") uploadNow();
 });
 chrome.runtime.onStartup.addListener(ensureAlarm);
+chrome.runtime.onStartup.addListener(ensureLabAlarm);
 // First install: start from the default list. An update or reload keeps the user's edits
 // (including an emptied list), because the key then already exists.
 chrome.runtime.onInstalled.addListener(async () => {
@@ -143,6 +246,7 @@ chrome.runtime.onInstalled.addListener(async () => {
   if (!Array.isArray(have.sites)) await chrome.storage.local.set({ sites: R.DEFAULT_SITES.slice() });
   await syncRegistration();
   await ensureAlarm();
+  await ensureLabAlarm();
 });
 chrome.runtime.onStartup.addListener(syncRegistration);
 chrome.permissions.onAdded.addListener(syncRegistration);
