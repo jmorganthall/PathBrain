@@ -142,7 +142,7 @@ def _window(fp, start, lcp, fcp, probe=None) -> int:
     return rid
 
 
-def test_head_to_head_counts_each_metric_and_largest_paint_decides():
+def test_head_to_head_counts_each_metric_under_a_metric_order_rule():
     t0 = NOW - timedelta(hours=3)
     a, b = "h2h-a", "h2h-b"
     # Pair 1: a wins largest paint, b wins first paint and latency -> a wins the pair.
@@ -154,15 +154,38 @@ def test_head_to_head_counts_each_metric_and_largest_paint_decides():
     # A lone window far later pairs with nothing.
     _window(a, t0 + timedelta(hours=2), lcp=100, fcp=100)
     with session_scope() as s:
-        h = lab.head_to_head(s, a, b, days=1)
+        h = lab.head_to_head(s, a, b, days=1,
+                             rule=("largest_paint", "first_paint", "latency_under_load"))
     assert h.pairs == 2 and h.a_wins == 1 and h.b_wins == 1 and h.ties == 0
     by = {m.metric: m for m in h.metrics}
     assert (by["largest_paint"].a_wins, by["largest_paint"].b_wins, by["largest_paint"].ties) == (1, 0, 1)
     assert (by["first_paint"].a_wins, by["first_paint"].b_wins) == (0, 2)
     # Latency only measured in pair 1, so only one result there.
     assert (by["latency_under_load"].a_wins, by["latency_under_load"].b_wins) == (0, 1)
-    assert by["largest_paint"].median_gap_ms == 50.0  # (600-500, 550-550) -> median 50
+    assert by["largest_paint"].median_gap == 50.0  # (600-500, 550-550) -> median 50
     assert [r.decided_by for r in h.results] == ["largest_paint", "first_paint"]
+    # Every lab metric is won separately and kept with the pair's raw medians.
+    assert by["time_to_first_byte"].ties == 2 and h.results[0].a_metrics["largest_paint"] == 500
+
+
+def test_the_paint_intersection_rule_picks_the_side_nearest_both_bests():
+    t0 = NOW - timedelta(hours=6)
+    a, b = "int-a", "int-b"
+    # a wins largest paint by 2% but loses first paint by 30%: b is nearer the best of both.
+    _window(a, t0, lcp=510, fcp=390)
+    _window(b, t0 + timedelta(minutes=5), lcp=520, fcp=300)
+    with session_scope() as s:
+        h = lab.head_to_head(s, a, b, days=1)  # default rule: paint intersection, then latency
+        st = lab.standings(s, days=1)
+    assert h.rule == ["paint_intersection", "latency_under_load"]
+    assert h.results[0].winner == "b" and h.results[0].decided_by == "paint_intersection"
+    order = [p.fingerprint for p in st.profiles if p.fingerprint in (a, b)]
+    assert order == [b, a]
+
+
+def test_a_rule_naming_an_unknown_metric_is_refused(client):
+    assert client.get("/api/lab/head-to-head?a=x&b=y&rule=vibes").status_code == 422
+    assert client.get("/api/lab/standings").status_code == 200
 
 
 def test_head_to_head_is_readable(client):

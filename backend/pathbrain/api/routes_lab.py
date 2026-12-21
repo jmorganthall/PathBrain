@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from .. import lab
 from ..config_store import get_config
 from ..database import get_session
-from ..domain.lab import HeadToHead, LabBatch, LabStored, LabSummary, LabWindow
+from ..domain.lab import HeadToHead, LabBatch, LabStored, LabSummary, LabWindow, Standings
 from .routes_field import _token_ok
 
 router = APIRouter()
@@ -45,7 +45,19 @@ def lab_summary(days: int = 7, session: Session = Depends(get_session)) -> LabSu
 
 @router.api_route("/lab/head-to-head", methods=["GET"], response_model=HeadToHead)
 def lab_head_to_head(a: str, b: str, days: int = 7,
+                     rule: str = "paint_intersection,latency_under_load",
                      session: Session = Depends(get_session)) -> HeadToHead:
-    """Profile a against profile b: who won largest paint, first paint and latency under
-    load in each back-to-back pair of windows, and who won the pair (largest paint decides)."""
-    return lab.head_to_head(session, a, b, days=max(1, min(days, 90)))
+    """Profile a against profile b: who won every lab metric in each back-to-back pair of
+    windows, and who won the pair under ``rule`` (comma-separated metrics, first decides).
+    Judged from raw each time, so a new rule re-judges all past testing."""
+    try:
+        return lab.head_to_head(session, a, b, days=max(1, min(days, 90)),
+                                rule=tuple(m.strip() for m in rule.split(",") if m.strip()))
+    except lab.RuleRefused as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.api_route("/lab/standings", methods=["GET"], response_model=Standings)
+def lab_standings(days: int = 7, session: Session = Depends(get_session)) -> Standings:
+    """Every profile, nearest first to the fastest largest paint and fastest first paint."""
+    return lab.standings(session, days=max(1, min(days, 90)))

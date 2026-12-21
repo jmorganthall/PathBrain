@@ -25,7 +25,12 @@ from sqlalchemy.orm import Session
 
 from .background_load import condition_of
 from .domain.lab import (
-    HEAD_TO_HEAD_ORDER,
+    DEFAULT_RULE,
+    LAB_METRICS,
+    PAINT_INTERSECTION,
+    RULE_STEPS,
+    Standing,
+    Standings,
     HeadToHead,
     LabBatch,
     LabConfig,
@@ -150,10 +155,23 @@ def summary(session: Session, *, days: int = 7, now: datetime | None = None) -> 
 PAIR_GAP_MINUTES = 30
 
 
-def window_readings(session: Session, fingerprints: set[str], *, days: int = 7,
+#: How each lab metric is read from one page load (the extension's record, raw).
+_FROM_RECORD = {
+    "largest_paint": lambda r: r.lcp_ms,
+    "first_paint": lambda r: r.fcp_ms,
+    "time_to_first_byte": lambda r: r.ttfb_ms,
+    "layout_shift": lambda r: r.cls,
+    "blocking_time": lambda r: r.long_tasks.tbt_ms if r.long_tasks else None,
+    "long_task_time": lambda r: r.long_tasks.total_ms if r.long_tasks else None,
+    "long_task_count": lambda r: r.long_tasks.count if r.long_tasks else None,
+}
+
+
+def window_readings(session: Session, fingerprints: set[str] | None, *, days: int = 7,
                     now: datetime | None = None) -> list[WindowReading]:
-    """Each completed run's medians for the given profiles, oldest first. Only loads that
-    count (`summary`'s rules) go into a median."""
+    """Each completed run's median for every lab metric, oldest first. Only loads that count
+    (`summary`'s rules) go into a median. Read from raw every time, so nothing derived is
+    stored that a later change could make stale."""
     now = now or datetime.now(timezone.utc)
     since = now - timedelta(days=days)
     rows = session.execute(
@@ -161,9 +179,9 @@ def window_readings(session: Session, fingerprints: set[str], *, days: int = 7,
         .join(Run, LabSample.run_id == Run.id)
         .where(Run.status == RunStatus.COMPLETE, LabSample.received_at >= since)
     ).all()
-    per_run: dict[int, dict] = {}
+    per_run: dict[int, tuple] = {}
     for sample, run, fp in rows:
-        if fp not in fingerprints:
+        if not fp or (fingerprints is not None and fp not in fingerprints):
             continue
         rec = sample.record
         at = _parse(rec.recorded_at)
@@ -172,36 +190,38 @@ def window_readings(session: Session, fingerprints: set[str], *, days: int = 7,
             continue
         if rec.hidden_before_paint:
             continue
-        g = per_run.setdefault(run.id, {"run": run, "fp": fp, "largest": [], "first": []})
-        if rec.lcp_ms is not None:
-            g["largest"].append(rec.lcp_ms)
-        if rec.fcp_ms is not None:
-            g["first"].append(rec.fcp_ms)
+        _run, _fp, values = per_run.setdefault(run.id, (run, fp, {m: [] for m in _FROM_RECORD}))
+        for m, read in _FROM_RECORD.items():
+            v = read(rec)
+            if v is not None:
+                values[m].append(float(v))
     out: list[WindowReading] = []
-    for g in per_run.values():
-        run = g["run"]
+    for run, fp, values in per_run.values():
+        medians = {m: round(median(v), 3) for m, v in values.items() if v}
         probe = [ms for _t, ms in run.background_load.probe_ms] if run.background_load else []
-        out.append(WindowReading(
-            window_id=run.id, fingerprint=g["fp"], started_at=_as_utc(run.started_at).isoformat(),
-            largest_paint_ms=round(median(g["largest"]), 1) if g["largest"] else None,
-            first_paint_ms=round(median(g["first"]), 1) if g["first"] else None,
-            latency_under_load_ms=round(median(probe), 2) if probe else None,
-        ))
+        if probe:
+            medians["latency_under_load"] = round(median(probe), 2)
+        out.append(WindowReading(window_id=run.id, fingerprint=fp,
+                                 started_at=_as_utc(run.started_at).isoformat(), metrics=medians))
     return sorted(out, key=lambda w: w.started_at)
 
 
-def _value(w: WindowReading, metric: str) -> float | None:
-    return getattr(w, f"{metric}_ms")
+class RuleRefused(ValueError):
+    """The rule names a metric the lab doesn't measure."""
 
 
 def head_to_head(session: Session, a: str, b: str, *, days: int = 7,
-                 now: datetime | None = None) -> HeadToHead:
+                 rule: tuple[str, ...] = DEFAULT_RULE, now: datetime | None = None) -> HeadToHead:
     """Pair back-to-back windows of profiles a and b, and count who wins each metric.
 
     Two windows pair when they belong to different profiles and the second started within
     ``PAIR_GAP_MINUTES`` of the first; each window pairs once. A lower median wins; equal is
     a tie; a metric either side didn't measure is left out of that pair. The pair goes to
-    whoever won largest paint, else first paint, else latency under load."""
+    the first metric in ``rule`` that someone won (default: largest paint, first paint,
+    latency under load). Every metric is won and kept separately whatever the rule says."""
+    unknown = [m for m in rule if m not in RULE_STEPS]
+    if unknown or not rule:
+        raise RuleRefused(f"unknown metric(s) in rule: {unknown}" if unknown else "empty rule")
     readings = window_readings(session, {a, b}, days=days, now=now)
     pairs: list[tuple[WindowReading, WindowReading]] = []
     i = 0
@@ -213,15 +233,15 @@ def head_to_head(session: Session, a: str, b: str, *, days: int = 7,
             i += 2
         else:
             i += 1
-    tallies = {m: MetricTally(metric=m) for m in HEAD_TO_HEAD_ORDER}
-    gaps: dict[str, list[float]] = {m: [] for m in HEAD_TO_HEAD_ORDER}
+    tallies = {m: MetricTally(metric=m) for m in LAB_METRICS}
+    gaps: dict[str, list[float]] = {m: [] for m in LAB_METRICS}
     results: list[PairResult] = []
     for wa, wb in pairs:
         winners: dict[str, str] = {}
-        for m in HEAD_TO_HEAD_ORDER:
-            va, vb = _value(wa, m), _value(wb, m)
-            if va is None or vb is None:
+        for m in LAB_METRICS:
+            if m not in wa.metrics or m not in wb.metrics:
                 continue
+            va, vb = wa.metrics[m], wb.metrics[m]
             gaps[m].append(vb - va)
             t = tallies[m]
             if va < vb:
@@ -233,14 +253,67 @@ def head_to_head(session: Session, a: str, b: str, *, days: int = 7,
             else:
                 t.ties += 1
                 winners[m] = "tie"
-        decided = next((m for m in HEAD_TO_HEAD_ORDER if m in winners and winners[m] != "tie"), None)
-        results.append(PairResult(a_window=wa.window_id, b_window=wb.window_id,
-                                  winner=winners[decided] if decided else "tie", decided_by=decided))
+        decided, winners_call = None, "tie"
+        for step in rule:
+            if step == PAINT_INTERSECTION:
+                call = _intersection_call(wa, wb)
+            else:
+                call = winners[step] if step in winners else None
+            if call in ("a", "b"):
+                decided = step
+                winners_call = call
+                break
+        results.append(PairResult(
+            a_window=wa.window_id, b_window=wb.window_id, a_metrics=wa.metrics, b_metrics=wb.metrics,
+            metric_winners=winners, winner=winners_call if decided else "tie", decided_by=decided))
     for m, t in tallies.items():
-        t.median_gap_ms = round(median(gaps[m]), 1) if gaps[m] else None
+        t.median_gap = round(median(gaps[m]), 3) if gaps[m] else None
     return HeadToHead(
-        a=a, b=b, days=days, pairs=len(results),
+        a=a, b=b, days=days, rule=list(rule), pairs=len(results),
         a_wins=sum(r.winner == "a" for r in results), b_wins=sum(r.winner == "b" for r in results),
         ties=sum(r.winner == "tie" for r in results),
-        metrics=[tallies[m] for m in HEAD_TO_HEAD_ORDER], results=results,
+        metrics=[tallies[m] for m in LAB_METRICS], results=results,
     )
+
+
+_PAINTS = ("largest_paint", "first_paint")
+
+
+def _gap_pct(value: float, best: float) -> float:
+    return (value - best) / best * 100 if best > 0 else 0.0
+
+
+def _intersection_call(wa: WindowReading, wb: WindowReading) -> str | None:
+    """Who sits closer to the faster largest paint and the faster first paint of the two?
+    ``None`` when either side is missing a paint."""
+    if any(m not in wa.metrics or m not in wb.metrics for m in _PAINTS):
+        return None
+    best = {m: min(wa.metrics[m], wb.metrics[m]) for m in _PAINTS}
+    da = sum(_gap_pct(wa.metrics[m], best[m]) ** 2 for m in _PAINTS) ** 0.5
+    db = sum(_gap_pct(wb.metrics[m], best[m]) ** 2 for m in _PAINTS) ** 0.5
+    return "a" if da < db else "b" if db < da else "tie"
+
+
+def standings(session: Session, *, days: int = 7, now: datetime | None = None) -> Standings:
+    """Every profile the lab measured, nearest first to the best-of-both point: the fastest
+    profile's largest paint together with the fastest profile's first paint. Each profile's
+    paints are the median of its windows' medians."""
+    per_fp: dict[str, list[WindowReading]] = {}
+    for w in window_readings(session, None, days=days, now=now):
+        if all(m in w.metrics for m in _PAINTS):
+            per_fp.setdefault(w.fingerprint, []).append(w)
+    if not per_fp:
+        return Standings(days=days)
+    med = {fp: {m: median(w.metrics[m] for w in ws) for m in _PAINTS} for fp, ws in per_fp.items()}
+    best = {m: min(v[m] for v in med.values()) for m in _PAINTS}
+    rows = []
+    for fp, v in med.items():
+        gl, gf = _gap_pct(v["largest_paint"], best["largest_paint"]), _gap_pct(v["first_paint"], best["first_paint"])
+        rows.append(Standing(
+            fingerprint=fp, windows=len(per_fp[fp]),
+            largest_paint_ms=round(v["largest_paint"], 1), first_paint_ms=round(v["first_paint"], 1),
+            largest_paint_gap_pct=round(gl, 2), first_paint_gap_pct=round(gf, 2),
+            distance_pct=round((gl ** 2 + gf ** 2) ** 0.5, 2)))
+    rows.sort(key=lambda r: r.distance_pct)
+    return Standings(days=days, best_largest_paint_ms=round(best["largest_paint"], 1),
+                     best_first_paint_ms=round(best["first_paint"], 1), profiles=rows)

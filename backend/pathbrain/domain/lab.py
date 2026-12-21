@@ -94,39 +94,51 @@ class LabSummary(BaseModel):
     rows: list[LabSummaryRow] = Field(default_factory=list)
 
 
-#: The head-to-head metrics, in the order that decides a pair: largest paint decides, first
-#: paint breaks a tie, then latency under load. No blended score.
-HEAD_TO_HEAD_ORDER = ("largest_paint", "first_paint", "latency_under_load")
-Metric = Literal["largest_paint", "first_paint", "latency_under_load"]
+#: Every metric the lab measures, each won separately head to head (lower is better for all).
+#: Adding one here makes every past pair re-judge with it, because pairs are read from raw.
+LAB_METRICS = ("largest_paint", "first_paint", "latency_under_load", "time_to_first_byte",
+               "layout_shift", "blocking_time", "long_task_time", "long_task_count")
+#: A rule step that picks whoever sits closest to the fastest largest paint and the fastest
+#: first paint together: each side's percent gap behind the best on each, combined as a
+#: distance (sqrt(gap_lcp^2 + gap_fcp^2)); the smaller distance wins.
+PAINT_INTERSECTION = "paint_intersection"
+#: The rule that decides a pair: the paint intersection, then latency under load on a tie.
+#: A rule is an input, not stored with the data, so changing it re-judges all history.
+DEFAULT_RULE = (PAINT_INTERSECTION, "latency_under_load")
+RULE_STEPS = LAB_METRICS + (PAINT_INTERSECTION,)
 
 
 class WindowReading(BaseModel):
-    """One completed run's medians: the desktop's paint timings and the load's probe."""
+    """One completed run's median for every lab metric it measured (a metric it never
+    measured is absent from ``metrics``, never 0)."""
 
     window_id: int
     fingerprint: str
     started_at: str
-    largest_paint_ms: Optional[float] = None  # None means no load produced it
-    first_paint_ms: Optional[float] = None
-    latency_under_load_ms: Optional[float] = None  # None means no probe ran
+    metrics: dict[str, float] = Field(default_factory=dict)
 
 
 class MetricTally(BaseModel):
     """Who won one metric across the pairs where both sides measured it.
-    ``median_gap_ms`` is the median of (b minus a): positive means a was faster."""
+    ``median_gap`` is the median of (b minus a): positive means a was better."""
 
-    metric: Metric
+    metric: str
     a_wins: int = 0
     b_wins: int = 0
     ties: int = 0
-    median_gap_ms: Optional[float] = None  # None means no pair measured it
+    median_gap: Optional[float] = None  # None means no pair measured it
 
 
 class PairResult(BaseModel):
+    """One back-to-back pair: both sides' medians, who won each metric, and the rule's call."""
+
     a_window: int
     b_window: int
+    a_metrics: dict[str, float] = Field(default_factory=dict)
+    b_metrics: dict[str, float] = Field(default_factory=dict)
+    metric_winners: dict[str, Literal["a", "b", "tie"]] = Field(default_factory=dict)
     winner: Literal["a", "b", "tie"]
-    decided_by: Optional[Metric] = None  # None means every metric tied or was missing
+    decided_by: Optional[str] = None  # None means every metric in the rule tied or was missing
 
 
 class HeadToHead(BaseModel):
@@ -137,12 +149,33 @@ class HeadToHead(BaseModel):
     a: str
     b: str
     days: int
+    rule: list[str]
     pairs: int
     a_wins: int
     b_wins: int
     ties: int
     metrics: list[MetricTally]
     results: list[PairResult] = Field(default_factory=list)
+
+
+class Standing(BaseModel):
+    """One profile over the period: its median largest and first paint, how far each is
+    behind the best profile's, and its distance to that best-of-both point."""
+
+    fingerprint: str
+    windows: int
+    largest_paint_ms: float
+    first_paint_ms: float
+    largest_paint_gap_pct: float
+    first_paint_gap_pct: float
+    distance_pct: float
+
+
+class Standings(BaseModel):
+    days: int
+    best_largest_paint_ms: Optional[float] = None  # None means no profile measured it
+    best_first_paint_ms: Optional[float] = None
+    profiles: list[Standing] = Field(default_factory=list)
 
 
 class LabRecordJSON(TypeDecorator):
