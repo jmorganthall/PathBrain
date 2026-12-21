@@ -328,6 +328,11 @@ DEFAULT_CONFIG: dict = {
         "sites": ["wikipedia.org", "news.google.com", "reddit.com", "youtube.com", "slickdeals.net"],
         "loads_per_site": 2,
         "max_window_minutes": 30,
+        # When true, the lab decides the crown Auto-apply follows (`verdict._lab`); until two
+        # profiles each have min_windows desktop windows, the current profile is held.
+        "decides_crown": False,
+        "min_windows": 3,
+        "verdict_days": 7,
     },
     "baseline_test": {
         "enabled": False,

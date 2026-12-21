@@ -27,12 +27,48 @@ __all__ = [
 ]
 
 
+LAB_POLICY = "lab"
+
+
 def current(session, pooled_best_fp: str | None) -> Verdict:
     """The verdict now. ``pooled_best_fp`` is the pooled crown, which stands in only on a
-    fresh install before the ring has decided anything."""
+    fresh install before the ring has decided anything. When the lab decides the crown
+    (``config["lab"]["decides_crown"]``), the lab's standings decide instead (`_lab`)."""
     from . import crowning
+    from .config_store import get_config
+    from .lab import lab_config
 
-    return Verdict.from_resolution(crowning.resolve(session, pooled_best_fp))
+    ring = Verdict.from_resolution(crowning.resolve(session, pooled_best_fp))
+    cfg = lab_config(get_config(session))
+    if not cfg.decides_crown:
+        return ring
+    return _lab(session, cfg, ring)
+
+
+def _lab(session, cfg, ring: Verdict) -> Verdict:
+    """The lab's answer: the profile nearest the fastest largest paint and fastest first
+    paint together (`lab.standings`), among profiles with at least ``min_windows`` desktop
+    windows. With fewer than two such profiles there isn't enough to judge, so the sitting
+    crown is held as it is: the lab never falls back to the ring's pick, and nothing moves."""
+    from . import lab
+
+    st = lab.standings(session, days=cfg.verdict_days)
+    ready = [p for p in st.profiles if p.windows >= cfg.min_windows]
+    if len(ready) >= 2:
+        best = ready[0]  # standings are nearest first
+        return Verdict(
+            fingerprint=best.fingerprint, source="lab", policy=LAB_POLICY,
+            detail=(f"nearest the fastest largest and first paint on the desktop lab "
+                    f"({best.distance_pct}% from the best of both, {best.windows} windows)"),
+            duel_champion=ring.duel_champion,
+        )
+    held = crown_fingerprint(session) or ring.fingerprint
+    return Verdict(
+        fingerprint=held, source="lab_hold", policy=LAB_POLICY,
+        detail=(f"the desktop lab has {len(ready)} profile(s) with {cfg.min_windows}+ windows, "
+                "too few to judge, so the current profile is held"),
+        duel_champion=ring.duel_champion,
+    )
 
 
 def now(session) -> Verdict:

@@ -17,6 +17,12 @@ class LabConfig(BaseModel):
         "wikipedia.org", "news.google.com", "reddit.com", "youtube.com", "slickdeals.net"])
     loads_per_site: int = 2
     max_window_minutes: float = 30
+    #: When True, the lab's standings (the paint intersection) decide the Verdict, so
+    #: Auto-apply follows them. Until a profile has ``min_windows`` and at least two profiles
+    #: have data, the sitting crown is held: no switch, no fallback to the ring.
+    decides_crown: bool = False
+    min_windows: int = 3
+    verdict_days: int = 7
 
 
 class LongTasks(BaseModel):
