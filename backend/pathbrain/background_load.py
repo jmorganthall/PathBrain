@@ -12,6 +12,8 @@ The mix (``DEFAULT_SPEC``) is three flows through the shaper:
 - **stream:** one paced download, like a 4K video playing on the TV (~25 Mbps).
 - **down_burst:** a full-speed download every so often, like an app or game update.
 - **up_burst:** a full-speed upload every so often, like a phone backing up photos.
+- **probe:** a tiny request once a second over a kept-open connection. Its round trip is
+  the latency under load, one of the head-to-head metrics (`lab.head_to_head`).
 
 The bursts matter more than the stream: a paced stream far below the pipe rate never builds
 a queue, but a full-speed burst does, for a moment, in each direction. That moment is where
@@ -102,6 +104,8 @@ class BackgroundLoad:
         self._events: list[LoadEvent] = []
         self._stream_bytes = 0
         self._samples: list[tuple[float, int]] = []
+        self._probe_ms: list[tuple[float, float]] = []
+        self._probe_failures = 0
         self._report: LoadReport | None = None
 
     # ── lifecycle ────────────────────────────────────────────────────────────
@@ -111,7 +115,7 @@ class BackgroundLoad:
             return self
         self._t0 = time.monotonic()
         self._started_at = _now_iso()
-        targets = [self._stream_loop, self._sampler_loop,
+        targets = [self._stream_loop, self._sampler_loop, self._probe_loop,
                    lambda: self._burst_loop("down_burst", self.spec.down_burst),
                    lambda: self._burst_loop("up_burst", self.spec.up_burst)]
         for fn in targets:
@@ -138,6 +142,8 @@ class BackgroundLoad:
             events = list(self._events)
             samples = list(self._samples)
             stream_bytes = self._stream_bytes
+            probe_ms = list(self._probe_ms)
+            probe_failures = self._probe_failures
         report = LoadReport(
             enabled=True,
             recipe_id=recipe_id(self.spec),
@@ -147,6 +153,8 @@ class BackgroundLoad:
             stream_bytes=stream_bytes,
             events=events,
             stream_samples=samples,
+            probe_ms=probe_ms,
+            probe_failures=probe_failures,
         )
         delivered, shortfall, mbps = _delivery(self.spec, report)
         report = report.model_copy(update={"delivered": delivered, "shortfall": shortfall,
@@ -245,6 +253,22 @@ class BackgroundLoad:
                 self._record(LoadEvent(kind=kind, t=start, end=self._t(), bytes=got,
                                        error=error))
 
+    def _probe_loop(self) -> None:
+        url, every = self.spec.probe.url, float(self.spec.probe.every_s)
+        if not url or every <= 0:
+            return
+        with self._client() as client:
+            while not self._stop.wait(every):
+                t, started = self._t(), time.perf_counter()
+                try:
+                    client.request("GET", url).raise_for_status()
+                    ms = round((time.perf_counter() - started) * 1000, 2)
+                    with self._lock:
+                        self._probe_ms.append((t, ms))
+                except Exception:  # noqa: BLE001 — a lost probe is counted, never raised
+                    with self._lock:
+                        self._probe_failures += 1
+
     def _sampler_loop(self) -> None:
         while not self._stop.wait(1.0):
             with self._lock:
@@ -270,6 +294,9 @@ def _delivery(spec: LoadSpec, report: LoadReport) -> tuple[bool, list[str], floa
             reasons.append(f"{kind}_missing")
         elif bursts and len(failed) / len(bursts) > MAX_BURST_ERROR_SHARE:
             reasons.append(f"{kind}_failed")
+    probes = len(report.probe_ms) + report.probe_failures
+    if spec.probe.url and probes and report.probe_failures / probes > MAX_BURST_ERROR_SHARE:
+        reasons.append("probe_failed")
     if any(e.kind == "crash" for e in report.events):
         reasons.append("crash")
     return not reasons, reasons, round(stream_mbps, 2)

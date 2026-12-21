@@ -33,9 +33,17 @@ PathBrain switches settings and keeps the books. A wired desktop does the measur
    (`lab.summary`, `GET /api/lab/summary`). Results group by profile and load condition.
 5. **Two sides, at night.** The ring already alternates the crown and challengers back to
    back overnight, so no daytime firewall writes are needed. Set it to one challenger seat.
-6. **Verdict once a week (next step, not built).** For each back-to-back pair of windows,
-   challenger minus crown, on median FCP and LCP. Switch only if both favour the challenger
-   by at least 3% with a bootstrap 95% interval that excludes zero; otherwise keep.
+6. **Head to head, every metric on its own** (`lab.head_to_head`, `GET /api/lab/head-to-head`).
+   Back-to-back windows of two profiles pair up. In each pair, every lab metric (largest and
+   first paint, latency under load, time to first byte, layout shift, blocking time, long
+   tasks) is won separately, and the pair keeps both sides' medians.
+7. **The rule is an input, not stored.** Pairs are judged from raw each time, so a new rule
+   re-judges all past testing. Default rule: the paint intersection (each side's percent gap
+   behind the faster largest paint and the faster first paint, combined as
+   sqrt(gap_lcp^2 + gap_fcp^2); smaller wins), then latency under load on a tie.
+   `GET /api/lab/standings` ranks every profile by the same distance to the best-of-both point.
+8. **Not wired to Auto-apply.** Auto-apply still follows the ring's Verdict. Pointing it at
+   the lab rule is part of the switch-over and needs a yes.
 
 ## Field records (everyday browsing)
 
