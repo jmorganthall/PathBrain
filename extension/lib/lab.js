@@ -117,6 +117,20 @@
     return out.join(" ");
   }
 
+  /**
+   * What stops this computer from being a test PC, in words, or null when it is set up. Removing
+   * the extension to update it deletes all of this, and nothing else would say so.
+   */
+  function setupProblem({ upload, lab, allowed }) {
+    if (!upload || !upload.server || !upload.token) {
+      return "Not connected to PathBrain: no address and token are saved. Add them in Settings.";
+    }
+    if (!allowed) return "Not connected: this browser isn't allowed to reach PathBrain's address. Save it again in Settings.";
+    if (!lab || !lab.enabled) return "Lab mode is off, so this PC isn't testing or checking in. Turn it on in Settings.";
+    if (!String(lab.device || "").trim()) return "This PC has no name, so PathBrain can't tell it apart. Add one in Settings.";
+    return null;
+  }
+
   /** The upload body for one round. ``device`` is trimmed and capped; empty becomes null. */
   function batchBody(windowId, device, records) {
     const name = typeof device === "string" ? device.trim().slice(0, 64) : "";
@@ -138,7 +152,7 @@
   }
 
   const api = { WINDOW_PATH, SAMPLES_PATH, ASK_EVERY_MIN, IDLE_SECONDS, PAGE_TIMEOUT_MS, SETTLE_MS, MAX_LOADS, RUN_NOW_PATH, AWAY_SECONDS, RUN_NOW_ASK_MS, FORCED_ASK_MS, FORCE_STOP_PATH, LOAD_PATH,
-    MAX_FRAME_MS, LOCK_WAIT_MS, LOCK_SECOND_PASS_MS, presence, usable, passSummary,
+    MAX_FRAME_MS, LOCK_WAIT_MS, LOCK_SECOND_PASS_MS, presence, usable, passSummary, setupProblem,
     windowUrl, samplesUrl, roundPlan, shouldRun, roundSettled, batchBody, authInit };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.PathBrainLab = api;

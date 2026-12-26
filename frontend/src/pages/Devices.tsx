@@ -42,7 +42,7 @@ const STATES: Record<TestDevice["state"], { label: string; color: "success" | "i
   idle: { label: "Online", color: "success", what: "Free to test." },
   ready: { label: "Ready", color: "success", what: "Online and free to test." },
   in_use: { label: "In use", color: "warning", what: "Online. It can test after 5 minutes with nobody using it." },
-  gone: { label: "Offline", color: "default", what: "Not checking in. Its test browser may be closed, or the PC asleep." },
+  gone: { label: "Offline", color: "default", what: "Not checking in, so it can't test." },
 };
 
 const nameOf = (d: TestDevice) => d.name ?? "Unnamed PC";
@@ -161,9 +161,22 @@ function DeviceCard(props: DeviceCardProps) {
           Measures {device.measures.join(", ")}.
         </Typography>
         {pc && <Rank device={device} view={view} />}
+        {pc && device.state === "gone" && (
+          <Box sx={{ mt: 1, typography: "body2" }}>
+            On that PC, check that:
+            <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+              <li>it is awake and its test browser is open</li>
+              <li>the extension&apos;s Settings have PathBrain&apos;s address and token saved</li>
+              <li>Lab mode is on and this PC&apos;s name is filled in</li>
+            </Box>
+            Removing the extension deletes those settings, so they need entering again after a reinstall.
+          </Box>
+        )}
         {outdated && (
           <Alert severity="info" sx={{ mt: 1 }}>
-            Runs extension {device.extension_version}; this PathBrain comes with {view.extension_version}.
+            {device.state === "gone"
+              ? `It had extension ${device.extension_version} at its last check-in. If you have updated it since, the new version shows once it checks in again.`
+              : `Runs extension ${device.extension_version}; this PathBrain comes with ${view.extension_version}. To update, unzip the new download over the old folder, then press Reload on the browser's extensions page. Don't remove the old one, or its settings are lost.`}
           </Alert>
         )}
         {device.clock_skew_s !== null && (

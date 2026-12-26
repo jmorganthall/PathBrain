@@ -89,7 +89,9 @@ own FCP/LCP, so this version doesn't try.
 If Edge's per-extension **Site access** is set to "On click", recording won't run; leave it at
 "On specific sites" (the default).
 
-To update after changing files, click **Reload** on the extension's card in `edge://extensions`.
+To update, unzip the new download over the old folder, then click **Reload** on the extension's card
+in `edge://extensions`. Don't remove the extension first: that deletes its address, token, PC name and
+Lab mode setting. The toolbar popup says so when any of them is missing.
 Edge may show a "developer mode extensions" notice at startup; that is expected for unpacked
 extensions.
 
