@@ -156,8 +156,9 @@ it wins". The standings rank on a **Bradley–Terry** fit over the whole ledger.
 - **With no fresh decided match, the crown stays where it is.** Only a fresh install that has
   never had a crown uses the pooled standings, and it says so.
 - **The desktop lab can decide instead** (`lab.decides_crown`, off by default). A wired desktop
-  loads real pages while each profile is live. Until at least two profiles have enough lab
-  windows, the current crown is held.
+  loads real pages while each profile is live, and first paint, largest paint and smoothness
+  are judged separately in back-to-back pairs. The current crown defends; ties and trade-offs
+  leave it where it is.
 
 The **pooled** standings (every run a profile ever produced) and the **fused** ranking (pooled
 and duel evidence fitted together) are shown as evidence and never followed. They are
