@@ -35,6 +35,8 @@ import TableHead from "@mui/material/TableHead";
 import TablePagination from "@mui/material/TablePagination";
 import TableRow from "@mui/material/TableRow";
 import TableSortLabel from "@mui/material/TableSortLabel";
+import ToggleButton from "@mui/material/ToggleButton";
+import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 
@@ -85,7 +87,7 @@ import ViewColumnIcon from "@mui/icons-material/ViewColumn";
 import CheckIcon from "@mui/icons-material/Check";
 import { fmtDateTime, fmtDuration } from "../utils/format";
 import { useMetricMeta } from "../utils/metrics";
-import type { ProfileField } from "../api/types";
+import type { ProfileField, ResultsSource } from "../api/types";
 import { buildFields, fmtFieldValue as fmtNumField, profileValue } from "../utils/profileFields";
 import type { FieldDef } from "../utils/profileFields";
 import { rankByMetric, rankColor } from "../utils/ranking";
@@ -776,8 +778,12 @@ export default function Settings() {
 
   const metricMeta = useMetricMeta();
   // A test landed: `onLanded` (below, once `load` exists) re-reads the page and compares.
+  const [loadSource, setLoadSource] = useState<ResultsSource | null>(() => {
+    const kept = localStorage.getItem("settingsLoadSource");
+    return kept === "desktop" || kept === "nas" ? kept : null;
+  });
   const onLanded = useRef<() => void>(() => undefined);
-  const { table: loads, running: runningNow, failed: loadsFailed, reload: reloadLoads } = useLiveResults(() => onLanded.current());
+  const { table: loads, running: runningNow, failed: loadsFailed, reload: reloadLoads } = useLiveResults(loadSource, () => onLanded.current());
   const loadRows = useMemo(() => new Map((loads?.rows ?? []).map((r) => [r.fingerprint, r])), [loads]);
   const [landed, setLanded] = useState<Map<string, Change>>(new Map());
   // Row order kept while tests run, so arriving numbers never move a row being read.
@@ -1881,8 +1887,33 @@ export default function Settings() {
             </Stack>
             <LiveStrip running={runningNow} landed={[...landed.values()]} onResort={held ? () => setHeld(null) : null} />
             {loads && (
+              <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
+                <Typography variant="body2" id="load-source">Page loads from</Typography>
+                <ToggleButtonGroup
+                  exclusive
+                  size="small"
+                  aria-labelledby="load-source"
+                  value={loadSource ?? loads.source}
+                  onChange={(_e, v: ResultsSource | null) => {
+                    if (!v) return;
+                    localStorage.setItem("settingsLoadSource", v);
+                    setLanded(new Map());
+                    setLoadSource(v);
+                  }}
+                >
+                  <ToggleButton value="desktop">PC (extension)</ToggleButton>
+                  <ToggleButton value="nas">NAS</ToggleButton>
+                </ToggleButtonGroup>
+              </Stack>
+            )}
+            {loads && (
               <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1, mb: 0 }}>
-                Page loads are from {sourceName(loads)}, the last {loads.days} days.
+                {loads.source === "desktop" && loads.rows.length === 0 ? (
+                  <>No page loads from the PC count yet. <RouterLink to="/devices" style={{ color: "inherit" }}>Start a test on the Devices page</RouterLink>.</>
+                ) : (
+                  <>Columns marked {loads.source === "desktop" ? "PC" : "NAS"} are page loads on {sourceName(loads)} over the last {loads.days} days.</>
+                )}{" "}
+                Every other column, the rank and the scores come from the NAS.
                 {loads.unread_tests > 0 && ` ${loads.unread_tests.toLocaleString()} earlier tests are still being read in, so these columns will fill in.`}
               </Typography>
             )}
@@ -2133,6 +2164,7 @@ export default function Settings() {
                       </TableCell>
                       <TableCell sx={{ maxWidth: 360, minWidth: 240 }}>
                         <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+                          {loads && !loadRow && <Box sx={{ width: 20 }} />}
                           {loadRow && (
                             <IconButton
                               size="small"

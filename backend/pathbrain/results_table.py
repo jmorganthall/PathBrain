@@ -285,12 +285,15 @@ def running(session: Session) -> RunningNow | None:
         desktop_loads=session.scalar(select(func.count(LabSample.id)).where(LabSample.run_id == rid)) or 0)
 
 
+def lab_unit(metric: str | None) -> str:
+    return lab_loads._UNITS[metric] if metric in lab_loads._UNITS else "ms"
+
+
 def _smoothness_words(source: Source, lab_metric: str | None) -> tuple[str | None, str]:
     if source == "desktop":
         if lab_metric is None:
             return None, "score"
-        unit = lab_loads._UNITS[lab_metric] if lab_metric in lab_loads._UNITS else "ms"
-        return lab_metric.replace("_", " ").capitalize(), unit
+        return lab_metric.replace("_", " ").capitalize(), lab_unit(lab_metric)
     key = _smoothness_key()
     return next((m.label for m in METRICS if m.source_key == key), key), "score"
 

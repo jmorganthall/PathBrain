@@ -35,13 +35,14 @@ const unitOf = (key: ResultsMeasure, t: ResultsTable): Unit => (key === "smoothn
 const fmt = (v: number | null, unit: Unit) =>
   v == null ? "—" : unit === "ms" ? `${Math.round(v).toLocaleString()} ms` : v.toFixed(unit === "score" ? 2 : 1);
 
-export const sourceName = (t: ResultsTable) => (t.source === "desktop" ? "test PC" : "PathBrain's own browser");
+export const sourceName = (t: ResultsTable) => (t.source === "desktop" ? "the PC" : "the NAS");
 
 /** The columns as ordinary fields, so the picker, sorting and the scatter's axes all have them. */
 export function loadFields(t: ResultsTable | null): FieldDef[] {
   if (!t) return [];
   const rows = new Map(t.rows.map((r) => [r.fingerprint, r]));
-  const group = `Page loads, last ${t.days} days (${sourceName(t)})`;
+  const where = t.source === "desktop" ? "PC" : "NAS"; // in every heading: the two are never mixed
+  const group = `Page loads on ${sourceName(t)}, last ${t.days} days`;
   const field = (key: string, label: string, unit: string, higherIsBetter: boolean, get: (r: ResultsProfile) => number | null): FieldDef => ({
     key: LOAD_PREFIX + key, label, unit, higherIsBetter, group,
     get: (p: SettingsProfile) => {
@@ -51,10 +52,10 @@ export function loadFields(t: ResultsTable | null): FieldDef[] {
   });
   return [
     ...MEASURES.filter((m) => m.key !== "smoothness" || t.smoothness_label).map((m) =>
-      field(m.key, `${m.label}, ${t.days} days`, unitOf(m.key, t), false, (r) => r.readings[m.key].value)),
-    field("spread", "LCP spread", "ms", false, (r) => r.spread),
-    field("matches", "Matches won–lost", "", true, ({ record: x }) => (x.won + x.lost + x.unsettled ? x.won - x.lost : null)),
-    field("loads", "Page loads", "", true, (r) => r.loads),
+      field(m.key, `${where} ${m.label}`, unitOf(m.key, t), false, (r) => r.readings[m.key].value)),
+    field("spread", `${where} LCP spread`, "ms", false, (r) => r.spread),
+    field("matches", `${where} matches won–lost`, "", true, ({ record: x }) => (x.won + x.lost + x.unsettled ? x.won - x.lost : null)),
+    field("loads", `${where} page loads`, "", true, (r) => r.loads),
   ];
 }
 
@@ -177,7 +178,7 @@ export function snapshot(profiles: SettingsProfile[], t: ResultsTable | null): M
     profiles.map((p) => {
       const r = rows.get(p.fingerprint);
       const values: Snapshot["values"] = t && r ? MEASURES.map((m) => ({
-        label: m.label,
+        label: `${t.source === "desktop" ? "PC" : "NAS"} ${m.label}`,
         text: fmt(r.readings[m.key].value, unitOf(m.key, t)),
         // A median can jump on one test when a site has slow and fast days; say when it still proves nothing.
         note: r.readings[m.key].call === "unclear" ? "within noise" : undefined,

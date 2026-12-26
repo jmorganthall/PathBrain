@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api } from "../api/client";
-import type { ResultsRunning, ResultsTable } from "../api/types";
+import type { ResultsRunning, ResultsSource, ResultsTable } from "../api/types";
 
 const POLL_MS = 5_000;
 
 /** The page-load results, kept current: the test in progress is asked for every few seconds,
  *  and `onLanded` runs when it ends or gives way to the next one, which is when there are new
- *  numbers to read. Earlier tests are read in a few at a time, only while nothing is measuring. */
-export function useLiveResults(onLanded: (run: ResultsRunning) => void) {
+ *  numbers to read. `source` null lets PathBrain choose. Earlier tests are read in a few at a time, only while nothing is measuring. */
+export function useLiveResults(source: ResultsSource | null, onLanded: (run: ResultsRunning) => void) {
   const [table, setTable] = useState<ResultsTable | null>(null);
   const [running, setRunning] = useState<ResultsRunning | null>(null);
   const [failed, setFailed] = useState(false);
@@ -16,9 +16,13 @@ export function useLiveResults(onLanded: (run: ResultsRunning) => void) {
   const landed = useRef(onLanded);
   landed.current = onLanded;
 
+  const wanted = useRef(source);
+  wanted.current = source;
+
   const reload = useCallback(async (): Promise<ResultsTable | null> => {
     try {
-      const t = await api.resultsTable();
+      const t = await api.resultsTable(source);
+      if (wanted.current !== source) return null; // the reader switched while this was on its way
       setTable(t);
       setFailed(false);
       return t;
@@ -26,7 +30,7 @@ export function useLiveResults(onLanded: (run: ResultsRunning) => void) {
       setFailed(true); // the page keeps the numbers it has, and says so
       return null;
     }
-  }, []);
+  }, [source]);
 
   useEffect(() => {
     void reload();

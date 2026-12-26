@@ -213,6 +213,40 @@ class LabLoad(BaseModel):
     outlier: bool = False  # far from this profile's other loads of the site; it still counts
 
 
+class LabArrival(BaseModel):
+    """One page load as the PC sent it, newest first in `LabArrivals`."""
+
+    id: int
+    at: datetime
+    device: Optional[str] = None  # None means the PC's extension was given no name
+    run_id: int
+    site: str
+    fingerprint: Optional[str] = None  # None means the test never read the firewall
+    profile: Optional[str] = None
+    sqm_off: bool = False
+    first_paint: Optional[float] = None  # None means the page never reported it
+    largest_paint: Optional[float] = None
+    smoothness: Optional[float] = None
+    #: ``waiting``: its test is still running, so whether it counts isn't known yet.
+    state: Literal["counted", "waiting", "left_out"]
+    reason: Optional[str] = None  # why it was left out
+    under_load: bool = False  # measured with the line kept busy, so judged separately
+
+
+class LabArrivals(BaseModel):
+    """What the PC is doing and the page loads it sent last."""
+
+    status: LabStatus
+    testing: bool  # a test is running, on the NAS or the PC
+    testing_profile: Optional[str] = None
+    #: Pages in one round. The extension sends a round in one go, when it is finished.
+    round_loads: int
+    loads_today: int  # in the last 24 hours, counted or not
+    smoothness_metric: Optional[SmoothnessMetric] = None
+    smoothness_unit: Literal["ms", "score", "count"] = "ms"
+    arrivals: list[LabArrival] = Field(default_factory=list)
+
+
 class LeftOut(BaseModel):
     """Loads kept in the raw record but left out of every result, and why."""
 

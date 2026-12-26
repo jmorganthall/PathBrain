@@ -21,6 +21,7 @@ import StorageIcon from "@mui/icons-material/Storage";
 import { api } from "../api/client";
 import type { DevicesView, TestDevice } from "../api/types";
 import ExtensionDownload from "../components/ExtensionDownload";
+import LabArrivalsCard from "../components/LabArrivalsCard";
 import Loading from "../components/Loading";
 import PageHeader, { SectionLabel } from "../components/PageHeader";
 import { useQueuedAction } from "../hooks/useQueuedAction";
@@ -180,6 +181,7 @@ export default function Devices() {
               </Typography>
             </CardContent>
           </Card>
+          <LabArrivalsCard />
           <Stack spacing={2} sx={{ mb: 3 }}>
             {view.devices.map((d) => (
               <DeviceCard key={`${d.kind}:${d.name ?? ""}`} device={d} view={view} />

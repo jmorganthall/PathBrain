@@ -4939,6 +4939,36 @@ export interface LabStatus {
   extension_version: string | null;
 }
 
+/** One page load from the PC. A null timing means the page never reported it. */
+export interface LabArrival {
+  id: number;
+  at: string;
+  device: string | null;
+  run_id: number;
+  site: string;
+  fingerprint: string | null;
+  profile: string | null;
+  sqm_off: boolean;
+  first_paint: number | null;
+  largest_paint: number | null;
+  smoothness: number | null;
+  state: "counted" | "waiting" | "left_out";
+  reason: string | null;
+  under_load: boolean;
+}
+
+/** GET /lab/arrivals: the newest page loads from the PC, and what it is doing. */
+export interface LabArrivals {
+  status: LabStatus;
+  testing: boolean;
+  testing_profile: string | null;
+  round_loads: number;
+  loads_today: number;
+  smoothness_metric: string | null;
+  smoothness_unit: "ms" | "score" | "count";
+  arrivals: LabArrival[];
+}
+
 /** One machine that can run tests: the server itself, or a PC with the extension. */
 export interface TestDevice {
   kind: "server" | "pc";
