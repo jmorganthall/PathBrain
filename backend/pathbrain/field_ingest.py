@@ -30,8 +30,9 @@ log = logging.getLogger(__name__)
 
 #: A batch larger than this is refused whole (the extension sends far fewer).
 MAX_BATCH = 500
-#: One record's JSON larger than this is refused (the extension's are ~300 bytes).
-MAX_RECORD_BYTES = 4096
+#: One record's JSON larger than this is refused (the extension's are 1 to 9 KB since version 2,
+#: which carries resource end times and the visual fill).
+MAX_RECORD_BYTES = 16384
 
 SOURCE_CROWN_CHECK = "crown_follower_check"
 

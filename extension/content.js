@@ -11,11 +11,18 @@
 (function () {
   "use strict";
   const R = globalThis.PathBrainRecord;
-  if (!R || window.top !== window || globalThis.__pathbrainRecorder) return;
+  const F = globalThis.PathBrainFill;
+  if (!R || !F || window.top !== window || globalThis.__pathbrainRecorder) return;
   globalThis.__pathbrainRecorder = true;
 
-  const obs = { fcp: null, lcp: null, shifts: [], longTasks: [], hiddenBeforePaint: document.visibilityState === "hidden" };
+  const obs = { fcp: null, lcp: null, shifts: [], longTasks: [], resources: [], hiddenBeforePaint: document.visibilityState === "hidden" };
   let sent = false;
+  // Read now, not when the page is left: a page being left doesn't live long enough for an
+  // answer to come back, so a record that waited for one was lost. The service worker checks
+  // the current list again before it stores anything.
+  let sites = [];
+  chrome.storage.local.get({ sites: [] }, (have) => { sites = have.sites; });
+  const fill = F.watch(window, R.LOAD_WINDOW_MS);
 
   function observe(type, onEntries) {
     try {
@@ -45,6 +52,11 @@
     for (const e of entries) obs.longTasks.push({ duration: e.duration, startTime: e.startTime });
   });
 
+  // Observed rather than read at the end: the page's own buffer stops at 250 entries.
+  observe("resource", (entries) => {
+    for (const e of entries) obs.resources.push({ responseEnd: e.responseEnd, transferSize: e.transferSize });
+  });
+
   function send() {
     if (sent) return;
     sent = true;
@@ -52,17 +64,17 @@
     const nav = performance.getEntriesByType("navigation")[0];
     const payload = {
       url: location.href, // reduced to its hostname by buildRecord, below, before it leaves this page
-      navigation: nav ? { type: nav.type, responseStart: nav.responseStart } : null,
+      navigation: nav ? { type: nav.type, responseStart: nav.responseStart, responseEnd: nav.responseEnd,
+        loadEventEnd: nav.loadEventEnd } : null,
       fcp: obs.fcp, lcp: obs.lcp, shifts: obs.shifts, longTasks: obs.longTasks,
+      resources: obs.resources, fill: fill.stop("left"), startedAt: performance.timeOrigin,
       hiddenBeforePaint: obs.hiddenBeforePaint, recordedAt: Date.now(),
     };
-    chrome.storage.local.get({ sites: [] }, ({ sites }) => {
-      const record = R.buildRecord(payload, sites);
-      if (!record) return;
-      try {
-        chrome.runtime.sendMessage({ type: "pb-record", record });
-      } catch (_e) { /* extension reloaded: drop this one */ }
-    });
+    const record = R.buildRecord(payload, sites);
+    if (!record) return;
+    try {
+      chrome.runtime.sendMessage({ type: "pb-record", record });
+    } catch (_e) { /* extension reloaded: drop this one */ }
   }
 
   document.addEventListener("visibilitychange", () => {

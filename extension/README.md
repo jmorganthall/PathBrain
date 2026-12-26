@@ -19,9 +19,30 @@ One record per **full page load**, on sites on the list only:
 | `long_tasks` | Count, total duration and total blocking time (time past 50 ms) of long tasks that start in the first 10 s of the page (`window_ms`). |
 | `nav_type` | `navigate`, `reload`, `back_forward` or `prerender`. |
 | `hidden_before_paint` | The tab was hidden before first paint (a background-tab load). |
-| `recorded_at`, `v` | When, and the record format version. |
+| `started_at`, `recorded_at`, `v` | When the load started, when the page was left, and the record format version. |
+| `response_end_ms`, `load_event_ms` | When the page's own HTML finished, and the load event. |
+| `resources` | When each file finished and its size, as numbers only (no names or addresses). First 10 s, at most 400. |
+| `task_times` | Start and length of each long task in the first 10 s. |
+| `fill` | How the visible part of the page filled in (below). |
 
 Nothing else: no page content, titles, cookies or full addresses.
+
+### Visual fill
+
+About ten times a second for the first 10 seconds, `lib/fill.js` looks at a 16 by 10 grid of points
+on screen and notes what is painted at each. When the page is left, every sample is compared with
+the last one, and only the result is kept: at each time, the share of the finished view already in
+place. What was on screen never leaves the page. It stops at the first click, key press or scroll,
+because after that the view isn't the load's. No screenshots, and no extra permission.
+
+Checked against Chromium's own screen frames on four local pages (even, all at once, a long pause,
+text arriving in steps): the average wait came out within 5% and the share filled within 0.05 on
+average. Each sample took about 2 ms on those simple pages; `fill.cost_ms` records the real cost on
+every load. Two known limits: a CSS background image counts as painted once its element is there, and
+a rotating banner never settles.
+
+Records waiting to upload keep these lists for the first 500; past that they wait without them, so
+the browser's 10 MB limit isn't reached. The local list on the options page never keeps them.
 
 ### Single-page apps (YouTube, Reddit, Facebook, Instagram)
 

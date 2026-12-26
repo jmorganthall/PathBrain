@@ -161,7 +161,7 @@ _FROM_RECORD = {
     "first_paint": lambda r: r.fcp_ms,
     "time_to_first_byte": lambda r: r.ttfb_ms,
     "layout_shift": lambda r: r.cls,
-    "blocking_time": lambda r: r.long_tasks.tbt_ms if r.long_tasks else None,
+    "blocking_time": lambda r: r.long_tasks.blocking_ms if r.long_tasks else None,
     "long_task_time": lambda r: r.long_tasks.total_ms if r.long_tasks else None,
     "long_task_count": lambda r: r.long_tasks.count if r.long_tasks else None,
 }
