@@ -83,7 +83,7 @@ def test_noise_is_in_milliseconds_and_the_corners_are_told_apart():
     assert m["fcp"].pairs == 78 and m["fcp"].status == "ok"
     assert 100 < m["fcp"].spread < 120 and 315 < m["lcp"].spread < 345
     assert m["fcp"].best_fingerprint == "st-x" and m["lcp"].best_fingerprint == "st-y"
-    assert m["fcp"].rounds_to_see_spread == 1
+    assert m["fcp"].spread_is_real and m["lcp"].spread_is_real
     ladder = [d.detectable for d in m["fcp"].detectable]
     assert ladder == sorted(ladder, reverse=True)
     # The match defaults to the two corners, and each side wins its own paint.
@@ -106,7 +106,7 @@ def test_loaded_and_incomparable_runs_are_left_out():
 def test_too_few_rounds_say_so_instead_of_guessing():
     _corners(random.Random(6), rounds=4)
     with session_scope() as s:
-        r = lab_selftest.report(s, days=5, now=NOW)
+        r = lab_selftest.report(s, days=5, a="st-x", b="st-y", now=NOW)
     m = _by(r)["fcp"]
     assert m.status == "thin" and m.same_profile_gap_p95 is None and m.detectable == []
     assert {x.call for x in r.match.metrics} == {"unknown"}
@@ -134,10 +134,20 @@ def test_the_stated_rates_hold_in_simulation(tails):
         assert seen / trials > 0.87, k
 
 
-def test_rounds_to_detect_matches_the_ladder():
-    n = lab_selftest.rounds_to_detect(100.0, 30.0)
-    assert lab_selftest.detectable_gap(100.0, n) <= 30.0 < lab_selftest.detectable_gap(100.0, n - 1)
-    assert lab_selftest.rounds_to_detect(10.0, 200.0) == 1
+def test_a_spread_made_by_days_is_not_credited_to_the_profiles():
+    """Identical profiles, a site that slows down between two stretches of days, and each
+    profile measured mostly in one of them: a wide scatter that means nothing."""
+    rng, version = random.Random(9), _version()
+    with session_scope() as s:
+        for day in range(6):
+            early = day < 3
+            for i in range(20):
+                fp = ("st-old" if early else "st-new") if i % 10 else "st-both"
+                _run(s, fp, NOW - timedelta(days=8 - day) + timedelta(minutes=5 * i),
+                     {"lcp": (660 if early else 1040) + rng.gauss(0, 15)}, version=version)
+        r = lab_selftest.report(s, days=10, now=NOW)
+    m = _by(r)["lcp"]
+    assert m.spread > 350 and m.spread_is_real is False
 
 
 def test_every_planned_load_is_accounted_for():

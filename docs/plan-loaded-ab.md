@@ -55,8 +55,10 @@ It reads runs already on record and writes nothing. For each metric, in millisec
 the metric has them, and for the NAS browser and the desktop separately:
 
 - **One profile against itself:** 19 of 20 back-to-back rounds differ by less than this.
-- **Best to worst profile:** the distance the profile scatter shows. If it is several times
-  the line above, the scatter is showing real differences.
+- **Best to worst profile:** the distance the profile scatter shows, next to the distance the
+  same runs give with the profile names shuffled within each day. Profiles are measured on
+  different days, and days differ, so only a spread wider than the shuffled one is about the
+  profiles.
 - **Smallest gap a match reliably shows**, for 1 to 40 rounds.
 - **The match:** the fastest first paint profile against the fastest largest paint profile
   (or `--a` and `--b`), paired round by round, and whether each gap is past the noise.

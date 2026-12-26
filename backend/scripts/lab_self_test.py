@@ -33,11 +33,14 @@ def format_report(r) -> str:
                        f"{_v(m.same_profile_gap_p95, m.unit)}")
         out.append(f"  one profile, day to day: up to {_v(m.day_to_day_p95, m.unit)}")
         out.append(f"  best to worst of {m.profiles} profiles: {_v(m.spread, m.unit)}")
+        if m.spread_is_real is not None:
+            out.append(f"  the same with profile names shuffled within each day: up to "
+                       f"{_v(m.chance_spread_p95, m.unit)}, so the spread is "
+                       + ("wider than days and luck explain" if m.spread_is_real
+                          else "no wider than days and luck make it"))
         if m.detectable:
             out.append("  smallest gap a match reliably shows: " + ", ".join(
                 f"{_v(d.detectable, m.unit)} in {d.rounds}" for d in m.detectable) + " rounds")
-        if m.rounds_to_see_spread is not None:
-            out.append(f"  rounds to see the best-to-worst gap: {m.rounds_to_see_spread}")
     if r.match is not None:
         out += ["", f"Match: a = {r.match.a}, b = {r.match.b} (gap is a minus b, lower is better)"]
         for m in r.match.metrics:

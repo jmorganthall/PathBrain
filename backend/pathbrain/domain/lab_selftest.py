@@ -20,7 +20,10 @@ class MetricNoise(BaseModel):
     """One metric, read by one instrument, in the metric's own unit.
 
     ``same_profile_gap_p95``: 19 of 20 back-to-back rounds of one profile differ by no more
-    than this. ``spread`` is the distance between the best and the worst profile's median."""
+    than this. ``spread`` is the distance between the best and the worst profile's median.
+    ``chance_spread_p95`` is how wide that gets when the profile names are shuffled among the
+    runs of each day, so only days and luck can make it: a spread no wider than this says
+    nothing about the profiles (``spread_is_real`` False)."""
 
     instrument: Instrument
     metric: str
@@ -37,7 +40,8 @@ class MetricNoise(BaseModel):
     spread: Optional[float] = None  # None means fewer than two profiles have enough runs
     best_fingerprint: Optional[str] = None
     worst_fingerprint: Optional[str] = None
-    rounds_to_see_spread: Optional[int] = None  # None means the spread or noise is unknown
+    chance_spread_p95: Optional[float] = None  # None means the spread is unknown
+    spread_is_real: Optional[bool] = None  # None means the spread is unknown
 
 
 class DroppedLoads(BaseModel):

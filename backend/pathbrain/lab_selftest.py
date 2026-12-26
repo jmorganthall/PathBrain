@@ -10,6 +10,11 @@ already on record from two places: "Test current
 profile" (the same profile over and over, no firewall write), and the ring, whose reference
 profile recurs every few legs. So this only reads.
 
+The spread between profiles has a rival explanation: profiles are measured on different days,
+and a site that got slower in December makes every profile measured in December look slow. So
+the spread is also computed with the profile names shuffled among each day's runs. Only a
+spread wider than that belongs to the profiles.
+
 Two instruments are read separately and never mixed: the NAS browser (what the profile
 scatter shows) and the desktop lab.
 
@@ -25,6 +30,7 @@ and is *reliably detected* when the true gap is 1.2816 more than that (9 times i
 from __future__ import annotations
 
 import math
+import random
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from statistics import median
@@ -53,7 +59,11 @@ log = get_logger("lab_selftest")
 #: Fewer same-profile pairs than this and the 95% figure is just the largest gap seen.
 MIN_PAIRS = 20
 #: A profile's median joins the spread only with this many runs, so one odd run isn't a corner.
-MIN_PROFILE_RUNS = 3
+MIN_PROFILE_RUNS = 10
+#: A profile's median for one day needs this many runs.
+MIN_DAY_RUNS = 3
+#: Shuffles behind ``chance_spread_p95``.
+SHUFFLES = 100
 ROUND_COUNTS = (1, 3, 5, 10, 20, 40)
 
 _Z_FALSE_CALL = 1.96
@@ -142,7 +152,7 @@ def _day_gaps(readings: list[_Reading], metric: str) -> list[float]:
             by_day[r.fp][r.at.date()].append(r.values[metric])
     out: list[float] = []
     for days in by_day.values():
-        meds = [median(v) for _d, v in sorted(days.items()) if len(v) >= MIN_PROFILE_RUNS]
+        meds = [median(v) for _d, v in sorted(days.items()) if len(v) >= MIN_DAY_RUNS]
         out += [abs(b - a) for a, b in zip(meds, meds[1:])]
     return out
 
@@ -167,28 +177,43 @@ def detectable_gap(p95: float, rounds: int) -> float:
     return (_Z_FALSE_CALL + _Z_POWER) * _median_noise(p95, rounds)
 
 
-def rounds_to_detect(p95: float, gap: float) -> int:
-    if detectable_gap(p95, 1) <= gap:
-        return 1
-    noise = (_Z_FALSE_CALL + _Z_POWER) * p95 / _Z_FALSE_CALL * _MEDIAN_FACTOR
-    return max(2, math.ceil((noise / gap) ** 2))
-
-
-def _profile_medians(readings: list[_Reading], metric: str) -> list[tuple[float, str]]:
+def _profile_medians(names: list[str], values: list[float]) -> list[tuple[float, str]]:
     """Each profile's median, best first (every metric here is better lower)."""
     by_fp: dict[str, list[float]] = defaultdict(list)
-    for r in readings:
-        if metric in r.values:
-            by_fp[r.fp].append(r.values[metric])
+    for fp, value in zip(names, values):
+        by_fp[fp].append(value)
     return sorted((median(v), fp) for fp, v in by_fp.items() if len(v) >= MIN_PROFILE_RUNS)
+
+
+def _chance_spread(readings: list[_Reading], metric: str) -> float:
+    """The spread days and luck make on their own, 19 times in 20: the same runs with the
+    profile names shuffled within each day. Seeded, so the same runs give the same answer."""
+    have = [r for r in readings if metric in r.values]
+    values = [r.values[metric] for r in have]
+    days: dict[object, list[int]] = defaultdict(list)
+    for i, r in enumerate(have):
+        days[r.at.date()].append(i)
+    rng = random.Random(0)
+    names = [r.fp for r in have]
+    spreads: list[float] = []
+    for _ in range(SHUFFLES):
+        for where in days.values():
+            dealt = [names[i] for i in where]
+            rng.shuffle(dealt)
+            for i, fp in zip(where, dealt):
+                names[i] = fp
+        medians = _profile_medians(names, values)
+        spreads.append(medians[-1][0] - medians[0][0])
+    return _p95(spreads)
 
 
 def _noise(instrument: str, metric: str, label: str, unit: str,
            readings: list[_Reading]) -> MetricNoise:
-    values = [r.values[metric] for r in readings if metric in r.values]
+    have = [r for r in readings if metric in r.values]
+    values = [r.values[metric] for r in have]
     gaps = _same_profile_gaps(readings, metric)
     day_gaps = _day_gaps(readings, metric)
-    profiles = _profile_medians(readings, metric)
+    profiles = _profile_medians([r.fp for r in have], values)
     digits = 1 if unit == "ms" else 4
     out = MetricNoise(instrument=instrument, metric=metric, label=label, unit=unit,
                       pairs=len(gaps), status="thin", profiles=len(profiles))
@@ -198,11 +223,13 @@ def _noise(instrument: str, metric: str, label: str, unit: str,
         out.same_profile_gap_median = round(median(gaps), digits)
     if day_gaps:
         out.day_to_day_p95 = round(_p95(day_gaps), digits)
-    spread = None
     if len(profiles) >= 2:
         (best, out.best_fingerprint), (worst, out.worst_fingerprint) = profiles[0], profiles[-1]
         spread = worst - best
         out.spread = round(spread, digits)
+        chance = _chance_spread(readings, metric)
+        out.chance_spread_p95 = round(chance, digits)
+        out.spread_is_real = spread > chance
     if len(gaps) < MIN_PAIRS:
         return out
     p95 = _p95(gaps)
@@ -213,8 +240,6 @@ def _noise(instrument: str, metric: str, label: str, unit: str,
     out.status = "ok"
     out.detectable = [RoundsNeeded(rounds=k, detectable=round(detectable_gap(p95, k), digits))
                       for k in ROUND_COUNTS]
-    if spread:
-        out.rounds_to_see_spread = rounds_to_detect(p95, spread)
     return out
 
 
