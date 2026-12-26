@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from .. import baseline_test
 from ..config_store import get_config, save_config
 from ..database import get_session, session_scope
-from .. import job_queue
+from .. import frozen, job_queue
 from ..logging_config import get_logger
 from ..schemas import BaselineScheduleUpdate, BaselineTestStart
 from ..timezones import schedule_zone as _schedule_zone
@@ -113,7 +113,7 @@ def update_baseline_config(payload: BaselineScheduleUpdate) -> dict:
     return _schedule_payload(cfg)
 
 
-@router.post("/baseline/test", status_code=202)
+@router.post("/baseline/test", status_code=202, dependencies=[Depends(frozen.guard("baseline_test"))])
 def start_baseline_test(payload: BaselineTestStart, session: Session = Depends(get_session)) -> dict:
     """Start an on-demand baseline (SQM off) test now: disable SQM on every pipe, settle,
     benchmark, then restore. Iterations / settle default to the configured values. Returns the

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from datetime import datetime, time, timedelta, timezone
 
+from .frozen import frozen_in
 from .logging_config import get_logger
 from .timezones import schedule_zone
 
@@ -184,7 +185,7 @@ def upcoming(config: dict, monitoring_next: str | None = None, monitoring_enable
         ))
 
     bt = (config.get("baseline_test") or {})
-    bt_enabled = bool(bt.get("enabled", False))
+    bt_enabled = bool(bt.get("enabled", False)) and not frozen_in(config, "baseline_test")
     out.append(_entry(
         "baseline_test", "Baseline test (SQM off)", enabled=bt_enabled,
         at=next_daily(bt.get("hour", 4), bt.get("minute", 0), bt) if bt_enabled else None,
@@ -193,7 +194,7 @@ def upcoming(config: dict, monitoring_next: str | None = None, monitoring_enable
 
     exp = (config.get("experiment") or {})
     window = exp.get("window") or {}
-    exp_enabled = bool(exp.get("enabled", False))
+    exp_enabled = bool(exp.get("enabled", False)) and not frozen_in(config, "experiment")
     out.append(_entry(
         "experiment", "Experiment window", enabled=exp_enabled,
         at=next_window(window.get("days") or [], window.get("start_hour", 2), exp) if exp_enabled else None,

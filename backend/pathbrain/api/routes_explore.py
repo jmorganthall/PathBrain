@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from .. import explore as explore_mod
-from .. import explore_tracker
+from .. import explore_tracker, frozen
 from ..config_store import get_config
 from ..database import get_session
 from ..logging_config import get_logger
@@ -170,7 +170,7 @@ def _start_candidate(session: Session, payload: ExploreTest) -> dict:
     return {**started, "recommendation_id": rec_id, "note": note}
 
 
-@router.post("/explore/test")
+@router.post("/explore/test", dependencies=[Depends(frozen.guard("explore"))])
 def test_candidate(payload: ExploreTest, session: Session = Depends(get_session)) -> dict:
     """Measure one recommendation — and record the claim it made, before measuring it.
 
@@ -220,7 +220,7 @@ def candidate_test(candidate: dict, iterations: int | None, best_overall: float 
     )
 
 
-@router.post("/explore/test-batch")
+@router.post("/explore/test-batch", dependencies=[Depends(frozen.guard("explore"))])
 def test_batch(payload: ExploreBatchTest, session: Session = Depends(get_session)) -> dict:
     """Queue the top **N** recommendations at **M** iterations each — "run the smartest bets".
 

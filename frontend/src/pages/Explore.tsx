@@ -70,6 +70,7 @@ import { api } from "../api/client";
 import { FoldCard, HelpTip } from "../components/Explain";
 import PageHeader from "../components/PageHeader";
 import BestBetsDialog from "../components/BestBetsDialog";
+import { useFrozen } from "../hooks/useFrozen";
 import { useQueuedAction } from "../hooks/useQueuedAction";
 import type {
   ExploreBasin,
@@ -332,6 +333,7 @@ function TestButtons({
   quickIterations: number;
   minIterations: number | null;
 }) {
+  const off = useFrozen().frozen("explore");
   return (
     <>
       <Tooltip
@@ -342,7 +344,7 @@ function TestButtons({
             size="small"
             variant="outlined"
             startIcon={testing ? <CircularProgress size={14} /> : <BoltIcon />}
-            disabled={testing}
+            disabled={off || testing}
             onClick={() => onTest(candidate, quickIterations, keyId)}
           >
             Quick test ({quickIterations})
@@ -357,7 +359,7 @@ function TestButtons({
             size="small"
             variant="text"
             startIcon={<ScienceIcon />}
-            disabled={testing}
+            disabled={off || testing}
             onClick={() => onTest(candidate, undefined, keyId)}
           >
             Full test
@@ -645,6 +647,7 @@ function CandidateCard({
   quickIterations: number;
   minIterations: number | null;
 }) {
+  const off = useFrozen().frozen("explore");
   const navigate = useNavigate();
   const promising = candidate.beats_best_by > 0;
   return (
@@ -678,7 +681,7 @@ function CandidateCard({
                 size="small"
                 variant="outlined"
                 startIcon={testing ? <CircularProgress size={14} /> : <BoltIcon />}
-                disabled={testing}
+                disabled={off || testing}
                 onClick={() => onTest(candidate, quickIterations)}
               >
                 Quick test ({quickIterations})
@@ -693,7 +696,7 @@ function CandidateCard({
                 size="small"
                 variant="text"
                 startIcon={<ScienceIcon />}
-                disabled={testing}
+                disabled={off || testing}
                 onClick={() => onTest(candidate)}
               >
                 Full test
@@ -835,6 +838,7 @@ function GapRow({
   quickIterations: number;
   minIterations: number | null;
 }) {
+  const off = useFrozen().frozen("explore");
   const candidate = gap.candidate;
   const key = `gap:${gap.key}:${gap.kind}`;
   const closed = candidate?.already_measured;
@@ -865,7 +869,7 @@ function GapRow({
                   size="small"
                   variant="outlined"
                   startIcon={testing ? <CircularProgress size={14} /> : <BoltIcon />}
-                  disabled={testing}
+                  disabled={off || testing}
                   onClick={() => onTest(candidate, quickIterations, key)}
                 >
                   Test now ({quickIterations})
@@ -880,7 +884,7 @@ function GapRow({
                   size="small"
                   variant="outlined"
                   startIcon={<ScienceIcon />}
-                  disabled={testing}
+                  disabled={off || testing}
                   onClick={() => onTest(candidate, undefined, key)}
                 >
                   Test to minimum
@@ -1624,6 +1628,7 @@ function RecommendationLedger({ ledger }: { ledger: ExploreLedger }) {
 const CANDIDATE_POOL = 10;
 
 export default function Explore() {
+  const { frozen } = useFrozen();
   const [data, setData] = useState<ExploreLandscape | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1794,7 +1799,7 @@ export default function Explore() {
         actions={
           <>
             {!!data?.bets?.length && (
-              <Button variant="contained" startIcon={<CasinoIcon />} onClick={() => setBetsOpen(true)}>
+              <Button variant="contained" startIcon={<CasinoIcon />} onClick={() => setBetsOpen(true)} disabled={frozen("explore")}>
                 Run the best bets
               </Button>
             )}

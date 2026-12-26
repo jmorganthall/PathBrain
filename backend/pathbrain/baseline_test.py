@@ -34,7 +34,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import select
 
-from . import coordinator
+from . import coordinator, frozen
 from .firewall_write import set_pipes_enabled
 from .database import session_scope
 from .logging_config import get_logger
@@ -73,6 +73,7 @@ def start(iterations: int, settle_seconds: int, *, trigger: str = "manual") -> i
     ``RuntimeError`` if a baseline test is already running. The pipe-state baseline is
     snapshotted inside the driver (under the lock) so it reflects the true pre-disable state.
     """
+    frozen.refuse("baseline_test")
     iterations = int(iterations)
     settle_seconds = int(settle_seconds)
     if iterations <= 0:

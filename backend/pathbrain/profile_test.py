@@ -39,7 +39,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import func, select
 
-from . import coordinator
+from . import coordinator, frozen
 from .database import session_scope
 from .firewall_write import apply_changes
 from .logging_config import get_logger
@@ -146,6 +146,7 @@ def start(fingerprint_: str, target_settings: list[dict], label: str, iterations
     lock) so it reflects the true pre-apply state — which is also why a queued test is
     harmless: it has read nothing and applied nothing until its turn comes.
     """
+    frozen.refuse("profile_test")
     with session_scope() as session:
         ahead = int(
             session.scalar(
@@ -567,6 +568,14 @@ def resume_queued() -> int:
             )
             or 0
         )
+    if waiting and frozen.is_frozen("profile_test"):
+        with session_scope() as session:
+            for pt in session.scalars(select(ProfileTest).where(ProfileTest.status == ProfileTestStatus.PENDING)):
+                pt.status = ProfileTestStatus.CANCELLED
+                pt.stage = "Not started — " + frozen.reason("profile_test")
+                pt.finished_at = datetime.now(timezone.utc)
+        log.warning("%s queued profile test(s) closed: profile tests are frozen", waiting)
+        return 0
     if waiting:
         _ensure_worker()
         log.info("Resuming %s queued profile test(s) after a restart", waiting)
