@@ -48,6 +48,15 @@ export function fmtTimeShort(iso: string | null | undefined): string {
   });
 }
 
+// How long ago, for a thing that just happened ("2 min ago"); its date once it is a day old.
+export function fmtAgo(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const minutes = Math.floor((Date.now() - parseApiDate(iso).getTime()) / 60_000);
+  if (Number.isNaN(minutes) || minutes >= 24 * 60) return fmtTimeShort(iso);
+  if (minutes < 1) return "just now";
+  return minutes < 60 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} h ago`;
+}
+
 export function metricValue(v: number | null | undefined): string {
   if (v == null || Number.isNaN(v)) return "—";
   return Number.isInteger(v) ? v.toString() : v.toFixed(1);

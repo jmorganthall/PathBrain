@@ -103,7 +103,7 @@ def refusal(device: str | None, cfg: LabConfig) -> str | None:
     if seen is None:
         return OFFLINE
     if not seen.can_force and seen.idle not in desktop.FREE:
-        return "Its extension is too old. Download the new one below and reload it on that PC."
+        return "Its extension is too old. Update it on that PC first."
     return None
 
 

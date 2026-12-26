@@ -20,6 +20,7 @@ import { SqmOffChip } from "./SqmOff";
 
 const POLL_MS = 3_000;
 const FIRST_ROWS = 15;
+const FEW_ROWS = 5;
 /** How long a load that just arrived stays highlighted. */
 const NEW_MS = 12_000;
 
@@ -77,7 +78,7 @@ function doing({ status, testing, testing_profile, round_loads, arrivals }: LabA
   }
 }
 
-function Row({ x, unit, isNew }: { x: LabArrival; unit: Unit; isNew: boolean }) {
+function Row({ x, unit, isNew, compact }: { x: LabArrival; unit: Unit; isNew: boolean; compact: boolean }) {
   const counted =
     x.state === "waiting" ? "Waiting for its test to finish"
       : x.state === "left_out" ? `Left out: ${x.reason}`
@@ -115,13 +116,14 @@ function Row({ x, unit, isNew }: { x: LabArrival; unit: Unit; isNew: boolean }) 
       <Typography variant="body2" align="right" sx={{ gridArea: "fcp", whiteSpace: "nowrap" }}>{fmt(x.first_paint, "ms")}</Typography>
       <Typography variant="body2" align="right" sx={{ gridArea: "lcp", whiteSpace: "nowrap" }}>{fmt(x.largest_paint, "ms")}</Typography>
       <Typography variant="body2" align="right" sx={{ gridArea: "smooth", whiteSpace: "nowrap" }}>{fmt(x.smoothness, unit)}</Typography>
-      <Typography variant="body2" sx={{ gridArea: "state", color, pl: { md: 1 } }}>{counted}</Typography>
+      <Typography variant="body2" sx={{ gridArea: "state", color, pl: { md: 1 }, display: { xs: compact && counted === "Counted" ? "none" : "block", md: "block" } }}>{counted}</Typography>
     </Box>
   );
 }
 
-/** `onChanged` runs with a new value whenever loads arrive or start to count, so other cards re-read. */
-export default function LabArrivalsCard({ onChanged }: { onChanged?: (version: string) => void }) {
+/** `compact` is for the Devices page, which already says how each PC is: fewer rows, no status
+ *  unless a test is on. `onChanged` runs with a new value whenever loads arrive or start to count, so other cards re-read. */
+export default function LabArrivalsCard({ onChanged, compact = false }: { onChanged?: (version: string) => void; compact?: boolean }) {
   const [data, setData] = useState<LabArrivals | null>(null);
   const [failed, setFailed] = useState(false);
   const [all, setAll] = useState(false);
@@ -178,16 +180,17 @@ export default function LabArrivalsCard({ onChanged }: { onChanged?: (version: s
   const chip = CHIPS[status.state];
   const round = status.last_round;
   const smooth = data.smoothness_metric?.replace(/_/g, " ");
-  const shown = all ? arrivals : arrivals.slice(0, FIRST_ROWS);
+  const rows = compact ? FEW_ROWS : FIRST_ROWS;
+  const shown = all ? arrivals : arrivals.slice(0, rows);
   return (
     <Card sx={{ mb: 2 }}>
       <CardContent>
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-          <Typography variant="h6" component="h2">Coming in from the browser extension</Typography>
-          <Chip size="small" variant="outlined" label={chip.label} color={chip.color} />
+          <Typography variant="h6" component="h2">{compact ? "Latest page loads" : "Coming in from the browser extension"}</Typography>
+          {!compact && <Chip size="small" variant="outlined" label={chip.label} color={chip.color} />}
         </Stack>
         <Box role="status">
-          <Typography variant="body2" sx={{ mt: 1 }}>{doing(data)}</Typography>
+          {(!compact || data.testing) && <Typography variant="body2" sx={{ mt: 1 }}>{doing(data)}</Typography>}
           {fresh.size > 0 && (
             <Typography variant="body2" sx={{ mt: 0.5, fontWeight: 700, color: "primary.light" }}>
               {fresh.size} new load{fresh.size === 1 ? "" : "s"} just arrived.
@@ -201,7 +204,7 @@ export default function LabArrivalsCard({ onChanged }: { onChanged?: (version: s
           </Typography>
         )}
         {arrivals.length === 0 ? (
-          <Typography variant="body2" sx={{ mt: 2 }}>
+          compact ? <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>None yet. Start a test, then leave the PC alone and watch them land here.</Typography> : <Typography variant="body2" sx={{ mt: 2 }}>
             No page loads have arrived yet. To get some, press &quot;Start a test&quot; on the{" "}
             <Link component={RouterLink} to="/devices">Devices page</Link>, or &quot;Run now&quot; in the extension on the PC. Then leave the PC alone and watch from here.
           </Typography>
@@ -209,7 +212,7 @@ export default function LabArrivalsCard({ onChanged }: { onChanged?: (version: s
           <>
             <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
               {data.loads_today.toLocaleString()} load{data.loads_today === 1 ? "" : "s"} in the last 24 hours.
-              {smooth && ` Smoothness is ${smooth} for now.`} Lower is better for all three.
+              {smooth && ` Smoothness is ${smooth} for now.`} Lower is better for all three.{compact && " A load counts unless it says otherwise."}
             </Typography>
             <Box
               aria-hidden
@@ -224,11 +227,11 @@ export default function LabArrivalsCard({ onChanged }: { onChanged?: (version: s
               <Box sx={{ display: { xs: "none", md: "block" }, pl: 1 }}>Does it count?</Box>
             </Box>
             <Box role="list">
-              {shown.map((x) => <Row key={x.id} x={x} unit={data.smoothness_unit} isNew={fresh.has(x.id)} />)}
+              {shown.map((x) => <Row key={x.id} x={x} unit={data.smoothness_unit} isNew={fresh.has(x.id)} compact={compact} />)}
             </Box>
-            {arrivals.length > FIRST_ROWS && (
+            {arrivals.length > rows && (
               <Button size="small" sx={{ mt: 1 }} onClick={() => setAll((v) => !v)}>
-                {all ? `Show the latest ${FIRST_ROWS}` : `Show the latest ${arrivals.length}`}
+                {all ? `Show the latest ${rows}` : `Show the latest ${arrivals.length}`}
               </Button>
             )}
           </>
