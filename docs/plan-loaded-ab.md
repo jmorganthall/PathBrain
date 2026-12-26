@@ -33,17 +33,23 @@ PathBrain switches settings and keeps the books. A wired desktop does the measur
    (`lab.summary`, `GET /api/lab/summary`). Results group by profile and load condition.
 5. **Two sides, at night.** The ring already alternates the crown and challengers back to
    back overnight, so no daytime firewall writes are needed. Set it to one challenger seat.
-6. **Head to head, every metric on its own** (`lab.head_to_head`, `GET /api/lab/head-to-head`).
-   Back-to-back windows of two profiles pair up. In each pair, every lab metric (largest and
-   first paint, latency under load, time to first byte, layout shift, blocking time, long
-   tasks) is won separately, and the pair keeps both sides' medians.
-7. **The rule is an input, not stored.** Pairs are judged from raw each time, so a new rule
-   re-judges all past testing. Default rule: the paint intersection (each side's percent gap
-   behind the faster largest paint and the faster first paint, combined as
-   sqrt(gap_lcp^2 + gap_fcp^2); smaller wins), then latency under load on a tie.
-   `GET /api/lab/standings` ranks every profile by the same distance to the best-of-both point.
-8. **Not wired to Auto-apply.** Auto-apply still follows the ring's Verdict. Pointing it at
-   the lab rule is part of the switch-over and needs a yes.
+6. **Head to head, each measure on its own** (`lab.head_to_head`, `GET /api/lab/head-to-head`).
+   Back-to-back windows of two profiles under the same load condition pair up. Each site is
+   compared only with itself; the pair's gap is the median over its sites. First paint, largest
+   paint and smoothness are then judged separately over the pairs with the ring's paired test,
+   never blended. Every result carries the size of the gap, so "not settled" never reads as
+   "no difference". A clean sweep needs 8 pairs.
+7. **Who wins.** Clearly better on one measure and clearly worse on none. When the two paints
+   split, the side clearly nearer both bests wins (sqrt(gap_lcp^2 + gap_fcp^2) per site); any
+   other split is a trade-off with no winner.
+8. **The crown** (`lab.decide`, off until `lab.decides_crown`). The sitting crown defends and
+   changes hands only when it is beaten back to back. Ties, trade-offs and circles leave it
+   where it is and say so. Only ordinary page loads count: windows measured under the
+   background load are judged separately (`condition=load:<id>`) and never move the crown.
+   So turn `background_load` off for the nights that should decide it.
+9. **Smoothness is a stand-in.** `lab.smoothness_metric` is `layout_shift` for now: of what the
+   recorder measures, it is the one about how the page visibly fills in. Nobody has shown it
+   matches what a person feels. Changing it re-judges all past pairs; `null` leaves it out.
 
 ## Field records (everyday browsing)
 
@@ -82,5 +88,6 @@ profile timeline.
 
 1. Deploy this build to the NAS (container restart).
 2. Set the desktop up as above.
-3. Turn on `lab` and `background_load`; set the ring to one challenger.
+3. Turn on `lab`; leave `background_load` off (its windows never decide the crown); set the
+   ring to one challenger.
 4. Run a week, read the lab summary, then build the weekly verdict and start cutting.
