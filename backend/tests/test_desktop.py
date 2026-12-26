@@ -118,10 +118,10 @@ def test_a_real_run_holds_its_profile_until_the_desktop_has_measured(client):
     window = {"open": False}
     deadline = time.monotonic() + 20
     while not window["open"] and time.monotonic() < deadline:
-        window = client.get("/api/lab/window", headers=AUTH, params={"idle": "idle"}).json()
+        window = client.get("/api/lab/window", headers=AUTH, params={"device": "PC", "idle": "idle"}).json()
         time.sleep(0.05)
     assert window["open"] and window["window_id"] == run_id
-    client.get("/api/lab/window", headers=AUTH, params={"idle": "idle", "measuring": run_id})
+    client.get("/api/lab/window", headers=AUTH, params={"device": "PC", "idle": "idle", "measuring": run_id})
     now = datetime.now(timezone.utc).isoformat()
     rec = {"v": 1, "host": "www.reddit.com", "recorded_at": now, "fcp_ms": 100, "lcp_ms": 200}
     assert client.post("/api/lab/samples", headers=AUTH,

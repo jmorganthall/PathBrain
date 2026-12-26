@@ -28,6 +28,7 @@ const Methodology = lazy(() => import("./pages/Methodology"));
 const Settings = lazy(() => import("./pages/Settings"));
 const ProfileDetail = lazy(() => import("./pages/ProfileDetail"));
 const Experiments = lazy(() => import("./pages/Experiments"));
+const Devices = lazy(() => import("./pages/Devices"));
 const DataDump = lazy(() => import("./pages/DataDump"));
 const AI = lazy(() => import("./pages/AI"));
 const Baseline = lazy(() => import("./pages/Baseline"));
@@ -67,6 +68,7 @@ export default function App() {
             <Route path="/firewall" element={<Firewall />} />
             <Route path="/methodology" element={<Methodology />} />
             <Route path="/plugins" element={<Plugins />} />
+            <Route path="/devices" element={<Devices />} />
             <Route path="/data-dump" element={<DataDump />} />
             <Route path="/ai" element={<AI />} />
             <Route path="*" element={<Navigate to="/" replace />} />

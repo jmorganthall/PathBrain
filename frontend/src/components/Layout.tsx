@@ -43,6 +43,7 @@ import ExploreIcon from "@mui/icons-material/Explore";
 import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
 import ExtensionIcon from "@mui/icons-material/Extension";
 import RuleIcon from "@mui/icons-material/Rule";
+import DevicesIcon from "@mui/icons-material/Devices";
 import DataObjectIcon from "@mui/icons-material/DataObject";
 import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
 import SystemUpdateAltIcon from "@mui/icons-material/SystemUpdateAlt";
@@ -382,6 +383,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: "System",
     items: [
+      { label: "Devices", to: "/devices", icon: <DevicesIcon />, what: "The machines that can run tests, what each is doing now, and a way to start a test." },
       { label: "Firewall", to: "/firewall", icon: <SecurityIcon />, what: "Every write PathBrain made to the firewall and what each one cost the network." },
       { label: "Configuration", to: "/config", icon: <SettingsIcon />, what: "Targets, schedules, weights and thresholds." },
       { label: "Methodology", to: "/methodology", icon: <RuleIcon />, what: "How raw measurements become a score, versioned, and the audits that check the instrument." },

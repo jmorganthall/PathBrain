@@ -31,6 +31,8 @@ class LabConfig(BaseModel):
     #: Three, so one odd load cannot move a site's median (the median of two is their average).
     loads_per_site: int = 3
     max_window_minutes: float = 30
+    #: The device name of the only PC that may measure. None means any ready PC may.
+    device: Optional[str] = Field(default=None, max_length=64)
     #: When True, the lab's paired matches decide the Verdict (`lab.decide`), so Auto-apply
     #: follows them. Until they name a winner the sitting crown is held: no switch, no
     #: fallback to the ring.
@@ -154,6 +156,7 @@ class LabTurn(BaseModel):
     """The desktop's turn in one run (`desktop.give_turn`)."""
 
     run_id: int
+    device: Optional[str] = None  # None means the PC's extension was given no name
     started: bool = False
     done: bool = False
     abandoned: bool = False
@@ -231,6 +234,7 @@ class WindowReading(BaseModel):
     fingerprint: str
     condition: Optional[str] = None  # None means an ordinary (unloaded) link
     started_at: datetime
+    device: Optional[str] = None  # the PC that measured it. None means it had no name
     sites: dict[str, dict[str, float]] = Field(default_factory=dict)
     #: Per site, `SLOW_PAINTS`. A site loaded once has none: one load has no slow side.
     slowest: dict[str, dict[str, float]] = Field(default_factory=dict)

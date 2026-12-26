@@ -34,8 +34,9 @@ def lab_window(device: str | None = Query(default=None, max_length=64),
                session: Session = Depends(get_session)) -> LabWindow:
     """Is it the desktop's turn to measure? Asked by the extension every 30 seconds, and once
     more with ``measuring`` as it starts a round. Each ask is also its check-in."""
+    device = device or None  # an empty name is no name, as in the uploads
     desktop.check_in(device=device, idle=idle, measuring=measuring, version=version, clock=clock)
-    window = lab.current_window(session, get_config(session))
+    window = lab.current_window(session, get_config(session), device=device)
     if idle == "run_now":
         run_now.asked()
         window.run_now = run_now.phase()

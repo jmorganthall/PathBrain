@@ -4974,3 +4974,28 @@ export interface LabStatus {
   decides_crown: boolean;
   extension_version: string | null;
 }
+
+/** One machine that can run tests: the server itself, or a PC with the extension. */
+export interface TestDevice {
+  kind: "server" | "pc";
+  name: string | null;
+  state: "measuring" | "ready" | "in_use" | "gone" | "idle" | "waiting";
+  joins_next_test: boolean;
+  last_seen: string | null;
+  last_measured: string | null;
+  tests: number;
+  pages: number | null;
+  measures: string[];
+  extension_version: string | null;
+  clock_skew_s: number | null;
+}
+
+/** GET /devices — every machine that can run tests. */
+export interface DevicesView {
+  devices: TestDevice[];
+  pc_testing_on: boolean;
+  token_set: boolean;
+  chosen: string | null;
+  decides_crown: boolean;
+  extension_version: string | null;
+}
