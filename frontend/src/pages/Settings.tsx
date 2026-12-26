@@ -35,6 +35,8 @@ import TableHead from "@mui/material/TableHead";
 import TablePagination from "@mui/material/TablePagination";
 import TableRow from "@mui/material/TableRow";
 import TableSortLabel from "@mui/material/TableSortLabel";
+import ToggleButton from "@mui/material/ToggleButton";
+import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 
@@ -66,6 +68,16 @@ import ApplyConfirmDialog, { type ApplyConfirm } from "../components/ApplyConfir
 import { Blurb, FoldCard, HelpTip } from "../components/Explain";
 import FrozenNotice from "../components/FrozenNotice";
 import PageHeader from "../components/PageHeader";
+import {
+  changes, ChangeText, LiveStrip, LOAD_COLUMNS, LOAD_PREFIX, LoadCell, loadFields, loadTip, RankMove, SitesTable,
+  snapshot, sourceName, type Change,
+} from "../components/PageLoads";
+import { PooledVsOff, SQM_OFF_COLOR, SqmOffChip } from "../components/SqmOff";
+import { useLiveResults } from "../hooks/useLiveResults";
+import { COLORS } from "../theme";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
+import IconButton from "@mui/material/IconButton";
+import { alpha } from "@mui/material/styles";
 import InsightsIcon from "@mui/icons-material/Insights";
 import PublishIcon from "@mui/icons-material/Publish";
 import RestorePageIcon from "@mui/icons-material/Restore";
@@ -75,7 +87,7 @@ import ViewColumnIcon from "@mui/icons-material/ViewColumn";
 import CheckIcon from "@mui/icons-material/Check";
 import { fmtDateTime, fmtDuration } from "../utils/format";
 import { useMetricMeta } from "../utils/metrics";
-import type { ProfileField } from "../api/types";
+import type { ProfileField, ResultsSource } from "../api/types";
 import { buildFields, fmtFieldValue as fmtNumField, profileValue } from "../utils/profileFields";
 import type { FieldDef } from "../utils/profileFields";
 import { rankByMetric, rankColor } from "../utils/ranking";
@@ -130,10 +142,6 @@ const INFRA_LABELS: Record<string, string> = {
   jitter: "jitter",
   packet_loss: "loss",
 };
-
-// The unshaped "SQM off" baseline is always rendered in fuchsia (row accent + chip + scatter
-// dot) so it's instantly locatable as the honest floor every shaped profile is measured against.
-const BASELINE_COLOR = "#ee7fbf";
 
 function completionSummary(p: SettingsProfile): string {
   const parts = Object.entries(p.completion_metrics).map(
@@ -198,7 +206,7 @@ function PctVsSqmOffCell({
 }) {
   if (isSqmOff) {
     return (
-      <Tooltip arrow title="This is the SQM-off baseline every other profile's “% vs SQM off” is measured against.">
+      <Tooltip arrow title="Every other profile’s “% vs SQM off” is measured against this one.">
         <Typography component="span" variant="caption" color="text.secondary" sx={{ cursor: "help" }}>
           baseline
         </Typography>
@@ -383,9 +391,12 @@ function sortValue(p: SettingsProfile, key: SortKey): number | string | null {
   return profileValue(p, key);
 }
 
-function compareProfiles(a: SettingsProfile, b: SettingsProfile, key: SortKey, order: SortDir): number {
-  const va = sortValue(a, key);
-  const vb = sortValue(b, key);
+function compareProfiles(
+  a: SettingsProfile, b: SettingsProfile, key: SortKey, order: SortDir, field: FieldDef | undefined,
+): number {
+  const own = key.startsWith(LOAD_PREFIX); // a page-load column reads its own table, not the profile
+  const va = own ? field?.get(a) ?? null : sortValue(a, key);
+  const vb = own ? field?.get(b) ?? null : sortValue(b, key);
   if (va == null && vb == null) return 0;
   if (va == null) return 1; // nulls last
   if (vb == null) return -1;
@@ -728,9 +739,15 @@ export default function Settings() {
   // Optional extra table columns (dynamic field keys), persisted across reloads.
   const [extraCols, setExtraCols] = useState<string[]>(() => {
     try {
-      return JSON.parse(localStorage.getItem("settingsImpactColumns") || "[]");
+      const saved: string[] = JSON.parse(localStorage.getItem("settingsImpactColumns") || "[]");
+      // The page-load columns start switched on, once; after that the picker decides.
+      if (localStorage.getItem("settingsLoadColumnsOffered")) return saved;
+      localStorage.setItem("settingsLoadColumnsOffered", "1");
+      const next = [...LOAD_COLUMNS, ...saved.filter((k) => !LOAD_COLUMNS.includes(k))];
+      localStorage.setItem("settingsImpactColumns", JSON.stringify(next));
+      return next;
     } catch {
-      return [];
+      return LOAD_COLUMNS;
     }
   });
   const [colMenu, setColMenu] = useState<HTMLElement | null>(null);
@@ -760,9 +777,21 @@ export default function Settings() {
   );
 
   const metricMeta = useMetricMeta();
+  // A test landed: `onLanded` (below, once `load` exists) re-reads the page and compares.
+  const [loadSource, setLoadSource] = useState<ResultsSource | null>(() => {
+    const kept = localStorage.getItem("settingsLoadSource");
+    return kept === "desktop" || kept === "nas" ? kept : null;
+  });
+  const onLanded = useRef<() => void>(() => undefined);
+  const { table: loads, running: runningNow, failed: loadsFailed, reload: reloadLoads } = useLiveResults(loadSource, () => onLanded.current());
+  const loadRows = useMemo(() => new Map((loads?.rows ?? []).map((r) => [r.fingerprint, r])), [loads]);
+  const [landed, setLanded] = useState<Map<string, Change>>(new Map());
+  // Row order kept while tests run, so arriving numbers never move a row being read.
+  const [held, setHeld] = useState<string[] | null>(null);
+  const [openSites, setOpenSites] = useState<Set<string>>(new Set());
   const allFields = useMemo(
-    () => buildFields(profiles ?? [], responseFields, metricMeta),
-    [profiles, responseFields, metricMeta]
+    () => [...loadFields(loads), ...buildFields(profiles ?? [], responseFields, metricMeta)],
+    [loads, profiles, responseFields, metricMeta]
   );
   const fieldByKey = useMemo(() => {
     const m = new Map(allFields.map((f) => [f.key, f]));
@@ -836,22 +865,37 @@ export default function Settings() {
     [extraCols, fieldByKey, shownColumnKeys]
   );
 
+  const loadCols = useMemo(() => extraFields.filter((f) => f.key.startsWith(LOAD_PREFIX)), [extraFields]);
+  const otherCols = useMemo(() => extraFields.filter((f) => !f.key.startsWith(LOAD_PREFIX)), [extraFields]);
+  // What each pooled metric is compared with: SQM off's own, the best-measured one if several.
+  const sqmOff = useMemo(
+    () => (profiles ?? []).filter((p) => p.is_sqm_off).sort((a, b) => b.iterations - a.iterations)[0] ?? null,
+    [profiles]
+  );
+
   const handleSort = useCallback((key: SortKey) => {
+    setHeld(null);
     setPage(0); // re-sorting should land you on the first page
     setOrderBy((prev) => {
       if (prev === key) {
         setOrder((o) => (o === "asc" ? "desc" : "asc"));
         return prev;
       }
-      setOrder(key === "primary" || key === "label" ? "asc" : "desc");
+      const bestLow = key.startsWith(LOAD_PREFIX) && fieldByKey(key)?.higherIsBetter === false;
+      setOrder(key === "primary" || key === "label" || bestLow ? "asc" : "desc");
       return key;
     });
-  }, []);
+  }, [fieldByKey]);
 
   const sortedProfiles = useMemo(
     () => {
       if (!visibleProfiles) return visibleProfiles;
-      const sorted = [...visibleProfiles].sort((a, b) => compareProfiles(a, b, orderBy, order));
+      if (held) {
+        const at = new Map(held.map((fp, i) => [fp, i]));
+        return [...visibleProfiles].sort((a, b) => (at.get(a.fingerprint) ?? held.length) - (at.get(b.fingerprint) ?? held.length));
+      }
+      const field = fieldByKey(orderBy);
+      const sorted = [...visibleProfiles].sort((a, b) => compareProfiles(a, b, orderBy, order, field));
       // Under the default order the crown leads, wherever the field's ordering puts it: row 1
       // is the profile Auto-apply follows.
       if (orderBy === "primary" && order === "asc" && bestFingerprint) {
@@ -860,7 +904,7 @@ export default function Settings() {
       }
       return sorted;
     },
-    [visibleProfiles, orderBy, order, bestFingerprint]
+    [visibleProfiles, orderBy, order, bestFingerprint, held, fieldByKey]
   );
 
   // Paginate the (sorted) profiles table — 25/page by default. Sorting + the column
@@ -917,6 +961,7 @@ export default function Settings() {
       setImpact(i);
       setDiag(d);
       setError(null);
+      return p.profiles;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load settings analysis");
     } finally {
@@ -927,6 +972,24 @@ export default function Settings() {
   useEffect(() => {
     load();
   }, [load]);
+
+  // How did that test change the view? Read everything again and compare with what was shown.
+  onLanded.current = async () => {
+    if (!profiles) return;
+    const before = snapshot(profiles, loads);
+    setHeld((h) => h ?? (sortedProfiles ?? []).map((p) => p.fingerprint));
+    const [now, table] = await Promise.all([load(), reloadLoads()]);
+    if (!now || !table) return; // the page says it could not refresh; there is nothing to compare
+    const moved = changes(before, snapshot(now, table));
+    if ([...moved.values()].some((c) => c.tested)) setLanded(moved);
+  };
+  // Tests over: the next look at the table is in its real order again.
+  const testing = runningNow != null;
+  useEffect(() => {
+    if (testing) return;
+    const id = window.setTimeout(() => setHeld(null), 60_000);
+    return () => window.clearTimeout(id);
+  }, [testing]);
 
   // Wire the quadrant axes to the crown metric set: X = crown[0], Y = crown[1], Shade = crown[2] —
   // or, under the weather lens, to the Overall × vs-weather view. Runs whenever the crown changes
@@ -1822,6 +1885,41 @@ export default function Settings() {
               />
             </Tooltip>
             </Stack>
+            <LiveStrip running={runningNow} landed={[...landed.values()]} onResort={held ? () => setHeld(null) : null} />
+            {loads && (
+              <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
+                <Typography variant="body2" id="load-source">Page loads from</Typography>
+                <ToggleButtonGroup
+                  exclusive
+                  size="small"
+                  aria-labelledby="load-source"
+                  value={loadSource ?? loads.source}
+                  onChange={(_e, v: ResultsSource | null) => {
+                    if (!v) return;
+                    localStorage.setItem("settingsLoadSource", v);
+                    setLanded(new Map());
+                    setLoadSource(v);
+                  }}
+                >
+                  <ToggleButton value="desktop">PC (extension)</ToggleButton>
+                  <ToggleButton value="nas">NAS</ToggleButton>
+                </ToggleButtonGroup>
+              </Stack>
+            )}
+            {loads && (
+              <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1, mb: 0 }}>
+                {loads.source === "desktop" && loads.rows.length === 0 ? (
+                  <>No page loads from the PC count yet. <RouterLink to="/devices" style={{ color: "inherit" }}>Start a test on the Devices page</RouterLink>.</>
+                ) : (
+                  <>Columns marked {loads.source === "desktop" ? "PC" : "NAS"} are page loads on {sourceName(loads)} over the last {loads.days} days.</>
+                )}{" "}
+                Every other column, the rank and the scores come from the NAS.
+                {loads.unread_tests > 0 && ` ${loads.unread_tests.toLocaleString()} earlier tests are not in these columns yet. They are read in while nothing is being tested.`}
+              </Typography>
+            )}
+            {loadsFailed && (
+              <Alert severity="warning" sx={{ mt: 1 }}>Couldn&apos;t read the page loads. Any shown may be old. Reload the page to try again.</Alert>
+            )}
             <TableContainer sx={{ mt: 1 }}>
               <Table size="small">
                 <TableHead>
@@ -1856,6 +1954,10 @@ export default function Settings() {
                       onSort={handleSort}
                       tip={COLUMN_TIPS.iterations}
                     />
+                    {loadCols.map((f) => (
+                      <SortHeader key={f.key} id={f.key} label={f.label} align="right" orderBy={orderBy} order={order}
+                        onSort={handleSort} tip={loadTip(f.key, loads)} />
+                    ))}
                     {/* Overall + the current methodology's crown metrics (the corner inputs),
                         shown as standings (1 = best) — sorting still keys off the raw score. */}
                     {rankedMetrics.map((m) => {
@@ -1948,7 +2050,7 @@ export default function Settings() {
                       onSort={handleSort}
                       tip={COLUMN_TIPS.min}
                     />
-                    {extraFields.map((f) => (
+                    {otherCols.map((f) => (
                       <SortHeader
                         key={f.key}
                         id={f.key}
@@ -1986,6 +2088,10 @@ export default function Settings() {
                   {(pagedProfiles ?? []).map((p, idx) => {
                     const isActive = p.fingerprint === currentFingerprint;
                     const isBaseline = p.is_sqm_off;
+                    const loadRow = loadRows.get(p.fingerprint);
+                    const change = landed.get(p.fingerprint);
+                    const isTesting = runningNow?.fingerprint === p.fingerprint;
+                    const isOpen = openSites.has(p.fingerprint);
                     // Where the ring stops having an opinion and pooled takes over. Shown
                     // only under the primary order, because under any other sort the two
                     // groups are interleaved and a divider would be a lie.
@@ -2008,13 +2114,20 @@ export default function Settings() {
                       </TableRow>
                     )}
                     <TableRow
+                      // A new key restarts the fade each time this profile is tested again.
+                      key={`${p.fingerprint}-${p.count}`}
                       selected={isActive}
                       sx={{
                         ...(isActive ? { "& td": { bgcolor: "action.selected" } } : {}),
-                        // The SQM-off baseline gets a fuchsia left accent so it's always locatable.
+                        // SQM off is tinted across the whole row, so it reads as the one to compare with.
                         ...(isBaseline
-                          ? { "& td:first-of-type": { borderLeft: `3px solid ${BASELINE_COLOR}` } }
+                          ? {
+                              "& td": { bgcolor: alpha(SQM_OFF_COLOR, 0.14) },
+                              "& td:first-of-type": { bgcolor: alpha(SQM_OFF_COLOR, 0.14), borderLeft: `4px solid ${SQM_OFF_COLOR}` },
+                            }
                           : {}),
+                        "@keyframes landed": { from: { boxShadow: `inset 0 0 0 100vmax ${alpha(COLORS.accent, 0.35)}` } },
+                        "@media (prefers-reduced-motion: no-preference)": change?.tested ? { animation: "landed 3s ease-out" } : {},
                       }}
                     >
                       <TableCell sx={{ whiteSpace: "nowrap" }}>
@@ -2045,12 +2158,32 @@ export default function Settings() {
                             <Typography variant="body2" color="text.secondary">
                               {p.primary_rank ?? "—"}
                             </Typography>
+                            {change?.rank && <RankMove rank={change.rank} />}
                           </Stack>
                         </Tooltip>
                       </TableCell>
-                      <TableCell sx={{ maxWidth: 360 }}>
+                      <TableCell sx={{ maxWidth: 360, minWidth: 240 }}>
                         <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-                          <Box sx={{ minWidth: 0 }}>
+                          {loads && !loadRow && <Box sx={{ width: 20 }} />}
+                          {loadRow && (
+                            <IconButton
+                              size="small"
+                              aria-expanded={isOpen}
+                              aria-label={`${isOpen ? "Hide" : "Show"} the sites for ${p.name || p.label}`}
+                              onClick={() =>
+                                setOpenSites((was) => {
+                                  const next = new Set(was);
+                                  if (!next.delete(p.fingerprint)) next.add(p.fingerprint);
+                                  return next;
+                                })
+                              }
+                              sx={{ ml: -1 }}
+                            >
+                              <ExpandMoreIcon fontSize="small" sx={{ transform: isOpen ? "none" : "rotate(-90deg)" }} />
+                            </IconButton>
+                          )}
+                          {/* A real width, so the chips wrap under the name instead of crushing it. */}
+                          <Box sx={{ minWidth: 0, flex: "1 1 150px" }}>
                             <Typography
                               variant="body2"
                               component={RouterLink}
@@ -2069,23 +2202,14 @@ export default function Settings() {
                               </Typography>
                             )}
                           </Box>
-                          {isActive && (
+                          {isTesting && <Chip size="small" color="primary" label="testing now" />}
+                          {isActive && !isTesting && (
                             <Tooltip title="This profile is live on the firewall right now">
                               <Chip size="small" color="info" label="active" />
                             </Tooltip>
                           )}
                           {isBaseline && (
-                            <Tooltip title="The unshaped 'SQM off' baseline — the honest floor every shaped profile is measured against">
-                              <Chip
-                                size="small"
-                                label="baseline"
-                                sx={{
-                                  bgcolor: BASELINE_COLOR,
-                                  color: "#fff",
-                                  fontWeight: 600,
-                                }}
-                              />
-                            </Tooltip>
+                            <SqmOffChip />
                           )}
                           {p.fingerprint === bestFingerprint && (
                             <Tooltip
@@ -2135,6 +2259,11 @@ export default function Settings() {
                       </TableCell>
                       <TableCell align="right">{p.count}</TableCell>
                       <TableCell align="right">{p.iterations}</TableCell>
+                      {loadCols.map((f) => (
+                        <TableCell key={f.key} align="right">
+                          {loads && <LoadCell field={f.key} row={loadRow} table={loads} isOff={isBaseline} />}
+                        </TableCell>
+                      ))}
                       {/* Standings (1 = best) per Overall + crown metric, green→red. The
                           raw 0–100 subscore + metric value are in the hover title. */}
                       {rankedMetrics.map((m) => {
@@ -2184,6 +2313,10 @@ export default function Settings() {
                                 {inert ? "no signal" : rank ?? "—"}
                               </Typography>
                             </Tooltip>
+                            {m.metricKey && !isBaseline && !inert && (
+                              <PooledVsOff value={rawMetric} off={sqmOff?.metrics?.[m.metricKey] ?? null}
+                                higherIsBetter={metricMeta(m.metricKey).higherIsBetter ?? false} />
+                            )}
                           </TableCell>
                         );
                       })}
@@ -2256,9 +2389,12 @@ export default function Settings() {
                       <TableCell align="right">
                         {p.min}–{p.max}
                       </TableCell>
-                      {extraFields.map((f) => (
+                      {otherCols.map((f) => (
                         <TableCell key={f.key} align="right">
                           {fmtNumField(f.get(p), f.unit)}
+                          {f.group === "Metrics" && !isBaseline && (
+                            <PooledVsOff value={f.get(p)} off={sqmOff ? f.get(sqmOff) : null} higherIsBetter={f.higherIsBetter} />
+                          )}
                         </TableCell>
                       ))}
                       {showCompletion && (
@@ -2348,6 +2484,20 @@ export default function Settings() {
                         </Stack>
                       </TableCell>
                     </TableRow>
+                    {change?.tested && (
+                      <TableRow>
+                        <TableCell colSpan={99} sx={{ py: 0.5, bgcolor: alpha(COLORS.accent, 0.08) }}>
+                          <Typography variant="body2"><b>Latest test:</b> <ChangeText change={change} /></Typography>
+                        </TableCell>
+                      </TableRow>
+                    )}
+                    {isOpen && loads && loadRow && (
+                      <TableRow>
+                        <TableCell colSpan={99} sx={{ bgcolor: alpha(COLORS.ink, 0.04), pl: { xs: 1, sm: 6 } }}>
+                          <SitesTable row={loadRow} table={loads} isOff={isBaseline} />
+                        </TableCell>
+                      </TableRow>
+                    )}
                     </Fragment>
                     );
                   })}

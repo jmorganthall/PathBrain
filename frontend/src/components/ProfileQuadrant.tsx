@@ -1,6 +1,7 @@
 import {
   CartesianGrid,
   Cell,
+  LabelList,
   ReferenceLine,
   ResponsiveContainer,
   Scatter,
@@ -17,6 +18,7 @@ import Typography from "@mui/material/Typography";
 import type { MetricThreshold, SettingsProfile } from "../api/types";
 import type { FieldDef } from "../utils/profileFields";
 import { fmtFieldValue } from "../utils/profileFields";
+import { SQM_OFF_COLOR } from "./SqmOff";
 
 // A scatter of profiles over any two numeric fields. When both axes are
 // higher-is-better the top-right corner is "best" (the default Speed × Smoothness
@@ -80,7 +82,7 @@ function QuadrantTooltip({
         {p.isBest ? " · crown" : ""}
         {p.isCoLeader && !p.isBest ? " · tied with pooled #1" : ""}
         {p.isActive ? " · active" : ""}
-        {p.isBaseline ? " · baseline (SQM off)" : ""}
+        {p.isBaseline ? " · SQM off" : ""}
       </Typography>
       {p.name && (
         <Typography
@@ -184,8 +186,9 @@ export default function ProfileQuadrant({
 
   // The live profile is drawn separately as a triangle; everyone else as circles.
   const active = points.filter((p) => p.isActive);
-  const confident = points.filter((p) => p.confident && !p.isActive);
-  const limited = points.filter((p) => !p.confident && !p.isActive);
+  const off = points.filter((p) => p.isBaseline && !p.isActive);
+  const confident = points.filter((p) => p.confident && !p.isActive && !p.isBaseline);
+  const limited = points.filter((p) => !p.confident && !p.isActive && !p.isBaseline);
   const xMid = median(points.map((p) => p.x));
   const yMid = median(points.map((p) => p.y));
   const greyColor = theme.palette.text.disabled;
@@ -193,7 +196,7 @@ export default function ProfileQuadrant({
   const bestColor = theme.palette.warning.main;
   // The unshaped "SQM off" baseline — the honest floor every shaped profile is measured
   // against — is always drawn in fuchsia so it's instantly locatable, whatever its score.
-  const baselineColor = "#ee7fbf";
+  const baselineColor = SQM_OFF_COLOR;
   const bothHigher = xField.higherIsBetter && yField.higherIsBetter;
 
   // Baseline takes precedence so it's always fuchsia; the crown still gets its ring (stroke).
@@ -351,6 +354,25 @@ export default function ProfileQuadrant({
                 />
               ))}
             </Scatter>
+            {/* SQM off: its own shape and its name beside it, so it never rests on color alone. */}
+            <Scatter name="SQM off" data={off} shape="diamond" fill={baselineColor} onClick={handleDotClick} cursor={dotCursor}>
+              {off.map((p) => (
+                <Cell key={p.fingerprint} stroke={p.isBest ? theme.palette.warning.light : theme.palette.common.white} strokeWidth={p.isBest ? 3 : 1.5} />
+              ))}
+              <LabelList
+                valueAccessor={() => "SQM off"}
+                content={({ viewBox }) => {
+                  const { x = 0, y = 0, width = 0, height = 0 } = viewBox as { x?: number; y?: number; width?: number; height?: number };
+                  // Toward the middle of the chart, so the name is never cut off at an edge.
+                  const left = x > 200;
+                  return (
+                    <text x={left ? x - 8 : x + width + 8} y={y + height / 2} dy="0.35em" textAnchor={left ? "end" : "start"} fill={baselineColor} fontSize={12} fontWeight={700}>
+                      SQM off
+                    </text>
+                  );
+                }}
+              />
+            </Scatter>
             {/* The live-on-the-firewall profile: a triangle so it stands out among the
                 circles, regardless of its position/score. Drawn last (on top). */}
             <Scatter name="Active" data={active} shape="triangle" fill={goodColor} onClick={handleDotClick} cursor={dotCursor}>
@@ -391,7 +413,7 @@ export default function ProfileQuadrant({
         {shadeOn ? <> Opacity = <b>{shadeField!.label}</b> (brighter = better; faded = worse).</> : null}
         {active.length > 0 ? <> The <b>▲ triangle</b> is the profile live on the firewall now.</> : null}
         {points.some((p) => p.isBaseline) ? (
-          <> The <b style={{ color: baselineColor }}>fuchsia</b> dot is the unshaped “SQM off” baseline.</>
+          <> The <b style={{ color: baselineColor }}>pink ◆ diamond</b> is SQM off.</>
         ) : null}
         {onSelect ? <> <b>Click a dot</b> to apply that profile or view its run history.</> : null}
       </Typography>

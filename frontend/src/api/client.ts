@@ -15,6 +15,7 @@ import type {
   BlindSession,
   BlindStarted,
   DevicesView,
+  LabArrivals,
   LabLoads,
   LabStatus,
   BrowserClient,
@@ -57,6 +58,9 @@ import type {
   DuelWeatherDistance,
   DuelStandings,
   CrownsOut,
+  ResultsRunning,
+  ResultsSource,
+  ResultsTable,
   VerdictOut,
   AiConfig,
   AiModel,
@@ -708,9 +712,15 @@ export const api = {
   // The self-update ledger: every attempt and whether the build actually changed.
   updateLog: (limit = 10) => request<UpdateLog>(`/update/log?limit=${limit}`),
 
+  // The Profiles table's page-load columns: one row per profile, opening to its sites
+  resultsTable: (source: ResultsSource | null) =>
+    request<ResultsTable>(`/results-table${source ? `?source=${source}` : ""}`),
+  resultsRunning: () => request<ResultsRunning | null>("/results-table/running"),
+
   // The test desktop (the lab extension)
   devices: () => request<DevicesView>("/devices"),
   labStatus: () => request<LabStatus>("/lab/status"),
+  labArrivals: () => request<LabArrivals>("/lab/arrivals"),
   labLoads: (days: number, metric: string | null) =>
     request<LabLoads>(`/lab/loads?days=${days}${metric ? `&metric=${encodeURIComponent(metric)}` : ""}`),
   labExtensionUrl: () => `${BASE}/lab/extension.zip`,

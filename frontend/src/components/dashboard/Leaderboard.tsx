@@ -1,6 +1,5 @@
 // Top profiles by pooled Overall as thin horizontal bars — the "fastest profile by
-// Overall" glance. One hue for every bar (colour follows nothing here: the bar length IS
-// the ranking); the crown (as the Verdict names it), the live profile and any statistical
+// Overall" glance. One hue for every bar but SQM off's (the bar length IS the ranking); the crown (as the Verdict names it), the live profile and any statistical
 // tie are marked with icons and chips, never by repainting a bar.
 import { Link as RouterLink } from "react-router-dom";
 import Box from "@mui/material/Box";
@@ -14,6 +13,7 @@ import SensorsIcon from "@mui/icons-material/Sensors";
 
 import type { SettingsProfile } from "../../api/types";
 import { fmtNum } from "../../utils/format";
+import { SQM_OFF_COLOR, SqmOffChip } from "../SqmOff";
 
 interface Props {
   profiles: SettingsProfile[];
@@ -96,6 +96,7 @@ export default function Leaderboard({
               >
                 {p.name || p.label}
               </Link>
+              {p.is_sqm_off && <SqmOffChip />}
               {isLive && (
                 <Tooltip title="The profile the firewall is on right now.">
                   <Chip
@@ -136,7 +137,7 @@ export default function Leaderboard({
                     width: `${Math.max(0, Math.min(100, p.overall ?? 0))}%`,
                     height: "100%",
                     borderRadius: 3,
-                    bgcolor: BAR,
+                    bgcolor: p.is_sqm_off ? SQM_OFF_COLOR : BAR,
                     opacity: isCrown ? 1 : 0.7,
                   }}
                 />

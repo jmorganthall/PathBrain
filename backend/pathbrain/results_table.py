@@ -1,0 +1,321 @@
+"""What each profile does well and badly: one row per profile, opening to its sites.
+
+Two places measure page loads, and they are never mixed in one table: the desktop lab
+(`lab_loads`) and PathBrain's own browser on the NAS, whose per-site loads are read from each
+run's raw once and kept (`read_in`).
+
+The numbers shown are plain medians. Whether a profile is better or worse than SQM off is
+judged separately, because sites have slow days: AP News has moved between 0.5 s and 7 s for
+every profile at once, so a profile tested mostly on slow days looks slow. Each test is
+compared with what SQM off typically got on that site that day, and a gap counts only when it
+clears `CLEAR_SIGMA` standard errors over at least `MIN_TESTS` tests on each side.
+
+It decides nothing. The crown is the Verdict's.
+"""
+from __future__ import annotations
+
+import threading
+from collections import defaultdict
+from collections.abc import Mapping
+from datetime import date, datetime, timedelta, timezone
+from math import hypot
+from statistics import mean, median, quantiles
+from time import monotonic
+from typing import get_args
+from urllib.parse import urlsplit
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from . import coordinator, duel, lab, lab_loads, profile_names
+from .background_load import condition_of
+from .config_store import get_config
+from .domain.results import (Load, Measure, ProfileRow, Reading, Record, ResultsTable, RunningNow,
+                             SiteLoad, SiteLoads, SiteRow, Source)
+from .interpret.derive import derive
+from .logging_config import get_logger
+from .methodology import crown_keys, ensure_current_methodology
+from .metrics import METRICS
+from .models import BenchmarkResult, LabSample, Run, RunSiteLoads, RunStatus, Score
+from .profile_aggregates import _comparable_runs, median_se
+from .raw_access import browser_url_observations
+from .settings_overrides import effective_fingerprint
+from .settings_profile import is_sqm_off_profile
+
+log = get_logger("results_table")
+
+MEASURES: tuple[Measure, ...] = get_args(Measure)
+#: A gap counts when it is more than this many standard errors. Three, not two, because the
+#: table asks about every profile and measure at once.
+CLEAR_SIGMA = 3.0
+MIN_TESTS = 8
+#: Seconds one page view may spend reading old runs in. It reads none while a session holds
+#: the line, because a busy NAS moves its own browser's timings.
+READ_IN_SECONDS = 1.5
+
+_reading_in = threading.Lock()
+
+
+# ── Loads from PathBrain's own browser ────────────────────────────────────────────────
+
+
+def _smoothness_key() -> str | None:
+    """The crown's smoothness reading: its one leg that is not a time."""
+    return next((k for k in crown_keys() if not k.endswith("_ms")), None)
+
+
+def _site(url: str) -> str:
+    return (urlsplit(url).hostname or url).removeprefix("www.")
+
+
+def site_loads(raw, smoothness_key: str | None) -> SiteLoads:
+    """Every page load in one browser result's raw, through the one derivation."""
+    out = SiteLoads(smoothness_key=smoothness_key)
+    for _i, url, obs in browser_url_observations(raw):
+        if "nav" not in obs:
+            continue
+        try:
+            got = derive("browser", {"urls": {url: obs}})
+        except Exception:  # noqa: BLE001 - one malformed page never costs the table
+            log.warning("Results table: a stored load of %s could not be read", url, exc_info=True)
+            continue
+        read = {"first_paint": "fcp_ms", "largest_paint": "lcp_ms", "smoothness": smoothness_key}
+        out.loads.append(SiteLoad(site=_site(url), **{m: got[k] for m, k in read.items() if k in got}))
+    return out
+
+
+def read_in(session: Session, run_ids: list[int]) -> Mapping[int, SiteLoads]:
+    """The per-site loads of these runs (newest first) that are read in, reading more from
+    raw for as long as `READ_IN_SECONDS` allows and nothing is being measured."""
+    key = _smoothness_key()
+    have: dict[int, SiteLoads] = {}
+    for i in range(0, len(run_ids), 500):
+        rows = session.execute(select(RunSiteLoads.run_id, RunSiteLoads.loads)
+                               .where(RunSiteLoads.run_id.in_(run_ids[i:i + 500])))
+        have.update({rid: loads for rid, loads in rows if loads.smoothness_key == key})
+    missing = [r for r in run_ids if r not in have]
+    if not missing or coordinator.busy() or not _reading_in.acquire(blocking=False):
+        return have
+    try:
+        until = monotonic() + READ_IN_SECONDS
+        for rid in missing:
+            raw = session.scalar(select(BenchmarkResult.raw).where(
+                BenchmarkResult.run_id == rid, BenchmarkResult.plugin == "browser").limit(1))
+            have[rid] = site_loads(raw, key)
+            session.merge(RunSiteLoads(run_id=rid, loads=have[rid]))
+            if monotonic() > until or coordinator.busy():
+                break
+        session.commit()
+    finally:
+        _reading_in.release()
+    return have
+
+
+def _nas(session: Session, since: datetime) -> tuple[list[Load], int]:
+    version = ensure_current_methodology(session, get_config(session)).version
+    rows = session.execute(
+        select(Run.id, Run.started_at, Run.background_load, effective_fingerprint())
+        .join(Score, Score.run_id == Run.id)
+        .where(*_comparable_runs(version), Run.created_at >= since, Run.started_at.is_not(None))
+        .order_by(Run.id.desc())
+    ).all()
+    runs = {rid: (fp, at.date()) for rid, at, load, fp in rows if condition_of(load) is None}
+    got = read_in(session, list(runs))
+    loads = [
+        Load(*(runs[rid][0], x.site, rid, runs[rid][1]),
+              {m: v for m in MEASURES if (v := getattr(x, m)) is not None})
+        for rid, one in got.items() for x in one.loads
+    ]
+    return loads, len(runs) - len(got)
+
+
+# ── Loads from the desktop ────────────────────────────────────────────────────────────
+
+
+def _desktop(session: Session, days: int, smoothness: str | None) -> list[Load]:
+    """`lab_loads`' counted loads, one entry per measure."""
+    metric_of = {"first_paint": "first_paint", "largest_paint": "largest_paint", "smoothness": smoothness}
+    return [
+        Load(row.fingerprint, row.site, x.run_id, x.at.date(), {m: x.value})
+        for m, metric in metric_of.items() if metric
+        for row in lab_loads.every_load(session, metric, days=days).rows
+        for x in row.loads
+    ]
+
+
+# ── Judging ───────────────────────────────────────────────────────────────────────────
+
+
+def _judge(mine: list[float], off: list[float]) -> Reading:
+    """This profile's tests against SQM off's, one number per test, both already measured from
+    SQM off's typical that day. Is the gap clear of the noise on both sides?"""
+    if len(mine) < MIN_TESTS or len(off) < MIN_TESTS:
+        return Reading()
+    gap = median(mine) - median(off)
+    bar = CLEAR_SIGMA * hypot(*(median_se(_iqr(v), len(v)) or 0.0 for v in (mine, off)))
+    return Reading(vs_off=gap, call="unclear" if abs(gap) <= bar else "better" if gap < 0 else "worse")
+
+
+def _iqr(values: list[float]) -> float:
+    low, _mid, high = quantiles(values, n=4, method="inclusive")
+    return high - low
+
+
+def _width(values: list[float]) -> float | None:
+    if len(values) < lab_loads.MIN_FOR_SPREAD:
+        return None
+    return _iqr(values)
+
+
+def _measure(loads: list[Load], m: Measure, sites: list[str]):
+    """``(per profile, per (profile, site))`` readings of one measure."""
+    values: dict[tuple[str, str], list[float]] = defaultdict(list)
+    tests: dict[tuple[str, str], dict[int, list[float]]] = defaultdict(lambda: defaultdict(list))
+    day: dict[int, date] = {}
+    for x in loads:
+        if m in x.values and x.site in sites:
+            values[x.fingerprint, x.site].append(x.values[m])
+            tests[x.fingerprint, x.site][x.run_id].append(x.values[m])
+            day[x.run_id] = x.day
+    # What SQM off typically got on each site each day.
+    off_that_day: dict[tuple[str, date], list[float]] = defaultdict(list)
+    for (fp, site), runs in tests.items():
+        if is_sqm_off_profile(fp):
+            for rid, vs in runs.items():
+                off_that_day[site, day[rid]].append(median(vs))
+    typical = {k: median(v) for k, v in off_that_day.items()}
+    #: Each test's distance from that, by (profile, site) and then by the test's day.
+    away: dict[tuple[str, str], dict[int, float]] = {
+        (fp, site): {rid: median(vs) - typical[site, day[rid]] for rid, vs in runs.items()
+                     if (site, day[rid]) in typical}
+        for (fp, site), runs in tests.items()}
+    # Averaged over the sites, for the tests that loaded every one of them.
+    whole: dict[str, dict[int, float]] = {}
+    for fp in {fp for fp, _s in tests}:
+        shared = set.intersection(*(set(away[fp, s]) if (fp, s) in away else set() for s in sites)) if sites else set()
+        whole[fp] = {rid: mean(away[fp, s][rid] for s in sites) for rid in shared}
+
+    def against_off(mine: Mapping[int, float], off: list[Mapping[int, float]]) -> Reading:
+        days = {day[rid] for rid in mine}
+        return _judge(list(mine.values()), [v for one in off for rid, v in one.items() if day[rid] in days])
+
+    per_site: dict[tuple[str, str], Reading] = defaultdict(Reading)
+    for (fp, site), gaps in away.items():
+        if not is_sqm_off_profile(fp):
+            per_site[fp, site] = against_off(
+                gaps, [g for (f, s), g in away.items() if s == site and is_sqm_off_profile(f)])
+        per_site[fp, site].value = median(values[fp, site])
+    per_profile: dict[str, Reading] = defaultdict(Reading)
+    for fp, gaps in whole.items():
+        medians = [v for s in sites if (v := per_site[fp, s].value) is not None]
+        if len(medians) < len(sites):
+            continue  # an average over fewer sites is not the same number
+        if not is_sqm_off_profile(fp):
+            per_profile[fp] = against_off(gaps, [g for f, g in whole.items() if is_sqm_off_profile(f)])
+        per_profile[fp].value = mean(medians)
+    return per_profile, per_site
+
+
+def rows_from(loads: list[Load]) -> tuple[list[str], list[ProfileRow]]:
+    """The table's sites and rows. A site counts when at least half the profiles loaded it, so
+    one that was tried once, or dropped mid-week, does not blank every profile's average."""
+    fps = {x.fingerprint for x in loads}
+    loaded: dict[str, set[str]] = defaultdict(set)
+    for x in loads:
+        loaded[x.site].add(x.fingerprint)
+    sites = sorted(s for s, by in loaded.items() if 2 * len(by) >= len(fps))
+    judged = {m: _measure(loads, m, sites) for m in MEASURES}
+
+    mine: dict[tuple[str, str], list[Load]] = defaultdict(list)
+    for x in loads:
+        mine[x.fingerprint, x.site].append(x)
+    out = []
+    for fp in fps:
+        opened = []
+        for site in sites:
+            here = mine[fp, site]
+            if not here:
+                continue
+            paints = [x.values["largest_paint"] for x in here if "largest_paint" in x.values]
+            opened.append(SiteRow(
+                site=site, loads=max(sum(m in x.values for x in here) for m in MEASURES),
+                readings={m: judged[m][1][fp, site] for m in MEASURES},
+                spread=_width(paints), fastest=min(paints, default=None), slowest=max(paints, default=None)))
+        widths = [s.spread for s in opened if s.spread is not None]
+        out.append(ProfileRow(
+            fingerprint=fp, loads=sum(s.loads for s in opened),
+            tests=len({x.run_id for site in sites for x in mine[fp, site]}),
+            readings={m: judged[m][0][fp] for m in MEASURES},
+            spread=mean(widths) if len(widths) == len(sites) and widths else None, sites=opened))
+    return sites, out
+
+
+# ── The page ──────────────────────────────────────────────────────────────────────────
+
+
+def _records(session: Session, source: Source, days: int) -> Mapping[str, Record]:
+    out: dict[str, Record] = defaultdict(Record)
+    if source == "nas":
+        for r in duel.standings()["standings"]:
+            out[r["fingerprint"]] = Record(won=r["wins"], lost=r["losses"], unsettled=r["draws"])
+        return out
+    for h in lab.matchups(session, days=days).matchups:
+        for side, fp in (("a", h.a), ("b", h.b)):
+            if h.winner is None:
+                out[fp].unsettled += 1
+            elif h.winner == side:
+                out[fp].won += 1
+            else:
+                out[fp].lost += 1
+    return out
+
+
+def running(session: Session) -> RunningNow | None:
+    """The test in progress. Cheap: the page asks every few seconds."""
+    row = session.execute(
+        select(Run.id, Run.iterations, Run.iterations_completed, effective_fingerprint())
+        .where(Run.status == RunStatus.RUNNING).order_by(Run.started_at.desc()).limit(1)
+    ).first()
+    if row is None:
+        return None
+    rid, total, done, fp = row
+    return RunningNow(
+        run_id=rid, fingerprint=fp, name=profile_names.names_for(session, [fp])[fp] if fp else None,
+        done=done or 0, total=total or 1,
+        desktop_loads=session.scalar(select(func.count(LabSample.id)).where(LabSample.run_id == rid)) or 0)
+
+
+def lab_unit(metric: str | None) -> str:
+    return lab_loads._UNITS[metric] if metric in lab_loads._UNITS else "ms"
+
+
+def _smoothness_words(source: Source, lab_metric: str | None) -> tuple[str | None, str]:
+    if source == "desktop":
+        if lab_metric is None:
+            return None, "score"
+        return lab_metric.replace("_", " ").capitalize(), lab_unit(lab_metric)
+    key = _smoothness_key()
+    return next((m.label for m in METRICS if m.source_key == key), key), "score"
+
+
+def build(session: Session, *, source: Source | None = None, days: int = 7) -> ResultsTable:
+    """The table for one ``source``; without one, the desktop as soon as it has two profiles
+    to compare, else PathBrain's own browser."""
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    lab_metric = lab.lab_config(get_config(session)).smoothness_metric
+    desktop = _desktop(session, days, lab_metric)
+    chosen: Source = source or ("desktop" if len({x.fingerprint for x in desktop}) > 1 else "nas")
+    loads, unread = (desktop, 0) if chosen == "desktop" else _nas(session, since)
+    sites, rows = rows_from(loads)
+
+    records = _records(session, chosen, days)
+    for r in rows:
+        r.record = records[r.fingerprint]
+    label, unit = _smoothness_words(chosen, lab_metric)
+    return ResultsTable(
+        source=chosen, sources=(["desktop"] if desktop else []) + ["nas"], days=days, sites=sites,
+        smoothness_label=label, smoothness_unit=unit,
+        rows=rows, unread_tests=unread, running=running(session))
+
+
+__all__ = ["CLEAR_SIGMA", "MIN_TESTS", "build", "read_in", "rows_from", "running", "site_loads"]

@@ -3,8 +3,8 @@
 // Top to bottom: a status strip of KPI tiles (is the pipeline busy, is monitoring on,
 // what does an iteration cost, how much data is there, who is following what), the hero
 // Overall + headline axis gauges beside the profile the firewall is on right now and
-// what is running, the three verdicts (the two crowns, the pooled leaderboard, the duel
-// ring), then the time series, the per-metric breakdown and the latest run's waterfall.
+// what is running, the crown in one line, the pooled leaderboard and the duel
+// ring, then the time series, the per-metric breakdown and the latest run's waterfall.
 // Every number here already exists on an endpoint; this page arranges them so the state
 // of the system reads at a glance rather than as a column of prose.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -48,7 +48,6 @@ import type {
 } from "../api/types";
 import { ImpactBanner } from "./Settings";
 import ScoreGauge from "../components/ScoreGauge";
-import TwoCrowns from "../components/TwoCrowns";
 import SubscoreBreakdown from "../components/SubscoreBreakdown";
 import SeriesChart from "../components/SeriesChart";
 import Waterfall from "../components/Waterfall";
@@ -59,6 +58,7 @@ import { HelpTip } from "../components/Explain";
 import PageHeader, { SectionLabel } from "../components/PageHeader";
 import StatTile, { type Tone } from "../components/dashboard/StatTile";
 import Sparkline from "../components/dashboard/Sparkline";
+import CrownLine from "../components/dashboard/CrownLine";
 import Leaderboard from "../components/dashboard/Leaderboard";
 import VerdictCard from "../components/dashboard/VerdictCard";
 import RingCard from "../components/dashboard/RingCard";
@@ -1026,24 +1026,10 @@ export default function Dashboard() {
 
           <TestDesktopCard />
 
-          {/* ── Verdict row: the two crowns · pooled leaderboard · the ring ──────── */}
+          {/* ── The crown in one line, then the pooled leaderboard and the ring ──────── */}
           <SectionLabel>Where the answer comes from</SectionLabel>
-          <Box
-            sx={{
-              display: "grid",
-              gap: 2,
-              mb: 2,
-              gridTemplateColumns: { xs: "1fr", md: "repeat(2, 1fr)", lg: "repeat(3, 1fr)" },
-              // TwoCrowns renders its own Card with a bottom margin meant for a stacked
-              // page; inside a grid cell that margin only opens a gap under it.
-              "& > .two-crowns > .MuiCard-root": { mb: 0, height: "100%" },
-            }}
-          >
-            {/* `display: contents` so the Card is the grid item: TwoCrowns renders nothing
-                until something is crowned, and a wrapper cell would then sit empty. */}
-            <Box className="two-crowns" sx={{ display: "contents" }}>
-              <TwoCrowns />
-            </Box>
+          <CrownLine verdict={verdict?.verdict ?? null} name={crown ? crown.name || crown.label : null} />
+          <Box sx={{ display: "grid", gap: 2, mb: 2, gridTemplateColumns: { xs: "1fr", md: "repeat(2, 1fr)" } }}>
             <Card>
               <CardContent>
                 <CardTitle

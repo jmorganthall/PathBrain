@@ -51,6 +51,7 @@ import StatTile from "../components/dashboard/StatTile";
 import { fmtNum } from "../utils/format";
 import { sopsColor } from "../theme";
 import PaperCostLine from "../components/PaperCostLine";
+import { SqmOffChip } from "../components/SqmOff";
 import FastestGapLine from "../components/FastestGapLine";
 
 const nameOf = (p: { name: string | null; label: string | null; fingerprint: string }) =>
@@ -580,6 +581,7 @@ export default function Overall() {
                               <Link component={RouterLink} to={profileHref(r.fingerprint)} color="inherit" noWrap>
                                 {nameOf(r)}
                               </Link>
+                              {r.is_sqm_off && <SqmOffChip />}
                               {isBest && <EmojiEventsIcon sx={{ fontSize: 15, color: "warning.main" }} />}
                               {r.tied_with_leader && <Chip size="small" variant="outlined" label="tied" sx={{ height: 18 }} />}
                               {!r.eligible && (
