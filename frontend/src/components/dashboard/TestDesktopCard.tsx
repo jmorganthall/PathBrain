@@ -12,6 +12,7 @@ import { api } from "../../api/client";
 import type { LabStatus } from "../../api/types";
 import { fmtDateTime } from "../../utils/format";
 import { HelpTip } from "../Explain";
+import ExtensionDownload from "../ExtensionDownload";
 
 const POLL_MS = 10_000;
 
@@ -59,6 +60,8 @@ export default function TestDesktopCard() {
 
   const seen = status?.check_in;
   const round = status?.last_round;
+  const shipped = status?.extension_version;
+  const outdated = !!(shipped && seen?.version && seen.version !== shipped);
   return (
     <Card sx={{ mb: 2 }}>
       <CardContent>
@@ -92,6 +95,13 @@ export default function TestDesktopCard() {
               : "The PC's results are recorded but don't pick the crown."}
           </Typography>
         )}
+        {outdated && (
+          <Alert severity="info" sx={{ mt: 1 }}>
+            The PC runs extension {seen?.version}; this PathBrain comes with {shipped}. Download it, replace the files
+            in the same folder, then press Reload on edge://extensions.
+          </Alert>
+        )}
+        {shipped && <ExtensionDownload />}
         {status?.clock_skewed && (
           <Alert severity="warning" sx={{ mt: 1 }}>
             The PC's clock is {Math.abs(seen?.clock_skew_s ?? 0)} s off the server's, so some page loads may not count.

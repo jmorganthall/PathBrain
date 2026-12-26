@@ -22,6 +22,18 @@
   /** After the load event, wait this long so late paints (LCP) land before the page is left. */
   const SETTLE_MS = 3000;
   const MAX_LOADS = 60;
+  const RUN_NOW_PATH = "/api/lab/run-now";
+  /** Run now: this long without input means its owner has stepped away. Input after that
+   *  means they are back. */
+  const AWAY_SECONDS = 60;
+  /** In Run now, ask this often instead of waiting for the next alarm. */
+  const RUN_NOW_ASK_MS = 5000;
+  /** A page drawn less often than this (normal is about 17 ms at 60 Hz) isn't timed. */
+  const MAX_FRAME_MS = 50;
+  /** The lock test: how long to wait for the lock, and when its second pass starts, by which
+   *  time Windows has usually turned the display off. */
+  const LOCK_WAIT_MS = 60000;
+  const LOCK_SECOND_PASS_MS = 150000;
 
   /** The ask, carrying what PathBrain shows about this computer. No token in the address. */
   function windowUrl(origin, info) {
@@ -55,13 +67,47 @@
   function shouldRun({ labEnabled, idleState, window, lastWindowId }) {
     if (!labEnabled || !window || window.open !== true) return false;
     if (!Number.isInteger(window.window_id) || window.window_id === lastWindowId) return false;
-    return idleState === "idle" || idleState === "locked";
+    return idleState === "idle" || idleState === "locked" || idleState === "run_now";
   }
 
   /** Is an answer to a posted round final? Only no answer, a server error or a token problem
    *  is worth another try; anything else would be refused again. */
   function roundSettled(status) {
     return status !== 0 && status < 500 && ![401, 403, 404].includes(status);
+  }
+
+  /**
+   * What the computer's idle state means for Run now. The press itself is input, so it runs
+   * straight away; it ends at the first input after its owner has been away.
+   */
+  function presence(run, idleState) {
+    if (!run || !run.on) return "off";
+    if (idleState !== "active") return "away";
+    return run.away ? "back" : "leaving";
+  }
+
+  /**
+   * Can this page load be trusted? Not if the page was hidden at any point, and not if the
+   * screen was barely drawing: with the display off, Windows can make the browser draw only
+   * every 100 ms, which would round every paint time up to the next step.
+   */
+  function usable({ record, hidden, frame_ms }) {
+    return !hidden && !record.hidden_before_paint && typeof frame_ms === "number" && frame_ms <= MAX_FRAME_MS;
+  }
+
+  /** One line on a test pass: ``got`` holds each page's message, usable or not. */
+  function passSummary(asked, got) {
+    const good = got.filter(usable);
+    const hidden = got.filter((g) => g.hidden || g.record.hidden_before_paint).length;
+    const slow = got.length - good.length - hidden;
+    const frames = got.map((g) => g.frame_ms).filter((v) => typeof v === "number").sort((a, b) => a - b);
+    const out = [`${good.length} of ${asked} pages timed.`];
+    if (hidden) out.push(`${hidden} dropped: the page was hidden.`);
+    if (slow) out.push(`${slow} dropped: the screen was drawing too slowly.`);
+    if (frames.length) out.push(`A frame every ${Math.round(frames[Math.floor(frames.length / 2)])} ms.`);
+    const ms = (v) => (v === null ? "none" : `${Math.round(v)} ms`);
+    if (good.length) out.push(good.map(({ record: r }) => `${r.host} FCP ${ms(r.fcp_ms)}, LCP ${ms(r.lcp_ms)}`).join("; ") + ".");
+    return out.join(" ");
   }
 
   /** The upload body for one round. ``device`` is trimmed and capped; empty becomes null. */
@@ -84,7 +130,8 @@
     return init;
   }
 
-  const api = { WINDOW_PATH, SAMPLES_PATH, ASK_EVERY_MIN, IDLE_SECONDS, PAGE_TIMEOUT_MS, SETTLE_MS, MAX_LOADS,
+  const api = { WINDOW_PATH, SAMPLES_PATH, ASK_EVERY_MIN, IDLE_SECONDS, PAGE_TIMEOUT_MS, SETTLE_MS, MAX_LOADS, RUN_NOW_PATH, AWAY_SECONDS, RUN_NOW_ASK_MS,
+    MAX_FRAME_MS, LOCK_WAIT_MS, LOCK_SECOND_PASS_MS, presence, usable, passSummary,
     windowUrl, samplesUrl, roundPlan, shouldRun, roundSettled, batchBody, authInit };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.PathBrainLab = api;

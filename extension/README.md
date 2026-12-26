@@ -48,11 +48,13 @@ own FCP/LCP, so this version doesn't try.
 
 ## Install in Edge (load unpacked)
 
-1. Copy this `extension/` folder to the Windows desktop, e.g. `C:\PathBrain\extension`.
+1. On PathBrain's dashboard, on the Test PC card, press **Download the extension** and unzip it
+   somewhere it can stay. (Or copy this `extension/` folder.) The download has PathBrain's
+   address filled in, never the token.
 2. In Edge, go to `edge://extensions`.
 3. Turn on **Developer mode** (toggle on the left side of the page, or at the bottom).
 4. Click **Load unpacked** and pick the `extension` folder (the one containing `manifest.json`).
-5. Click the extension's toolbar button (or **Details → Extension options**) to open its options page.
+5. Click the extension's toolbar button, then **Settings** (or **Details → Extension options**), to open its options page.
 6. Check the list. The seven default sites are already on it; remove any you don't want, or add
    one (e.g. `example.com`) and click **Allow** in Edge's prompt.
 7. Reload any open tabs on those sites. From then on each full page load on them is recorded.
@@ -103,9 +105,20 @@ mouse input for 5 minutes, it opens an unfocused window, loads each lab site twi
 window and posts the records with the run's id to `POST /api/lab/samples`. A round
 PathBrain didn't answer for is kept and sent again. Lab records never go into the field outbox.
 **Test it now** on the options page loads up to five sites and shows their timings, without
-PathBrain. `start-lab-browser.cmd` starts the separate profile, in Edge
+PathBrain. A load is dropped if its page was hidden at any point or the
+screen was drawing less often than every 50 ms. **Test while locked** checks that this computer can still
+measure with its screen locked and its display off. `start-lab-browser.cmd` starts the separate profile, in Edge
 (or Chrome: `start-lab-browser.cmd chrome`). Setup steps and the occlusion flags Windows needs are in
 `docs/plan-loaded-ab.md`.
+
+### Run now
+
+The toolbar button opens a popup with **Run now**: measure straight away, without the 5 minute
+wait. PathBrain starts an ordinary head-to-head session (or this computer joins the one already
+running), so the firewall switches between profiles until it ends. It ends at **Stop**, at the
+first input after you have been away for a minute, after 4 hours, in time for the nightly
+session, or when this computer stops asking; PathBrain then puts the settings back. A session it
+only joined goes on. The icon and the popup show how many rounds have been collected.
 
 ## Checking it works
 

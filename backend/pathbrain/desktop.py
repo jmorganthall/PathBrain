@@ -20,6 +20,7 @@ import time
 from collections.abc import Callable
 from datetime import datetime, timezone
 
+from . import extension_package
 from .domain.lab import LabCheckIn, LabConfig, LabRound, LabStatus, LabTurn
 from .logging_config import get_logger
 
@@ -31,6 +32,8 @@ PRESENT_S = 90.0
 START_S = 75.0
 #: How long a started round may take before the run goes on without it.
 ROUND_S = 300.0
+#: Free to measure: nobody is using it, or its owner pressed Run now and is stepping away.
+FREE = ("idle", "locked", "run_now")
 #: More clock difference than this and loads can fall outside the run that made them.
 CLOCK_SKEW_WARN_S = 5.0
 
@@ -78,6 +81,13 @@ def round_stored(run_id: int, loads: int, expected: int, device: str | None) -> 
             _turn.done = True
 
 
+def abandon_turn() -> None:
+    """The desktop gave up on its turn (its owner came back): the run need not wait for it."""
+    with _lock:
+        if _turn is not None:
+            _turn.abandoned = True
+
+
 def _present(now: datetime) -> bool:
     return _checkin is not None and (now - _checkin.at).total_seconds() <= PRESENT_S
 
@@ -85,13 +95,14 @@ def _present(now: datetime) -> bool:
 def ready(now: datetime | None = None) -> bool:
     """Has a desktop nobody is using checked in recently?"""
     with _lock:
-        return _present(now or datetime.now(timezone.utc)) and _checkin.idle in ("idle", "locked")
+        return _present(now or datetime.now(timezone.utc)) and _checkin.idle in FREE
 
 
 def give_turn(run_id: int, cfg: LabConfig, *, stopped: Callable[[], bool] = lambda: False,
               beat: Callable[[], None] = lambda: None, poll_s: float = 0.5) -> str:
     """Hold ``run_id`` open while the desktop measures its profile. Returns how it ended:
-    ``off``, ``not_ready``, ``measured``, ``not_started``, ``timed_out`` or ``stopped``."""
+    ``off``, ``not_ready``, ``measured``, ``not_started``, ``timed_out``, ``abandoned`` or
+    ``stopped``."""
     global _turn
     if not cfg.enabled:
         return "off"
@@ -105,9 +116,12 @@ def give_turn(run_id: int, cfg: LabConfig, *, stopped: Callable[[], bool] = lamb
     try:
         while not stopped():
             with _lock:
-                started, done = _turn.started, _turn.done
+                started, done, abandoned = _turn.started, _turn.done, _turn.abandoned
             if done:
                 outcome = "measured"
+                break
+            if abandoned:
+                outcome = "abandoned"
                 break
             t = time.monotonic()
             if started and started_at is None:
@@ -142,7 +156,7 @@ def status(cfg: LabConfig, *, token_set: bool, now: datetime | None = None) -> L
             state = "never_seen"
         elif not present:
             state = "gone"
-        elif _checkin.idle not in ("idle", "locked"):
+        elif _checkin.idle not in FREE:
             state = "in_use"
         else:
             state = "ready"
@@ -150,4 +164,5 @@ def status(cfg: LabConfig, *, token_set: bool, now: datetime | None = None) -> L
                   and abs(_checkin.clock_skew_s) > CLOCK_SKEW_WARN_S)
         return LabStatus(state=state, enabled=cfg.enabled, check_in=_checkin,
                          last_round=_round, clock_skewed=skewed,
-                         decides_crown=cfg.decides_crown)
+                         decides_crown=cfg.decides_crown,
+                         extension_version=extension_package.version())

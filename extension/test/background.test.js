@@ -13,6 +13,7 @@ const DIR = path.join(__dirname, "..");
 
 function sandbox({ status = 200, granted = true } = {}) {
   const alarms = {};
+  const env = { idle: "active", badge: "", json: {} };
   const scripts = new Set();
   const store = {};
   const listeners = {};
@@ -26,7 +27,7 @@ function sandbox({ status = 200, granted = true } = {}) {
     return out;
   };
   const chrome = {
-    idle: { queryState: async () => "active" },
+    idle: { queryState: async () => env.idle, setDetectionInterval() {}, onStateChanged: on("idle") },
     runtime: { id: "me", getManifest: () => ({ version: "0" }), onMessage: on("message"), onInstalled: on("installed"), onStartup: on("startup"), openOptionsPage() {} },
     storage: { local: { get, set: async (o) => Object.assign(store, JSON.parse(JSON.stringify(o))), remove: async () => {} }, onChanged: on("changed") },
     permissions: { contains: async () => granted, onAdded: on("padded"), onRemoved: on("premoved") },
@@ -35,11 +36,11 @@ function sandbox({ status = 200, granted = true } = {}) {
       registerContentScripts: async ([s]) => { await tick(); if (scripts.has(s.id)) throw new Error("Duplicate script ID"); scripts.add(s.id); },
     },
     alarms: { get: async (n) => alarms[n], create: (n, o) => { alarms[n] = o; }, onAlarm: on("alarm") },
-    action: { onClicked: on("action") },
+    action: { setBadgeText: async ({ text }) => { env.badge = text; } },
   };
   const ctx = {
     chrome, URL, URLSearchParams, AbortController, AbortSignal, setTimeout, clearTimeout, console: { log() { throw new Error("logged"); } },
-    fetch: async (url, init) => { calls.push({ url, init }); if (status === 0) throw new Error("down"); return { status }; },
+    fetch: async (url, init) => { calls.push({ url, init }); if (status === 0) throw new Error("down"); return { status, ok: status === 200, json: async () => env.json }; },
   };
   ctx.globalThis = ctx;
   ctx.importScripts = (...files) => { for (const f of files) vm.runInContext(fs.readFileSync(path.join(DIR, f), "utf8"), ctx); };
@@ -47,7 +48,7 @@ function sandbox({ status = 200, granted = true } = {}) {
   vm.runInContext(fs.readFileSync(path.join(DIR, "background.js"), "utf8"), ctx);
   const send = (msg) => listeners.message(msg, { id: "me" });
   const settle = () => new Promise((r) => setTimeout(r, 30));
-  return { store, calls, send, settle, listeners, alarms, scripts, answer: (code) => { status = code; } };
+  return { chrome, lab: ctx.PathBrainLab, env, store, calls, send, settle, listeners, alarms, scripts, answer: (code) => { status = code; } };
 }
 
 const rec = (host, i) => ({ v: 1, host, recorded_at: new Date(i * 1000).toISOString(), nav_type: "navigate",
@@ -128,4 +129,101 @@ test("a round PathBrain didn't answer for is kept, and sent on the next try", as
   s.listeners.alarm({ name: "pathbrain-lab" });
   await s.settle();
   assert.equal(s.store.lab_pending, null);
+});
+
+test("Run now asks at once, stays on through the press, and ends when its owner comes back", async () => {
+  const s = sandbox();
+  s.store.upload = { server: "http://pb.lan:8000", token: "t" };
+  s.env.json = { state: "running", message: "Started.", open: false, run_now: "running" };
+  s.send({ type: "pb-run-now" });
+  await s.settle();
+  assert.equal(s.calls[0].url, "http://pb.lan:8000/api/lab/run-now");
+  assert.ok(s.calls[1].url.includes("idle=run_now"), "works without lab mode, and says why it is free");
+  assert.equal(s.store.lab_run.on, true);
+  assert.equal(s.env.badge, "0");
+  s.listeners.idle("active"); // still at the desk, never away
+  await s.settle();
+  assert.equal(s.store.lab_run.on, true);
+  s.listeners.idle("idle");
+  await s.settle();
+  s.listeners.idle("active");
+  await s.settle();
+  assert.equal(s.store.lab_run.on, false);
+  assert.ok(s.calls.some((c) => c.url.endsWith("/api/lab/run-now/stop")));
+  assert.equal(s.env.badge, "");
+});
+
+test("Run now counts rounds PathBrain took, and ends with the session", async () => {
+  const s = sandbox();
+  s.store.upload = { server: "http://pb.lan:8000", token: "t" };
+  s.store.lab_run = { on: true, away: true, rounds: 2, pages: 20, message: "" };
+  s.store.lab_pending = { window_id: 9, device: null, records: [rec("www.reddit.com", 1)] };
+  s.env.idle = "idle";
+  s.env.json = { open: false, run_now: "ended" };
+  s.listeners.alarm({ name: "pathbrain-lab" });
+  await s.settle();
+  assert.deepEqual([s.store.lab_run.rounds, s.store.lab_run.pages, s.store.lab_run.on], [3, 21, false]);
+  assert.ok(!s.calls.some((c) => c.url.endsWith("/stop")), "PathBrain already knows");
+});
+
+test("a refused Run now says why and leaves nothing running", async () => {
+  const s = sandbox();
+  s.send({ type: "pb-run-now" });
+  await s.settle();
+  assert.equal(s.store.lab_run.on, false);
+  assert.match(s.store.lab_run.message, /address and token/);
+});
+
+/** A sandbox whose lab window "loads" pages: leaving each one sends the message ``page`` returns. */
+function withPages(s, page) {
+  const c = s.chrome;
+  let at = null;
+  c.windows = { create: async () => ({ id: 1, tabs: [{ id: 5 }] }), remove: async () => {} };
+  c.tabs = {
+    onUpdated: { addListener: (fn) => { c.done = fn; }, removeListener() {} },
+    sendMessage: async () => 17,
+    update: async (_id, { url }) => {
+      if (at) s.listeners.message(Object.assign({ type: "pb-record" }, page(at)), { id: "me", tab: { id: 5 } });
+      at = url.startsWith("https") ? new URL(url).hostname : null;
+      setTimeout(() => c.done(5, { status: "complete" }), 1);
+    },
+  };
+  s.lab.SETTLE_MS = 1;
+  s.store.sites = ["reddit.com", "wikipedia.org", "youtube.com"];
+}
+const until = async (ok) => { for (let i = 0; i < 400 && !ok(); i++) await new Promise((r) => setTimeout(r, 20)); };
+
+test("a page hidden at any point, or drawn too slowly, never reaches PathBrain", async () => {
+  const s = sandbox();
+  s.store.upload = { server: "http://pb.lan:8000", token: "t" };
+  s.store.lab = { enabled: true, device: "PC" };
+  s.env.idle = "locked";
+  s.env.json = { open: true, window_id: 4, sites: ["reddit.com", "wikipedia.org", "youtube.com"], loads_per_site: 1 };
+  withPages(s, (host) => ({ record: rec(host, 1), hidden: host === "reddit.com", frame_ms: host === "youtube.com" ? 100 : 17 }));
+  s.listeners.alarm({ name: "pathbrain-lab" });
+  const post = () => s.calls.find((c) => c.url.endsWith("/api/lab/samples"));
+  await until(post);
+  assert.deepEqual(JSON.parse(post().init.body).records.map((r) => r.host), ["wikipedia.org"]);
+  await s.settle();
+  assert.match(s.store.lab_status.message, /Measured 1 page load.*2 dropped/);
+});
+
+test("the lock test measures just after the lock and again later, and never asks PathBrain", async () => {
+  const s = sandbox();
+  s.env.idle = "locked";
+  s.lab.LOCK_SECOND_PASS_MS = 50;
+  withPages(s, (host) => ({ record: rec(host, 1), hidden: false, frame_ms: 17 }));
+  s.send({ type: "pb-lock-test" });
+  await until(() => s.store.lab_lock_test && s.store.lab_lock_test.lines.length === 2);
+  assert.match(s.store.lab_lock_test.lines[0], /^Just locked: 3 of 3 pages timed\. A frame every 17 ms/);
+  assert.match(s.store.lab_lock_test.lines[1], /^Locked for a while: 3 of 3/);
+  assert.equal(s.calls.length, 0);
+});
+
+test("the lock test counts nothing if the computer is never locked", async () => {
+  const s = sandbox();
+  s.lab.LOCK_WAIT_MS = 10;
+  s.send({ type: "pb-lock-test" });
+  await until(() => /wasn't locked/.test(JSON.stringify(s.store.lab_lock_test || {})));
+  assert.match(s.store.lab_lock_test.lines[0], /nothing was tested/);
 });
