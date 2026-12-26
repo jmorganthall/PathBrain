@@ -53,6 +53,8 @@ import type {
   DuelWeatherDistance,
   DuelStandings,
   CrownsOut,
+  ResultsRunning,
+  ResultsTable,
   VerdictOut,
   AiConfig,
   AiModel,
@@ -680,6 +682,10 @@ export const api = {
 
   // The self-update ledger: every attempt and whether the build actually changed.
   updateLog: (limit = 10) => request<UpdateLog>(`/update/log?limit=${limit}`),
+
+  // The Profiles table's page-load columns: one row per profile, opening to its sites
+  resultsTable: () => request<ResultsTable>("/results-table"),
+  resultsRunning: () => request<ResultsRunning | null>("/results-table/running"),
 
   // The test desktop (the lab extension)
   devices: () => request<DevicesView>("/devices"),

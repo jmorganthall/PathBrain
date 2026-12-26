@@ -1,0 +1,118 @@
+"""The results table's shapes (`pathbrain.results_table`): one row per profile, each opening
+to its sites, and the per-site page loads a run on PathBrain's own browser is read into."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from typing import Literal, Optional
+
+from pydantic import BaseModel, Field
+from sqlalchemy.types import JSON, TypeDecorator
+
+Measure = Literal["first_paint", "largest_paint", "smoothness"]
+Source = Literal["desktop", "nas"]
+
+
+@dataclass(frozen=True)
+class Load:
+    """One counted page load (or one measure of it), from either source, ready to judge."""
+
+    fingerprint: str
+    site: str
+    run_id: int
+    day: date
+    values: dict[Measure, float]
+
+
+class SiteLoad(BaseModel):
+    """One page load on PathBrain's own browser. A reading is None when the page never
+    produced it (unmeasurable is absent, never 0)."""
+
+    site: str
+    first_paint: Optional[float] = None
+    largest_paint: Optional[float] = None
+    smoothness: Optional[float] = None
+
+
+class SiteLoads(BaseModel):
+    """Every page load of one run, derived from its raw, and which smoothness reading was
+    derived: when that changes, the run is read again."""
+
+    smoothness_key: Optional[str] = None  # None means no smoothness was read
+    loads: list[SiteLoad] = Field(default_factory=list)
+
+
+class SiteLoadsJSON(TypeDecorator):
+    """Stores a ``SiteLoads`` as JSON and parses it back on every read."""
+
+    impl = JSON
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        return SiteLoads.model_validate(value).model_dump(mode="json")
+
+    def process_result_value(self, value, dialect):
+        return SiteLoads.model_validate(value)
+
+
+class Reading(BaseModel):
+    """One measure of one profile (or of one of its sites). Lower is better for all three.
+
+    ``value`` is the plain median as measured. ``vs_off`` and ``call`` compare it with SQM off
+    over the days both were tested, so a slow day for a site never reads as a slow profile.
+    "unclear" means the gap is within noise, not that there is none."""
+
+    value: Optional[float] = None  # None means not measured on every site
+    vs_off: Optional[float] = None  # this minus SQM off. None means too few tests on shared days
+    call: Optional[Literal["better", "worse", "unclear"]] = None  # None means the same
+
+
+class SiteRow(BaseModel):
+    site: str
+    loads: int
+    readings: dict[Measure, Reading]
+    spread: Optional[float] = None  # None means too few loads
+    fastest: Optional[float] = None  # largest paint. None means never measured
+    slowest: Optional[float] = None  # largest paint. None means never measured
+
+
+class Record(BaseModel):
+    """Matches against other profiles, run back to back."""
+
+    won: int = 0
+    lost: int = 0
+    unsettled: int = 0
+
+
+class ProfileRow(BaseModel):
+    fingerprint: str
+    loads: int
+    tests: int
+    readings: dict[Measure, Reading]
+    #: Width of the middle half of largest-paint loads on one site, averaged over the sites.
+    spread: Optional[float] = None  # None means too few loads
+    record: Record = Field(default_factory=Record)
+    sites: list[SiteRow] = Field(default_factory=list)
+
+
+class RunningNow(BaseModel):
+    """The test in progress. Its loads join the table when it completes."""
+
+    run_id: int
+    fingerprint: Optional[str] = None  # None means the run has not read the firewall yet
+    name: Optional[str] = None  # None means the same
+    done: int
+    total: int
+    desktop_loads: int = 0
+
+
+class ResultsTable(BaseModel):
+    source: Source
+    sources: list[Source]  # the ones with loads to show
+    days: int
+    sites: list[str]
+    smoothness_label: Optional[str] = None  # None means smoothness is not measured
+    smoothness_unit: Literal["ms", "score", "count"] = "score"
+    rows: list[ProfileRow]
+    unread_tests: int = 0  # completed tests whose per-site loads are not read in yet
+    running: Optional[RunningNow] = None  # None means no test is in progress

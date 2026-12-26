@@ -45,6 +45,8 @@ ALLOWED: dict[str, tuple[int, int, str]] = {
     "ranking.py": (2, 0, "FCP and LCP are milestone sums that bake in connection setup: a "
                          "fact about the metrics, not a crown choice (moved from "
                          "api/routes_settings.py in S17)"),
+    "results_table.py": (2, 0, "first paint and largest paint are the table's own columns, "
+                               "crown or not; its smoothness reading comes from crown_keys"),
     "portable.py": (6, 0, "the portable kit's own frozen rubric and its stand-in map keyed by "
                           "every crown metric any version used"),
 }

@@ -4963,3 +4963,56 @@ export interface DevicesView {
   decides_crown: boolean;
   extension_version: string | null;
 }
+
+// ── The results table (GET /results-table) ──────────────────────────────────────────────
+export type ResultsMeasure = "first_paint" | "largest_paint" | "smoothness";
+/** Where the loads were measured: the test PC, or PathBrain's own browser. */
+export type ResultsSource = "desktop" | "nas";
+
+/** `value` is the plain median. `vs_off` is the gap to SQM off on the days both were tested,
+ *  and `call` says whether it clears the noise; both are null with too few tests to say. */
+export interface ResultsReading {
+  value: number | null;
+  vs_off: number | null;
+  call: "better" | "worse" | "unclear" | null;
+}
+
+export interface ResultsSite {
+  site: string;
+  loads: number;
+  readings: Record<ResultsMeasure, ResultsReading>;
+  spread: number | null;
+  fastest: number | null;
+  slowest: number | null;
+}
+
+export interface ResultsProfile {
+  fingerprint: string;
+  loads: number;
+  tests: number;
+  readings: Record<ResultsMeasure, ResultsReading>;
+  spread: number | null;
+  record: { won: number; lost: number; unsettled: number };
+  sites: ResultsSite[];
+}
+
+export interface ResultsRunning {
+  run_id: number;
+  fingerprint: string | null;
+  name: string | null;
+  done: number;
+  total: number;
+  desktop_loads: number;
+}
+
+export interface ResultsTable {
+  source: ResultsSource;
+  sources: ResultsSource[];
+  days: number;
+  sites: string[];
+  smoothness_label: string | null;
+  smoothness_unit: "ms" | "score" | "count";
+  rows: ResultsProfile[];
+  unread_tests: number;
+  running: ResultsRunning | null;
+}

@@ -30,6 +30,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
 from .domain.background_load import LoadReport, LoadReportJSON
+from .domain.results import SiteLoads, SiteLoadsJSON
 from .domain.lab import LabRecord, LabRecordJSON
 
 
@@ -1336,6 +1337,18 @@ class LabSample(Base):
     device: Mapped[str | None] = mapped_column(String(64), nullable=True)
     seq: Mapped[int] = mapped_column(Integer, default=0)
     record: Mapped[LabRecord] = mapped_column(LabRecordJSON)
+
+
+class RunSiteLoads(Base):
+    """One run's page loads per site on PathBrain's own browser, for the results table.
+
+    A cache, never the source: derived from the run's raw (`results_table.read_in`), so a
+    raw of a megabyte or more is parsed once instead of on every page view. Safe to empty."""
+
+    __tablename__ = "run_site_loads"
+
+    run_id: Mapped[int] = mapped_column(Integer, ForeignKey("runs.id"), primary_key=True)
+    loads: Mapped[SiteLoads] = mapped_column(SiteLoadsJSON)
 
 
 class VerdictRecord(Base):

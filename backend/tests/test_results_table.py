@@ -1,0 +1,144 @@
+"""The results table (`results_table`): plain medians per profile and site, with a gap to SQM
+off called better or worse only when it holds on the days both were tested."""
+from __future__ import annotations
+
+import random
+from datetime import date, datetime, timedelta, timezone
+
+import pytest
+
+from pathbrain import coordinator, results_table
+from pathbrain.database import session_scope
+from pathbrain.domain.lab import LabRecord
+from pathbrain.domain.results import Load
+from pathbrain.models import BenchmarkResult, LabSample, Run, RunSiteLoads, RunStatus
+from pathbrain.results_table import rows_from
+from pathbrain.settings_profile import SQM_OFF_FINGERPRINT
+
+D0 = date(2026, 12, 1)
+OFF = SQM_OFF_FINGERPRINT
+
+
+def _tests(fp, day, lcp, *, sites=("a.com", "b.com"), n=10, first_run=0, noise=5.0, seed=0):
+    rng = random.Random(f"{fp}{day}{seed}")
+    return [
+        Load(fp, site, first_run + i, D0 + timedelta(days=day),
+              {"largest_paint": lcp + rng.gauss(0, noise), "first_paint": 300 + rng.gauss(0, noise)})
+        for i in range(n) for site in sites
+    ]
+
+
+def _by(loads):
+    _sites, rows = rows_from(loads)
+    return {r.fingerprint: r for r in rows}
+
+
+def test_better_and_worse_than_sqm_off_are_called_and_noise_is_not():
+    got = _by(_tests(OFF, 0, 600) + _tests("fast", 0, 500, first_run=100) + _tests("slow", 0, 700, first_run=200))
+    lcp = {fp: r.readings["largest_paint"] for fp, r in got.items()}
+    assert (lcp["fast"].call, lcp["slow"].call, lcp[OFF].call) == ("better", "worse", None)
+    assert lcp["fast"].vs_off == pytest.approx(-100, abs=8)
+    assert {got[fp].readings["first_paint"].call for fp in ("fast", "slow")} == {"unclear"}
+
+
+def test_a_slow_day_for_everyone_is_not_a_slow_profile():
+    """AP News moves between 0.5 s and 7 s by day. "late" only ran on the slow day."""
+    loads = (_tests(OFF, 0, 500) + _tests("early", 0, 500, first_run=100)
+             + _tests(OFF, 1, 2000, first_run=200) + _tests("late", 1, 2000, first_run=300))
+    got = _by(loads)
+    late, early = got["late"].readings["largest_paint"], got["early"].readings["largest_paint"]
+    assert late.value > 1900 and early.value < 600  # shown as measured
+    assert (late.call, early.call) == ("unclear", "unclear")
+
+
+def test_a_profile_never_tested_on_the_same_day_as_sqm_off_is_not_compared():
+    got = _by(_tests(OFF, 0, 500) + _tests("other", 1, 900, first_run=100))
+    assert got["other"].readings["largest_paint"].call is None and got["other"].readings["largest_paint"].value
+
+
+def test_a_profile_equal_to_sqm_off_is_rarely_called():
+    called = 0
+    for seed in range(60):
+        loads = _tests(OFF, 0, 600, noise=60, n=12, seed=seed)
+        for p in range(10):
+            loads += _tests(f"p{p}", 0, 600, noise=60, n=12, first_run=100 + p * 100, seed=seed)
+        called += sum(r.readings["largest_paint"].call in ("better", "worse") for r in _by(loads).values())
+    assert called / 600 < 0.03
+
+
+def test_a_profile_that_missed_a_site_gets_no_average_but_keeps_its_sites():
+    got = _by(_tests("full", 0, 500) + _tests("full2", 0, 500, first_run=50)
+              + _tests("part", 0, 100, sites=("a.com",), first_run=99))
+    assert got["part"].readings["largest_paint"].value is None
+    assert [s.site for s in got["part"].sites] == ["a.com"]
+    assert got["part"].sites[0].readings["largest_paint"].value == pytest.approx(100, abs=10)
+
+
+# ── Through the API ───────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def _clean():
+    def wipe():
+        with session_scope() as s:
+            for model in (LabSample, RunSiteLoads):
+                s.query(model).delete()
+            s.query(Run).filter(Run.label == "rt").delete()
+    wipe()
+    yield
+    wipe()
+
+
+def _run(s, fp, status=RunStatus.COMPLETE, **kw):
+    now = datetime.now(timezone.utc)
+    run = Run(label="rt", status=status, settings_fingerprint=fp, started_at=now - timedelta(minutes=30),
+              finished_at=now - timedelta(minutes=20), **kw)
+    s.add(run)
+    s.flush()
+    return run
+
+
+def _desktop(s, run, lcp):
+    for i in range(3):
+        s.add(LabSample(run_id=run.id, seq=i, record=LabRecord(
+            v=1, host="rt-news.example", recorded_at=(run.started_at + timedelta(minutes=1, seconds=i)).isoformat(),
+            fcp_ms=200, lcp_ms=lcp, cls=0.1)))
+
+
+def test_the_desktop_table_and_the_test_in_progress(client, _clean):
+    with session_scope() as s:
+        for fp, lcp in (("rt-one", 400), ("rt-two", 600)):
+            _desktop(s, _run(s, fp), lcp)
+        live = _run(s, "rt-two", RunStatus.RUNNING, iterations=5, iterations_completed=2)
+        _desktop(s, live, 9000)
+        live_id = live.id
+    body = client.get("/api/results-table").json()
+    assert body["source"] == "desktop" and body["sites"] == ["rt-news.example"]
+    assert {r["fingerprint"]: (r["loads"], r["readings"]["largest_paint"]["value"]) for r in body["rows"]} == {
+        "rt-one": (3, 400), "rt-two": (3, 600)}  # the unfinished test is not counted yet
+    now = client.get("/api/results-table/running").json()
+    assert (now["run_id"], now["done"], now["total"], now["desktop_loads"]) == (live_id, 2, 5, 3)
+    assert body["running"] == now
+
+
+def test_a_runs_raw_is_read_in_once_and_slowly_while_measuring(client, _clean, monkeypatch):
+    raw = {"iterations": [{"urls": {"https://www.reddit.com/": {
+        "nav": {"startTime": 0, "responseStart": 50, "loadEventEnd": 900},
+        "paint": {"fcp": 210, "lcp": 430}}}}] * 2}
+    with session_scope() as s:
+        ids = []
+        for _ in range(3):
+            run = _run(s, "rt-nas")
+            s.add(BenchmarkResult(run_id=run.id, plugin="browser", raw=raw))
+            ids.append(run.id)
+    monkeypatch.setattr(coordinator, "busy", lambda: True)
+    with session_scope() as s:
+        assert len(results_table.read_in(s, ids)) == 1
+    monkeypatch.setattr(coordinator, "busy", lambda: False)
+    with session_scope() as s:
+        got = results_table.read_in(s, ids)
+    assert [(x.site, x.first_paint, x.largest_paint) for x in got[ids[0]].loads] == [("reddit.com", 210, 430)] * 2
+    monkeypatch.setattr(results_table, "site_loads", lambda *_a: pytest.fail("read twice"))
+    with session_scope() as s:
+        assert len(results_table.read_in(s, ids)) == 3
+        s.query(BenchmarkResult).filter(BenchmarkResult.run_id.in_(ids)).delete()
