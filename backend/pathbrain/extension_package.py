@@ -6,12 +6,12 @@ options page. It never carries the upload token.
 """
 from __future__ import annotations
 
-import hashlib
 import io
 import json
 import zipfile
 from pathlib import Path
 
+from .config import get_settings
 from .domain.lab import ExtensionFile, ExtensionFiles
 
 #: The repository's ``extension/``; ``/app/extension`` in the image.
@@ -40,7 +40,7 @@ def newer_than(running: str | None) -> str | None:
     """The shipped version if it is later than the one a PC runs, else None. Never an older one:
     a PathBrain rolled back must not take away an extension's ability to update itself."""
     shipped = version()
-    if shipped is None or running is None:
+    if shipped is None or running is None or not get_settings().git_sha:
         return None
     ours, theirs = _numbers(shipped), _numbers(running)
     return shipped if ours is not None and theirs is not None and ours > theirs else None
@@ -48,17 +48,16 @@ def newer_than(running: str | None) -> str | None:
 
 def files() -> ExtensionFiles | None:
     """Every file an installed copy replaces to become this version, or None when this install doesn't
-    carry the extension. The address file stays as it was; the start script isn't part of what runs."""
-    shipped = version()
-    if shipped is None:
+    carry the extension or wasn't built from a published commit. The address file stays as it was; the start script isn't part of what runs."""
+    shipped, commit = version(), get_settings().git_sha
+    if shipped is None or not commit:
         return None
     out = []
     for path in sorted(SOURCE.rglob("*")):
         rel = path.relative_to(SOURCE)
         if path.is_file() and rel.parts[0] not in _LEFT_OUT and path.suffix != ".cmd":
-            data = path.read_bytes()
-            out.append(ExtensionFile(path=rel.as_posix(), sha256=hashlib.sha256(data).hexdigest(), text=data.decode("utf-8")))
-    return ExtensionFiles(version=shipped, files=out)
+            out.append(ExtensionFile(path=rel.as_posix(), text=path.read_bytes().decode("utf-8")))
+    return ExtensionFiles(version=shipped, commit=commit, files=out)
 
 
 def build(server: str) -> bytes:

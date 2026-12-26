@@ -3,13 +3,17 @@
  *
  * An unpacked extension is a folder on this computer. Its owner lets it write to that folder once
  * (options page); from then on it can fetch the version PathBrain ships, write it there and reload.
- * Everything is checked before anything is written, and the old version is kept in ``previous/``.
+ * PathBrain is plain http, so nothing it sends is trusted: every file must equal the one in the
+ * project's main branch on GitHub, asked over https. Everything is checked before anything is
+ * written, and the old version is kept in ``previous/``.
  */
 (function (root) {
   "use strict";
 
   const FILES_PATH = "/api/lab/extension/files";
   const PREVIOUS = "previous";
+  /** Where the only code this extension may become is published. */
+  const REPO = "jmorganthall/PathBrain";
   /** After a failed try, wait this long before trying the same version again by itself. */
   const RETRY_MS = 30 * 60000;
   /** Written to find out whether a chosen folder is the one this extension runs from. */
@@ -31,18 +35,11 @@
     return /^([a-z0-9_-]+\/)?[a-z0-9_-]+\.(js|json|html|css|md)$/i.test(path) && !path.startsWith(PREVIOUS + "/");
   }
 
-  async function sha256(text) {
-    const sum = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-    return Array.from(new Uint8Array(sum), (b) => b.toString(16).padStart(2, "0")).join("");
-  }
-
   /** Why this package must not be installed over ``current`` (this version's manifest), or null. */
-  async function problem(pkg, current) {
+  function problem(pkg, current) {
     if (!pkg || !Array.isArray(pkg.files) || !pkg.files.length) return "PathBrain sent no files.";
     for (const f of pkg.files) {
       if (typeof f.path !== "string" || typeof f.text !== "string" || !safePath(f.path)) return "PathBrain sent a file that doesn't belong in the extension.";
-      // eslint-disable-next-line no-await-in-loop
-      if ((await sha256(f.text)) !== f.sha256) return `${f.path} arrived damaged.`;
     }
     const names = new Set(pkg.files.map((f) => f.path));
     if (names.size !== pkg.files.length) return "PathBrain sent the same file twice.";
@@ -52,6 +49,27 @@
     if (manifest.version !== pkg.version || !newer(manifest.version, current.version)) return "It isn't a newer version.";
     if (!manifest.background || !names.has(manifest.background.service_worker)) return "The new version is incomplete.";
     return null;
+  }
+
+  /**
+   * Throws unless every file is exactly what GitHub has at the package's commit, and that commit is on
+   * the main branch. The second half matters: GitHub also serves commits from anyone's fork or branch
+   * under this project's address.
+   */
+  async function genuine(pkg, get) {
+    if (!/^[0-9a-f]{40}$/.test(pkg.commit || "")) throw new Error("PathBrain didn't say which published version this is.");
+    const ask = async (url) => {
+      let res;
+      try { res = await get(url); } catch (_e) { throw new Error("couldn't reach GitHub to check it."); }
+      if (!res.ok) throw new Error(`GitHub answered ${res.status} when asked to check it.`);
+      return res;
+    };
+    const base = await (await ask(`https://api.github.com/repos/${REPO}/compare/${pkg.commit}...main?per_page=1&page=2`)).json();
+    if (base.status !== "identical" && base.status !== "ahead") throw new Error("this version isn't on the project's main branch.");
+    await Promise.all(pkg.files.map(async (f) => {
+      const published = await (await ask(`https://raw.githubusercontent.com/${REPO}/${pkg.commit}/extension/${f.path}`)).text();
+      if (published !== f.text) throw new Error(`${f.path} isn't the published one, so it was refused.`);
+    }));
   }
 
   async function fileAt(dir, path, create) {
@@ -157,7 +175,7 @@
     }
   }
 
-  const api = { FILES_PATH, PREVIOUS, RETRY_MS, newer, safePath, sha256, problem, install, isOurs, saveFolder, folder, access };
+  const api = { FILES_PATH, PREVIOUS, RETRY_MS, newer, safePath, problem, genuine, install, isOurs, saveFolder, folder, access };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.PathBrainUpdate = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

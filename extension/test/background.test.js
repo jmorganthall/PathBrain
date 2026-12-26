@@ -330,7 +330,7 @@ function offered(more = {}) {
   Object.assign(s.store, { upload: { server: "http://pb.lan:8000", token: "t" }, lab: { enabled: true, device: "PC" } }, more);
   s.env.json = { open: false, extension_update: "0.9.1", version: "0.9.1", files: [] };
   s.installs = 0;
-  Object.assign(s.update, { access: async () => "on", folder: async () => ({}), problem: async () => null, install: async () => { s.installs += 1; } });
+  Object.assign(s.update, { access: async () => "on", folder: async () => ({}), problem: () => null, genuine: async () => {}, install: async () => { s.installs += 1; } });
   s.ask = async () => { s.listeners.alarm({ name: "pathbrain-lab" }); await s.settle(); };
   return s;
 }
@@ -353,10 +353,10 @@ test("no update while a Run now goes on, or while a page of the extension is ope
 
 test("a failed update says why, doesn't reload, and isn't tried again at every ask", async () => {
   const s = offered();
-  s.update.problem = async () => "background.js arrived damaged.";
+  s.update.genuine = async () => { throw new Error("background.js isn't the published one, so it was refused."); };
   await s.ask();
-  assert.match(s.store.update_status.message, /damaged/);
-  s.update.problem = async () => null;
+  assert.match(s.store.update_status.message, /refused/);
+  s.update.genuine = async () => {};
   await s.ask();
   assert.deepEqual([s.installs, s.env.reloads], [0, 0]);
 });

@@ -140,7 +140,6 @@ class LabWindow(BaseModel):
 
 class ExtensionFile(BaseModel):
     path: str
-    sha256: str  # of the text as UTF-8
     text: str
 
 
@@ -148,6 +147,8 @@ class ExtensionFiles(BaseModel):
     """The extension this build ships, for an installed copy to replace itself with."""
 
     version: str
+    #: The published commit this build is from. The extension checks every file against it on GitHub.
+    commit: str
     files: list[ExtensionFile]
 
 

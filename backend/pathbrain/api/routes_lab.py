@@ -74,7 +74,7 @@ def lab_extension_files(response: Response, session: Session = Depends(get_sessi
         raise HTTPException(status_code=409, detail="A test is running or about to.")
     files = extension_package.files()
     if files is None:
-        raise HTTPException(status_code=404, detail="This install doesn't include the extension.")
+        raise HTTPException(status_code=404, detail="This install has no published extension to offer.")
     response.headers["Cache-Control"] = "no-store"
     return files
 

@@ -1,7 +1,6 @@
 """The extension can update itself from PathBrain: offered only when nothing is measured, only forwards."""
 from __future__ import annotations
 
-import hashlib
 import json
 
 import pytest
@@ -22,6 +21,7 @@ def lab(client, monkeypatch):
     monkeypatch.setattr(coordinator, "busy", lambda: False)
     monkeypatch.setattr(job_queue, "pending", lambda: [])
     monkeypatch.setattr(duel, "active", lambda: False)
+    monkeypatch.setattr(get_settings(), "git_sha", "a" * 40)
     monkeypatch.setattr(run_now, "minutes_to_nightly", lambda *_: None)
     with session_scope() as s:
         save_config(s, {"lab": {"enabled": True}})
@@ -59,7 +59,7 @@ def test_nothing_changes_just_before_the_nightly_session(client, monkeypatch):
         assert client.get("/api/lab/extension/files", headers=AUTH).status_code == (200 if offered else 409)
 
 
-def test_the_files_are_this_builds_extension_with_checksums(client):
+def test_the_files_are_this_builds_extension_with_its_commit(client):
     assert client.get("/api/lab/extension/files").status_code == 401
     r = client.get("/api/lab/extension/files", headers=AUTH)
     assert r.status_code == 200, r.text
@@ -69,8 +69,16 @@ def test_the_files_are_this_builds_extension_with_checksums(client):
     assert not any(p.startswith("test/") or p.endswith(".cmd") or p == "pathbrain.json" for p in files)
     assert body["version"] == json.loads(files["manifest.json"]["text"])["version"] == extension_package.version()
     for path, f in files.items():
-        data = (extension_package.SOURCE / path).read_bytes()
-        assert f["text"].encode() == data and f["sha256"] == hashlib.sha256(data).hexdigest()
+        assert f["text"].encode() == (extension_package.SOURCE / path).read_bytes()
+    assert body["commit"] == "a" * 40
+
+
+def test_a_build_with_no_published_commit_offers_nothing(client, monkeypatch):
+    """The extension could not check it against GitHub, so it would only be refused."""
+    monkeypatch.setattr(extension_package, "version", lambda: "99.0.0")
+    monkeypatch.setattr(get_settings(), "git_sha", "")
+    assert _offer(client, "0.7.3") is None
+    assert client.get("/api/lab/extension/files", headers=AUTH).status_code == 404
 
 
 def test_the_devices_page_knows_whether_a_pc_updates_itself(client):

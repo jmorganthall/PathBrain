@@ -490,8 +490,9 @@ async function updateSelf(origin, token, offered, asked) {
     version = pkg.version;
     const mine = chrome.runtime.getManifest();
     if (asked && pkg.version === mine.version) { await setUpdateStatus(version, `Version ${version} is the newest.`, "ok"); return false; }
-    const problem = await V.problem(pkg, mine);
+    const problem = V.problem(pkg, mine);
     if (problem) throw new Error(problem);
+    await V.genuine(pkg, (url) => fetch(url, { credentials: "omit", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(U.UPLOAD_TIMEOUT_MS) }));
     await V.install(await V.folder(), pkg);
     await setUpdateStatus(version, "Installed; reloading.", "installed");
     chrome.runtime.reload();

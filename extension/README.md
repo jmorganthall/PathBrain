@@ -97,15 +97,18 @@ reloads. Then press **Finish** and choose **Allow on every visit**. "Allow this 
 the next reload.
 
 From then on, when PathBrain comes with a newer version, the extension fetches the files from it
-(`GET /api/lab/extension/files`, same token), checks each file's checksum, writes them over its own
+(`GET /api/lab/extension/files`, same token), checks that every one is genuine, writes them over its own
 folder and reloads. Settings are kept. It does this only while Lab mode is on, never while a test is
 running or queued or in the 30 minutes before the nightly session, and not while its settings page is open. It never goes back to an older version.
 The version it replaced is kept in `previous/`: if a new one doesn't work, copy that folder's files
 back over it and press **Reload**. `start-lab-browser.cmd` isn't updated this way.
 
-PathBrain is plain `http` on the home network. The checksums catch damaged files, not a machine on
-that network pretending to be PathBrain, which could put its own code in this browser. That is one
-more reason to use a browser profile that isn't signed in to anything.
+PathBrain is plain `http` on the home network, so another machine there could pretend to be it. That
+is why the extension trusts nothing PathBrain sends: it asks GitHub over `https` whether the version is on
+this project's main branch, and compares every file with the published one. Anything else, or no
+answer from GitHub, and it keeps the version it has. A PathBrain not built by GitHub offers no
+updates. What remains is trust in the GitHub repository itself: whoever can change its main branch can
+change the extension.
 
 ### By hand
 
