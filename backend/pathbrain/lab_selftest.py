@@ -142,11 +142,16 @@ def _nas_readings(session: Session, since: datetime, version: str,
     ])
 
 
+def _machine(w: lab.WindowReading) -> str:
+    """The PC and how it was connected: a laptop on a cable and on Wi-Fi is never one machine."""
+    return f"{w.device or ''}|{w.link or ''}"
+
+
 def _desktop_readings(session: Session, days: int, now: datetime) -> list[_Reading]:
     return _level([
         _Reading(w.window_id, w.fingerprint, w.started_at,
-                 {m: {f"{w.device or ''}|{site}": got[m] for site, got in w.sites.items() if m in got}
-                  for m in _DESKTOP}, w.device)
+                 {m: {f"{_machine(w)}|{site}": got[m] for site, got in w.sites.items() if m in got}
+                  for m in _DESKTOP}, _machine(w))
         for w in lab.window_readings(session, None, days=days, now=now)
         if w.condition == lab.CROWN_CONDITION
     ])

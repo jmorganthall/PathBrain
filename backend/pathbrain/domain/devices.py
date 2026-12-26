@@ -7,6 +7,8 @@ from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.types import JSON, TypeDecorator
 
+from .lab import PcLink
+
 #: What a connected PC is doing (`desktop.connected`).
 PcState = Literal["measuring", "ready", "in_use", "gone"]
 
@@ -50,6 +52,7 @@ class PcRank(BaseModel):
     of: int
     score: int  # 100 is a typical 8-core, 16 GB PC. Only the order means anything
     why: list[str]
+    looks: Optional[PcLink] = None  # how it seems to be connected, a guess. None means unclear
 
 
 class TestDevice(BaseModel):
@@ -71,8 +74,20 @@ class TestDevice(BaseModel):
     #: None: Force test now works on it. Otherwise why not, in words.
     cannot_force: Optional[str] = None
     last_forced: Optional[ForcedResult] = None  # None means it never finished a forced test
+    link: Optional[PcLink] = None  # as set by a person. None means the server, or not set
     rank: Optional[PcRank] = None  # None means the server, or it hasn't reported its specs yet
     clock_skew_s: Optional[float] = None  # set only when it is off by enough to lose page loads
+
+
+#: The lengths that measure on a PC at once instead of waiting for it to be idle.
+ShortMinutes = Literal[1, 5]
+
+
+class LinkChoice(BaseModel):
+    """How a person says a PC is connected."""
+
+    device: Optional[str] = Field(default=None, max_length=64)  # None: the unnamed PC
+    link: Optional[PcLink] = None  # None: not set
 
 
 class PaintTiming(BaseModel):
@@ -91,7 +106,8 @@ class ForcedSite(BaseModel):
 class ForcedResult(BaseModel):
     """A PC's latest finished forced test. Shown, never compared with idle results."""
 
-    run_id: int
+    run_id: int  # its last round
+    title: str  # "Forced test", or the short test it was
     at: datetime
     note: str
     sites: list[ForcedSite] = Field(default_factory=list)
@@ -104,12 +120,28 @@ class ForcedTest(BaseModel):
     state: Literal["queued", "starting", "measuring", "done", "stopped", "failed"]
     message: str
     asked_at: datetime
+    minutes: Optional[ShortMinutes] = None  # None means one full round
+    round: int = 1
     page: int = 0
     pages: int = 0  # 0: the PC has not said yet
 
 
 class ForceAsk(BaseModel):
     device: Optional[str] = Field(default=None, max_length=64)  # None: the unnamed PC
+    minutes: Optional[ShortMinutes] = None  # None: one full round
+
+
+class TestPlan(BaseModel):
+    """What "Start a test" would do for one length, as things stand now."""
+
+    __test__ = False  # not a pytest class
+    minutes: int
+    #: ``session``: an ordinary test. ``quick``: a quick check on ``device``, which is free.
+    #: ``confirm``: ``device`` is in use, so ask first. ``unavailable``: it can't run now.
+    start: Literal["session", "quick", "confirm", "unavailable"]
+    device: Optional[str] = None  # None means no PC, or one with no name
+    loads: Optional[int] = None  # about how many page loads the PC does. None means unknown
+    what: str
 
 
 class ForceAnswer(BaseModel):
@@ -134,3 +166,4 @@ class DevicesView(BaseModel):
     extension_version: Optional[str] = None  # the one this build ships. None: not in this install
     forced: Optional[ForcedTest] = None  # None means none was asked for since PathBrain started
     forced_seconds: int  # about how long one takes, for the warning
+    plans: list[TestPlan]  # every length on offer, shortest first

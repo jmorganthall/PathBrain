@@ -1,14 +1,14 @@
 """The Devices page (`pathbrain.devices`): every machine that can run tests."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
-from .. import devices, forced_test, lab
+from .. import devices, forced_test, lab, pc_links, pc_rank
 from ..config import get_settings
 from ..config_store import get_config
 from ..database import get_session
-from ..domain.devices import DevicesView, ForceAnswer, ForceAsk, ForcedTest
+from ..domain.devices import DevicesView, ForceAnswer, ForceAsk, ForcedTest, LinkChoice
 
 router = APIRouter()
 
@@ -20,12 +20,20 @@ def list_devices(session: Session = Depends(get_session)) -> DevicesView:
                         token_set=bool(get_settings().field_ingest_token.get_secret_value()))
 
 
+@router.put("/devices/link", response_class=Response, status_code=204)
+def set_link(choice: LinkChoice, session: Session = Depends(get_session)) -> Response:
+    """Say whether a PC is wired or on Wi-Fi. It counts from the next page loads on."""
+    pc_links.choose(session, choice.device, choice.link)
+    pc_rank.refresh(session)
+    return Response(status_code=204)
+
+
 @router.post("/devices/force", status_code=202, response_model=ForceAnswer)
 def force_test(ask: ForceAsk, session: Session = Depends(get_session)) -> ForceAnswer:
-    """Force test now: one round on this PC, even while someone is using it. The page asks the
-    person to confirm first. Never writes the firewall."""
+    """Force test now: one round on this PC, or a 1 or 5 minute test, even while someone is
+    using it. The page asks the person to confirm first. Never writes the firewall."""
     try:
-        return forced_test.ask(ask.device, lab.lab_config(get_config(session)))
+        return forced_test.ask(ask.device, lab.lab_config(get_config(session)), ask.minutes)
     except forced_test.CannotForce as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

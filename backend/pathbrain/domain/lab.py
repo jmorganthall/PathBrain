@@ -165,11 +165,16 @@ class LabTurn(BaseModel):
     run_id: int
     device: Optional[str] = None  # None means the PC's extension was given no name
     forced: bool = False
+    loads_per_site: int = 0  # how often its round loads each site
     page: int = 0  # pages loaded so far, as a forced round reports them
     pages: int = 0  # pages in the round. 0: not reported
     started: bool = False
     done: bool = False
     abandoned: bool = False
+
+
+#: How a test PC is connected, set by a person (`pc_links`).
+PcLink = Literal["wired", "wifi"]
 
 
 class LabRound(BaseModel):
@@ -180,6 +185,7 @@ class LabRound(BaseModel):
     loads: int
     expected: int
     device: Optional[str] = None
+    link: Optional[PcLink] = None  # None means nobody has set how the PC is connected
 
 
 class LiveRound(BaseModel):
@@ -257,6 +263,7 @@ class WindowReading(BaseModel):
     condition: Optional[str] = None  # None means an ordinary (unloaded) link
     started_at: datetime
     device: Optional[str] = None  # the PC that measured it. None means it had no name
+    link: Optional[PcLink] = None  # how that PC was connected. None means nobody had set it
     sites: dict[str, dict[str, float]] = Field(default_factory=dict)
     #: Per site, `SLOW_PAINTS`. A site loaded once has none: one load has no slow side.
     slowest: dict[str, dict[str, float]] = Field(default_factory=dict)
@@ -269,6 +276,8 @@ class LabLoad(BaseModel):
     run_id: int
     at: datetime
     value: float
+    device: Optional[str] = None  # None means the PC's extension was given no name
+    link: Optional[PcLink] = None  # None means nobody had set how the PC was connected
     outlier: bool = False  # far from this profile's other loads of the site; it still counts
 
 
