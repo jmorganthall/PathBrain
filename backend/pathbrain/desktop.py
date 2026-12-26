@@ -85,8 +85,9 @@ def forget(device: str) -> None:
 
 
 def check_in(*, device: str | None, idle: str | None, measuring: int | None,
-             version: str | None, clock: datetime | None, can_force: bool = False, page: int = 0,
-             pages: int = 0, updates: SelfUpdate | None = None, now: datetime | None = None) -> None:
+             version: str | None, clock: datetime | None, can_force: bool = False, can_lock_test: bool = False,
+             locked_ok: bool | None = None, page: int = 0, pages: int = 0, updates: SelfUpdate | None = None,
+             now: datetime | None = None) -> None:
     """Record one ask from the desktop. ``measuring`` names the run it is measuring for;
     ``page`` of ``pages`` is how far a forced round has got."""
     global _began
@@ -96,7 +97,8 @@ def check_in(*, device: str | None, idle: str | None, measuring: int | None,
     skew = round((clock - now).total_seconds(), 1) if clock else None
     with _lock:
         _checkins[device] = LabCheckIn(at=now, device=device, idle=idle, version=version,
-                                       clock_skew_s=skew, can_force=can_force, updates=updates)
+                                       clock_skew_s=skew, can_force=can_force, can_lock_test=can_lock_test,
+                                       locked_ok=locked_ok, updates=updates)
         if (measuring is not None and _turn is not None and _turn.run_id == measuring
                 and _turn.device == device):
             if not _turn.started:
@@ -321,5 +323,5 @@ def status(cfg: LabConfig, *, token_set: bool, now: datetime | None = None) -> L
         return LabStatus(state=state, enabled=cfg.enabled, check_in=seen,
                          last_round=max(_rounds.values(), key=lambda r: r.at, default=None),
                          clock_skewed=seen is not None and _skewed(seen),
-                         decides_crown=cfg.decides_crown,
+                         decides_crown=cfg.decides_crown, sites=list(cfg.sites),
                          extension_version=extension_package.version())

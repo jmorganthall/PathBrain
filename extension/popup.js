@@ -53,7 +53,7 @@
     if (forced) {
       $("title").textContent = "Testing now";
       $("count").textContent = `Page ${Math.max(1, lab_forced.page)} of ${lab_forced.pages}.`;
-      $("message").textContent = "Started with Force test now in PathBrain. Leave the test window in front until it closes.";
+      $("message").textContent = "Started with Force test now in PathBrain. It runs in the tab group named PathBrain. You can keep using this PC, but heavy use can spoil a page.";
       $("go").textContent = "Stop";
       $("go").className = "stop";
       $("go").disabled = false;

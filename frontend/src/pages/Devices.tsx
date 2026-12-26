@@ -28,7 +28,7 @@ import LabArrivalsCard from "../components/LabArrivalsCard";
 import Loading from "../components/Loading";
 import PageHeader, { SectionLabel } from "../components/PageHeader";
 import { useQueuedAction } from "../hooks/useQueuedAction";
-import { fmtDateTime } from "../utils/format";
+import { fmtDateTime, parseApiDate } from "../utils/format";
 
 const POLL_MS = 10_000;
 /** While a forced test runs, so its progress keeps up. */
@@ -102,6 +102,34 @@ function ForceTest({ device, view, onForce, onStop }: DeviceCardProps) {
   );
 }
 
+/** Is that PC in the middle of its lock test? It doesn't check in meanwhile. */
+const lockTesting = ({ lock_test: test }: TestDevice) =>
+  !!test && !test.done && Date.now() - (parseApiDate(test.at)?.getTime() ?? 0) < 5 * 60_000;
+
+/** Test while locked: starts it on that PC and shows what it found, in its own words. */
+function LockTest({ device, onLockTest }: DeviceCardProps) {
+  const test = device.lock_test;
+  if (!device.can_lock_test && !test) return null;
+  const running = lockTesting(device);
+  return (
+    <Box sx={{ mt: 1.5 }}>
+      <Button size="small" variant="outlined" disabled={!device.can_lock_test || running} onClick={() => onLockTest(device)}>
+        Test while locked
+      </Button>
+      <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+        Checks whether its browser can still time pages while the PC is locked. Press it, lock the PC within 2 minutes and leave
+        it for 6. The results show up here and count towards nothing.
+      </Typography>
+      {test && (
+        <Box sx={{ mt: 1, typography: "body2" }} role="status">
+          Lock test, {fmtDateTime(test.at)}{running ? ", running" : test.done ? "" : ", stopped part-way"}:
+          <Box component="ul" sx={{ m: 0, pl: 2.5 }}>{test.lines.map((line) => <li key={line}>{line}</li>)}</Box>
+        </Box>
+      )}
+    </Box>
+  );
+}
+
 const LINKS: Record<PcLink, string> = { wired: "Wired", wifi: "Wi-Fi" };
 /** The select's value for a PC nobody has set. */
 const NOT_SET = "none";
@@ -157,6 +185,7 @@ interface DeviceCardProps {
   onStop: () => void;
   onLink: (device: TestDevice, link: PcLink | null) => void;
   onDisconnect: (device: TestDevice) => void;
+  onLockTest: (device: TestDevice) => void;
 }
 
 function DeviceCard(props: DeviceCardProps) {
@@ -183,7 +212,7 @@ function DeviceCard(props: DeviceCardProps) {
           <Chip size="small" label={state.label} color={state.color} variant="outlined" />
         </Stack>
         <Typography variant="body2" sx={{ mt: 1 }}>
-          {state.what}
+          {lockTesting(device) ? "Running its lock test, so it isn't checking in." : state.what}
           {pc && !view.pc_testing_on ? " Testing on PCs is off, so it won't be used." : ""}
           {passedOver && view.pc_testing_on ? ` Only ${view.chosen} is set to measure, so it isn't used unless you press Run now on it.` : ""}
         </Typography>
@@ -195,7 +224,7 @@ function DeviceCard(props: DeviceCardProps) {
         </Typography>
         {pc && <Rank device={device} view={view} />}
         {pc && <Connection {...props} />}
-        {pc && device.state === "gone" && (
+        {pc && device.state === "gone" && !lockTesting(device) && (
           <Box sx={{ mt: 1, typography: "body2" }}>
             On that PC, check that it is awake and its browser is open. The PathBrain button in the browser&apos;s toolbar
             says if anything else is missing.
@@ -206,12 +235,19 @@ function DeviceCard(props: DeviceCardProps) {
             Extension {device.extension_version}; this PathBrain comes with {view.extension_version}.
           </Typography>
         )}
+        {device.locked_ok === false && (
+          <Alert severity="warning" sx={{ mt: 1 }}>
+            Its browser can&apos;t measure while the PC is locked: the pages aren&apos;t drawn, so none count. Leave it unlocked for tests.
+          </Alert>
+        )}
+        {device.locked_ok && <Typography variant="body2" color="text.secondary">Can measure while locked.</Typography>}
         {device.clock_skew_s !== null && (
           <Alert severity="warning" sx={{ mt: 1 }}>
             Its clock is {Math.abs(device.clock_skew_s)} s off the server's, so some page loads may not count.
           </Alert>
         )}
         {pc && <ForceTest {...props} />}
+        {pc && <LockTest {...props} />}
         {device.has_key && (
           <Button size="small" color="inherit" sx={{ mt: 1.5 }} onClick={() => props.onDisconnect(device)}>Disconnect</Button>
         )}
@@ -299,6 +335,16 @@ export default function Devices() {
     await refresh();
   };
 
+  const lockTest = async (device: TestDevice) => {
+    try {
+      await api.lockTest(device.name);
+      setToast(`Lock ${nameOf(device)} within 2 minutes, then leave it for 6.`);
+    } catch (e) {
+      setToast(e instanceof Error ? e.message : "Couldn't start it");
+    }
+    await refresh();
+  };
+
   const stopForced = async () => {
     try {
       await api.forceTestStop();
@@ -356,7 +402,8 @@ export default function Devices() {
           <LabArrivalsCard />
           <Stack spacing={2} sx={{ mb: 3 }}>
             {view.devices.map((d) => (
-              <DeviceCard key={`${d.kind}:${d.name ?? ""}`} device={d} view={view} onForce={(pc) => setAsking({ device: pc.name, minutes: null })} onStop={() => void stopForced()} onLink={(pc, link) => void setLink(pc.name, link)} onDisconnect={(pc) => void disconnect(pc.name ?? "")} />
+              <DeviceCard key={`${d.kind}:${d.name ?? ""}`} device={d} view={view} onForce={(pc) => setAsking({ device: pc.name, minutes: null })} onStop={() => void stopForced()}
+                onLink={(pc, link) => void setLink(pc.name, link)} onDisconnect={(pc) => void disconnect(pc.name ?? "")} onLockTest={(pc) => void lockTest(pc)} />
             ))}
           </Stack>
           <SectionLabel>Testing on PCs</SectionLabel>

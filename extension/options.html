@@ -46,13 +46,17 @@
 
   <h2>Lab mode (test machine)</h2>
   <p class="note">With this on, PathBrain tests from this computer when nobody has used it for a few
-    minutes: it loads the test sites, closes them and sends the timings.</p>
+    minutes. It opens a tab group named PathBrain behind the tab in use, loads the test sites there,
+    closes it and sends the timings. Meanwhile the browser shows a bar saying PathBrain is debugging it;
+    that keeps the hidden tab drawing. Pressing Cancel on it stops the round.</p>
   <form id="labform">
     <label><input type="checkbox" id="labon"> Use this browser as PathBrain's test machine</label>
   </form>
   <p><button id="labcheck" type="button">Test it now</button>
     <button id="locktest" type="button">Test while locked</button></p>
   <p id="labstate" class="note"></p>
+  <p id="labsites" class="note"></p>
+  <p><button id="addlabsites" type="button" hidden>Add the missing sites</button></p>
   <p id="lockstate" class="note" style="white-space: pre-line"></p>
   <h2>Records</h2>
   <p id="count" class="note"></p>

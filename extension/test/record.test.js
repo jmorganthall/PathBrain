@@ -105,7 +105,9 @@ test("the manifest grants exactly the default sites up front, nothing wider", ()
   assert.equal(m.manifest_version, 3);
   // "system.*": its specs, so PathBrain can pick the best PC; neither shows a warning.
   // "idle": lab mode runs a test round only while nobody is using the computer.
-  assert.deepEqual(m.permissions.slice().sort(), ["alarms", "idle", "scripting", "storage", "system.cpu", "system.memory"]);
+  // "debugger" and "tabGroups": the test tab, kept drawing behind the one in use (lib/testtab.js).
+  // "power": the computer stays awake for the length of a round; no warning either.
+  assert.deepEqual(m.permissions.slice().sort(), ["alarms", "debugger", "idle", "power", "scripting", "storage", "system.cpu", "system.memory", "tabGroups"]);
   assert.ok(typeof m.key === "string" && m.key.length > 300, "the key pins the extension ID that PathBrain's CORS allows");
   assert.deepEqual(m.host_permissions.slice().sort(), R.matchPatterns(R.DEFAULT_SITES).sort());
   assert.equal(m.content_scripts, undefined, "the recorder is registered per granted site, not declared for all");

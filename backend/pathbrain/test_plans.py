@@ -85,7 +85,7 @@ def _plan(minutes: int, cfg: LabConfig, free: TestDevice | None, used: TestDevic
             return TestPlan(minutes=minutes, start="session", loads=0,
                             what=f"Runs on the NAS only: {_name(used)} is in use and can't be interrupted. {used.cannot_force}")
         return TestPlan(minutes=minutes, start="confirm", device=used.name, loads=_short_loads(minutes, cfg),
-                        what=f"{_name(used)} is in use. Starting asks you first, then opens a window there right away. {APART}")
+                        what=f"{_name(used)} is in use. Starting asks you first, then opens a tab group there right away, behind their own tab. {APART}")
     if used is not None:
         return TestPlan(minutes=minutes, start="session", device=used.name,
                         loads=_session_loads(minutes - IDLE_MINUTES, cfg, pass_s),

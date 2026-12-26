@@ -3,7 +3,7 @@
  *
  * In lab mode the extension is PathBrain's test machine: every 30 seconds it asks PathBrain
  * whether it is this computer's turn to measure (GET /api/lab/window). When one is, and nobody is
- * using this computer, it loads the lab sites in a window of its own, collects the record
+ * using this computer, it loads the lab sites in a background tab, collects the record
  * each load makes, and posts the round (POST /api/lab/samples). PathBrain switches the
  * settings; this computer does the measuring.
  */
@@ -14,31 +14,58 @@
   const SAMPLES_PATH = "/api/lab/samples";
   /** How often to ask (Chrome's floor for an alarm is 30 s). Each ask is also a check-in. */
   const ASK_EVERY_MIN = 0.5;
-  /** Run a round only after this long with no keyboard or mouse input here. */
-  const IDLE_SECONDS = 300;
-  /** Give up waiting for one page after this long. Under 30 s: Chrome stops a service worker
-   *  that has had no event for that long, which would end the round with it. */
-  const PAGE_TIMEOUT_MS = 25000;
-  /** After the load event, wait this long so late paints (LCP) land before the page is left. */
-  const SETTLE_MS = 3000;
   const MAX_LOADS = 60;
   const RUN_NOW_PATH = "/api/lab/run-now";
-  /** Run now: this long without input means its owner has stepped away. Input after that
-   *  means they are back. */
-  const AWAY_SECONDS = 60;
-  /** In Lab mode and in Run now, ask this often. The alarm covers a stopped worker. */
-  const RUN_NOW_ASK_MS = 5000;
-  /** During a forced round, how often to tell PathBrain how far it is and hear a Stop. */
-  const FORCED_ASK_MS = 2000;
   /** Where each page load goes as it finishes, to show; the round still goes whole at its end. */
   const LOAD_PATH = "/api/lab/load";
   const FORCE_STOP_PATH = "/api/lab/force/stop";
-  /** A page drawn less often than this (normal is about 17 ms at 60 Hz) isn't timed. */
-  const MAX_FRAME_MS = 50;
-  /** The lock test: how long to wait for the lock, and when its second pass starts, by which
-   *  time Windows has usually turned the display off. */
-  const LOCK_WAIT_MS = 60000;
-  const LOCK_SECOND_PASS_MS = 150000;
+  const LOCK_TEST_PATH = "/api/lab/lock-test";
+
+  /**
+   * The numbers PathBrain may change without a new version of this extension (its ``lab.pages``
+   * setting; `domain.lab.PageSettings` says the same): [what is used until it sends one, least, most].
+   */
+  const SETTINGS = {
+    /** Run a round only after this long with no keyboard or mouse input here. */
+    idle_seconds: [300, 15, 86400],
+    /** Run now: this long without input means its owner has stepped away. Input after that
+     *  means they are back. */
+    away_seconds: [60, 15, 3600],
+    /** Give up waiting for one page after this long. Under 30 s: Chrome stops a service worker
+     *  that has had no event for that long, which would end the round with it. */
+    page_timeout_ms: [25000, 1000, 28000],
+    /** After the load event, wait this long so late paints (LCP) land before the page is left. */
+    settle_ms: [3000, 0, 20000],
+    /** How long the blank page between two loads may take. Leaving a page sends its record. */
+    leave_page_ms: [5000, 500, 20000],
+    /** Every load gets this page size, however big the window it sits behind. */
+    view_width: [1280, 320, 3840],
+    view_height: [800, 320, 2160],
+    /** A page drawn less often than this (normal is about 17 ms at 60 Hz) isn't timed. */
+    max_frame_ms: [50, 17, 1000],
+    /** The whole processor this busy during a load (its own work included) skews the timing. */
+    busy_cpu_pct: [60, 1, 101],
+    /** A one-second timer this late means the computer slept in between. */
+    sleep_gap_ms: [10000, 3000, 60000],
+    /** In Lab mode and in Run now, ask this often. The alarm covers a stopped worker. */
+    ask_every_ms: [5000, 1000, 25000],
+    /** During a forced round, how often to tell PathBrain how far it is and hear a Stop. */
+    forced_ask_ms: [2000, 1000, 20000],
+    /** The lock test: how long to wait for the lock, and when its second pass starts, by which
+     *  time Windows has usually turned the display off. */
+    lock_wait_ms: [120000, 10000, 600000],
+    lock_second_pass_ms: [150000, 0, 1800000],
+  };
+
+  /** ``sent`` over the built-in numbers. Anything missing or out of range is the built-in one. */
+  function settings(sent) {
+    const out = {};
+    for (const [name, [usual, least, most]] of Object.entries(SETTINGS)) {
+      const v = sent ? sent[name] : null;
+      out[name] = Number.isInteger(v) && v >= least && v <= most ? v : usual;
+    }
+    return out;
+  }
 
   /** The ask, carrying what PathBrain shows about this computer. No token in the address. */
   function windowUrl(origin, info) {
@@ -92,30 +119,92 @@
     return run.away ? "back" : "leaving";
   }
 
+  /** How these loads were measured: in a background tab kept drawing (lib/testtab.js). PathBrain
+   *  never pairs them with loads measured another way (before 0.8.0, in a window of their own). */
+  const WAY = "tab";
+
+  /** Why a load isn't a fair measurement, in the words the tests show. PathBrain keeps the
+   *  codes with the load and leaves it out of the results. Being slow is never a flag. */
+  const FLAGS = {
+    asleep: "the computer went to sleep during it",
+    offline: "the network dropped",
+    no_page: "the site's page never arrived (an error page, or sent to another site)",
+    site_error: "the site answered with an error",
+    blocked: "a bot check or block page",
+    sign_in: "a sign-in or consent page",
+    timeout: "didn't finish loading in time",
+    hidden: "the page was hidden",
+    touched: "someone typed, clicked or scrolled in the page",
+    slow_drawing: "the screen was drawing too slowly",
+    no_first_paint: "no first paint recorded",
+    no_largest_paint: "no largest paint recorded",
+    busy_pc: "the PC was busy with other work",
+  };
+
   /**
-   * Can this page load be trusted? Not if the page was hidden at any point, or someone typed,
-   * clicked or scrolled in it, and not if the screen was barely drawing: with the display off,
-   * Windows can make the browser draw only every 100 ms, which would round every paint time up
-   * to the next step.
+   * One asked-for page load as PathBrain gets it: the record plus its flags. ``sent`` holds the
+   * messages the tab sent (a site can pass through a page before its real one, so the last
+   * counts), ``page`` what the loaded page said about itself, null when it never answered.
+   * With the display off, Windows can make the browser draw only every 100 ms, which would
+   * round every paint up to the next step: that is ``slow_drawing``.
    */
-  function usable({ record, hidden, touched, frame_ms }) {
-    return !hidden && !touched && !record.hidden_before_paint && typeof frame_ms === "number" && frame_ms <= MAX_FRAME_MS;
+  function outcome({ site, at, loaded, page, sent, offline, cpu, slept = false }, { max_frame_ms, busy_cpu_pct } = settings()) {
+    const flags = [];
+    if (slept) flags.push("asleep");
+    if (offline) flags.push("offline");
+    const last = page && sent.length ? sent[sent.length - 1] : null;
+    if (!last) {
+      flags.push("no_page");
+      return { passed: false, frame_ms: null, record: { v: 2, host: site, recorded_at: new Date(at).toISOString(), way: WAY, flags } };
+    }
+    const { record } = last;
+    const hidden = last.hidden || record.hidden_before_paint;
+    if (page.blocked) flags.push("blocked");
+    if (page.status >= 400) flags.push("site_error");
+    if (page.sign_in) flags.push("sign_in");
+    if (!loaded) flags.push("timeout");
+    if (hidden) flags.push("hidden");
+    else if (page.frame_ms > max_frame_ms) flags.push("slow_drawing");
+    if (last.touched) flags.push("touched");
+    if (record.fcp_ms === null) flags.push("no_first_paint");
+    else if (record.lcp_ms === null) flags.push("no_largest_paint");
+    if (cpu >= busy_cpu_pct) flags.push("busy_pc");
+    return { passed: sent.length > 1, frame_ms: page.frame_ms, record: Object.assign({}, record, { way: WAY, flags }) };
   }
 
-  /** One line on a test pass: ``got`` holds each page's message, usable or not. */
-  function passSummary(asked, got) {
-    const good = got.filter(usable);
-    const hidden = got.filter((g) => g.hidden || g.record.hidden_before_paint).length;
-    const slow = got.length - good.length - hidden;
+  const counts = (load) => !load.record.flags.length;
+
+  /** What a browser that isn't drawing its pages causes, as when the computer is locked. */
+  const NOT_DRAWN = ["hidden", "slow_drawing", "no_first_paint"];
+
+  /** Did the browser draw at all? True once any load was drawn, false when none that arrived was,
+   *  null when nothing arrived to tell by. */
+  function drew(got) {
+    const arrived = got.filter((g) => !g.record.flags.includes("no_page"));
+    return arrived.length ? arrived.some((g) => !g.record.flags.some((f) => NOT_DRAWN.includes(f))) : null;
+  }
+
+  /** What a round left out and why; empty when every load counted. */
+  function leftOut(got) {
+    const bad = got.filter((g) => !counts(g));
+    if (!bad.length) return "";
+    return `${bad.length} not counted: ` + bad.map(({ record: r }) => `${r.host} (${r.flags.map((f) => FLAGS[f]).join("; ")})`).join(", ") + ".";
+  }
+
+  /** The result of a test, in words. Each page is loaded once, so nothing here is an average. */
+  function passSummary(got) {
+    const good = got.filter(counts);
+    const via = Array.from(new Set(got.filter((g) => g.passed).map((g) => g.record.host)));
     const frames = got.map((g) => g.frame_ms).filter((v) => typeof v === "number").sort((a, b) => a - b);
-    const out = [`${good.length} of ${asked} pages timed.`];
-    if (hidden) out.push(`${hidden} dropped: the page was hidden.`);
-    if (slow) out.push(`${slow} dropped: the screen was drawing too slowly.`);
+    const out = [`${good.length} of ${got.length} pages timed, one load each.`];
+    if (leftOut(got)) out.push(leftOut(got));
+    if (via.length) out.push(`${via.join(", ")} loaded another page first; only the final one is timed.`);
     if (frames.length) out.push(`A frame every ${Math.round(frames[Math.floor(frames.length / 2)])} ms.`);
-    const ms = (v) => (v === null ? "none" : `${Math.round(v)} ms`);
-    if (good.length) out.push(good.map(({ record: r }) => `${r.host} FCP ${ms(r.fcp_ms)}, LCP ${ms(r.lcp_ms)}`).join("; ") + ".");
+    if (good.length) out.push(good.map(({ record: r }) => `${r.host} FCP ${Math.round(r.fcp_ms)} ms, LCP ${Math.round(r.lcp_ms)} ms`).join("; ") + ".");
     return out.join(" ");
   }
+
+  const CONNECT = "Open PathBrain's Devices page and press Connect this browser.";
 
   /**
    * What stops this computer from being a test PC, in words, or null when it is set up. Removing
@@ -123,11 +212,11 @@
    */
   function setupProblem({ upload, lab, allowed }) {
     if (!upload || !upload.server || !upload.token) {
-      return "Not connected to PathBrain: no address and token are saved. Add them in Settings.";
+      return `Not connected to PathBrain. ${CONNECT}`;
     }
-    if (!allowed) return "Not connected: this browser isn't allowed to reach PathBrain's address. Save it again in Settings.";
-    if (!lab || !lab.enabled) return "Lab mode is off, so this PC isn't testing or checking in. Turn it on in Settings.";
-    if (!String(lab.device || "").trim()) return "This PC has no name, so PathBrain can't tell it apart. Add one in Settings.";
+    if (!allowed) return `This browser isn't allowed to reach PathBrain's address. ${CONNECT}`;
+    if (!lab || !lab.enabled) return `Lab mode is off, so this PC isn't testing or checking in. ${CONNECT}`;
+    if (!String(lab.device || "").trim()) return `This PC has no name, so PathBrain can't tell it apart. ${CONNECT}`;
     return null;
   }
 
@@ -151,8 +240,8 @@
     return init;
   }
 
-  const api = { WINDOW_PATH, SAMPLES_PATH, ASK_EVERY_MIN, IDLE_SECONDS, PAGE_TIMEOUT_MS, SETTLE_MS, MAX_LOADS, RUN_NOW_PATH, AWAY_SECONDS, RUN_NOW_ASK_MS, FORCED_ASK_MS, FORCE_STOP_PATH, LOAD_PATH,
-    MAX_FRAME_MS, LOCK_WAIT_MS, LOCK_SECOND_PASS_MS, presence, usable, passSummary, setupProblem,
+  const api = { WINDOW_PATH, SAMPLES_PATH, ASK_EVERY_MIN, MAX_LOADS, RUN_NOW_PATH, FORCE_STOP_PATH, LOAD_PATH,
+    SETTINGS, settings, LOCK_TEST_PATH, presence, FLAGS, outcome, counts, drew, leftOut, passSummary, setupProblem,
     windowUrl, samplesUrl, roundPlan, shouldRun, roundSettled, batchBody, authInit };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.PathBrainLab = api;

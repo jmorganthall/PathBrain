@@ -156,15 +156,41 @@ from, ideally a wired desktop, used for nothing else. Every 5 seconds the servic
 PathBrain `GET /api/lab/window` (same address and token as uploading); PathBrain's dashboard
 shows that check-in. In each run PathBrain finishes its own loads first, then gives this
 computer a turn with the same profile still applied. If this computer has had no keyboard or
-mouse input for 5 minutes, it opens an unfocused window, loads each lab site twice, closes the
-window and posts the records with the run's id to `POST /api/lab/samples`. A round
+mouse input for 5 minutes, it opens a tab group named PathBrain in the browser window already open, loads each
+lab site there, closes it and posts the records with the run's id to `POST /api/lab/samples`. A round
 PathBrain didn't answer for is kept and sent again. Lab records never go into the field outbox.
-**Test it now** on the options page loads up to five sites and shows their timings, without
-PathBrain. A load is dropped if its page was hidden at any point or the
-screen was drawing less often than every 50 ms. **Test while locked** checks that this computer can still
+**Test it now** on the options page loads each site PathBrain tests once and shows their timings,
+without starting anything in PathBrain. PathBrain's list is on its dashboard's Test PC card; a site must also be on this
+extension's list to be timed. When a site passes through another page first (a redirect or a
+bot check), only the final page is timed.
+
+Every load is sent with what was wrong with it, if anything: the network dropped, the page never
+arrived, the computer slept, a bot check, a site error (4xx or 5xx), a sign-in page, not finished in time (25 seconds), the
+page was hidden, the screen drew less often than every 50 ms, a missing first or largest paint, or
+the processor at least 60% busy. PathBrain keeps those loads, leaves them out of the results and
+counts them by profile. A load that is only slow is a result and counts.
+
+**Test while locked** (also a button on PathBrain's Devices page) checks that this computer can still
 measure with its screen locked and its display off. `start-lab-browser.cmd` starts the separate profile, in Edge
 (or Chrome: `start-lab-browser.cmd chrome`). Setup steps and the occlusion flags Windows needs are in
 `docs/plan-loaded-ab.md`.
+
+### The test tab
+
+`lib/testtab.js` opens one muted background tab in a tab group named **PathBrain**, in the browser window
+last used, and never switches the tab being looked at. With no window open there is nowhere to put
+it, so it opens one, not focused, and closes it afterwards.
+
+A background tab isn't drawn, so on its own it records no FCP or LCP. The browser's inspect tools
+(the `debugger` permission) tell this one tab to act as if it were in front, give it a fixed
+1280 by 800 page, and take a tiny picture of each frame, which is thrown away. Without the
+pictures the browser stops drawing part-way through a heavy page and LCP comes out wrong. While
+the tools are attached, the browser shows a bar saying PathBrain is debugging it. The extension uses them on its own
+test tab only.
+
+Closing the tab or the group, or pressing **Cancel** on the bar, ends the round and drops it.
+PathBrain gets a fresh round in the next run. Loads carry `way: "tab"`, and PathBrain never pairs them
+with loads from before 0.8.0, which came from a window of their own.
 
 ### Run now
 
@@ -178,9 +204,10 @@ only joined goes on. The icon and the popup show how many rounds have been colle
 ### Force test now
 
 On PathBrain's Devices page, **Force test now** starts one round here at once, even while you are
-using this computer. The page asks you to confirm first. A window opens in front, loads each lab
-site twice and closes. Typing, clicking or scrolling in it, or covering it, spoils that page and it
-isn't counted. To stop it, close the window, press **Stop** in the toolbar popup, or press Stop in
+using this computer. The page asks you to confirm first. A tab group named PathBrain opens
+behind the tab in use, loads each lab site and closes. Typing, clicking or scrolling in that tab
+spoils the page, and so does a very busy PC; such pages aren't counted. To stop it, close the group, press Cancel
+on the browser's debugging bar, press **Stop** in the toolbar popup, or press Stop in
 PathBrain. It measures the firewall settings as they are and never changes them. PathBrain keeps
 the results apart from the idle ones.
 

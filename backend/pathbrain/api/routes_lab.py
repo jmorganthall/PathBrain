@@ -11,10 +11,10 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
-from .. import coordinator, desktop, duel, extension_package, field_ingest, forced_test, job_queue, lab, lab_arrivals, lab_loads, pc_keys, pc_rank, run_now
+from .. import coordinator, desktop, duel, extension_package, field_ingest, forced_test, job_queue, lab, lab_arrivals, lab_loads, lock_test, pc_keys, pc_rank, run_now
 from ..config_store import get_config
 from ..database import get_session
-from ..domain.devices import ForcedTest, MachineReport
+from ..domain.devices import ForcedTest, LockTest, MachineReport
 from ..domain.lab import (ConnectAsk, Connected, ExtensionFiles, HeadToHead, LabArrivals, LabBatch, LabLoads, LabRule, LabRunNow, LabStatus, LabStored,
                           LabSummary, LabWindow, Matchups, SelfUpdate)
 from .routes_field import _token_ok
@@ -31,21 +31,23 @@ def lab_window(device: str | None = Query(default=None, max_length=64),
                idle: str | None = Query(default=None, max_length=16),
                version: str | None = Query(default=None, max_length=32),
                clock: datetime | None = None, measuring: int | None = None,
-               can_force: bool = False, can_report: bool = False,
-               updates: SelfUpdate | None = None, page: int = Query(default=0, ge=0, le=1000),
+               can_force: bool = False, can_report: bool = False, can_lock_test: bool = False,
+               locked_ok: bool | None = None, updates: SelfUpdate | None = None, page: int = Query(default=0, ge=0, le=1000),
                pages: int = Query(default=0, ge=0, le=1000),
                session: Session = Depends(get_session)) -> LabWindow:
     """Is it the desktop's turn to measure? Asked by the extension every 30 seconds, and once
     more with ``measuring`` as it starts a round. Each ask is also its check-in."""
     device = device or None  # an empty name is no name, as in the uploads
     desktop.check_in(device=device, idle=idle, measuring=measuring, version=version, clock=clock,
-                     can_force=can_force, page=page, pages=pages, updates=updates)
+                     can_force=can_force, can_lock_test=can_lock_test, locked_ok=locked_ok, page=page, pages=pages,
+                     updates=updates)
     config = get_config(session)
     pc_rank.ranks(session)  # the first ask after a restart loads the PCs' scores
     window = lab.current_window(session, config, device=device)
     window.report_due = not window.open and pc_rank.due(device, idle, can_report, lab.lab_config(config))
     if not window.open and _quiet(config):
-        window.extension_update = extension_package.newer_than(version)
+        window.lock_test = lock_test.take(device)
+        window.extension_update = None if window.lock_test else extension_package.newer_than(version)
     if idle == "run_now":
         run_now.asked()
         window.run_now = run_now.phase()
@@ -64,6 +66,13 @@ def _quiet(config: dict) -> bool:
         return False
     left = run_now.minutes_to_nightly(config, datetime.now(timezone.utc))
     return left is None or left > UPDATE_MARGIN_MINUTES
+
+
+@router.post("/lab/lock-test", dependencies=[Depends(_token_ok)], response_class=Response, status_code=204)
+def lab_lock_test(test: LockTest) -> Response:
+    """What Test while locked has found so far on this PC."""
+    lock_test.report(test)
+    return Response(status_code=204)
 
 
 @router.api_route("/lab/extension/files", methods=["GET"], dependencies=[Depends(_token_ok)], response_model=ExtensionFiles)
@@ -120,7 +129,7 @@ def lab_run_now_stop() -> LabRunNow:
 
 @router.post("/lab/force/stop", dependencies=[Depends(_token_ok)], response_model=ForcedTest | None)
 def lab_force_stop() -> ForcedTest | None:
-    """Stop the forced test, pressed on the PC itself (or its test window was closed)."""
+    """Stop the forced test, pressed on the PC itself (or its test tab was closed)."""
     return forced_test.stop("Stopped on the PC.")
 
 
@@ -162,7 +171,7 @@ def lab_samples(batch: LabBatch, session: Session = Depends(get_session)) -> Lab
     cfg = lab.lab_config(get_config(session))
     turn = desktop.turn()
     each = turn.loads_per_site if turn is not None and turn.loads_per_site else cfg.loads_per_site
-    desktop.round_stored(batch.window_id, stored.stored, len(cfg.sites) * each,
+    desktop.round_stored(batch.window_id, sum(not r.flags for r in batch.records), len(cfg.sites) * each,
                          batch.device)
     return stored
 

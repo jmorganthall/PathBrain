@@ -38,7 +38,8 @@
     }
     $("upstate").textContent = parts.join(" ");
     $("count").textContent = `${records.length} record${records.length === 1 ? "" : "s"} stored (newest ${R.MAX_RECORDS} kept).`;
-    const { lab, lab_status, lab_lock_test } = await chrome.storage.local.get({ lab: null, lab_status: null, lab_lock_test: null });
+    const { lab, lab_status, lab_lock_test, lab_sites } = await chrome.storage.local.get({ lab: null, lab_status: null, lab_lock_test: null, lab_sites: null });
+    renderLabSites(sites, lab_sites);
     $("connected").textContent = on ? `Connected to ${upload.server}${lab && lab.device ? ` as ${lab.device}` : ""}.` : "Not connected.";
     $("connect").textContent = on ? "Rename or reconnect" : "Connect";
     $("stop").hidden = !on;
@@ -49,6 +50,24 @@
     if (lab_status && lab_status.at) labParts.push(`Last ${new Date(lab_status.at).toLocaleString()}: ${lab_status.message}`);
     $("labstate").textContent = labParts.join(" ");
     $("lockstate").textContent = lab_lock_test ? [`Lock test, ${new Date(lab_lock_test.at).toLocaleString()}`].concat(lab_lock_test.lines).join("\n") : "";
+  }
+
+  /** The sites PathBrain tests that this browser can't time yet, because they aren't listed. */
+  let missing = [];
+  function renderLabSites(sites, labSites) {
+    missing = (labSites || []).filter((s) => !R.isAllowed(s, sites));
+    $("labsites").textContent = !labSites ? "" : `PathBrain tests ${labSites.join(", ")}.`
+      + (missing.length ? ` Not on the list above, so not timed: ${missing.join(", ")}.` : "");
+    $("addlabsites").hidden = !missing.length;
+  }
+
+  async function addLabSites() {
+    const add = missing.slice();
+    // Inside the click, so Edge can prompt for them.
+    if (!(await chrome.permissions.request({ origins: R.matchPatterns(add) }))) { say("Not added: access wasn't allowed."); return; }
+    const { sites } = await chrome.storage.local.get({ sites: [] });
+    await chrome.storage.local.set({ sites: Array.from(new Set(sites.concat(add))).sort() });
+    say(`Added ${add.join(", ")}.`);
   }
 
   const STEPS = {
@@ -130,12 +149,13 @@
     if (!$("server").value && U.normalizeServer(server)) $("server").value = U.normalizeServer(server);
   }).catch(() => { /* not a downloaded copy */ });
 
+  $("addlabsites").addEventListener("click", addLabSites);
   $("labon").addEventListener("change", saveLab);
   $("connect").addEventListener("click", connect);
   $("upbutton").addEventListener("click", updateStep);
   $("labcheck").addEventListener("click", () => {
     chrome.runtime.sendMessage({ type: "pb-lab-check" });
-    say("A window opens, loads up to five of your sites once, and closes. Leave it uncovered.");
+    say("A tab group named PathBrain opens, loads each test site once, and closes. Your own tab stays in front.");
   });
   $("locktest").addEventListener("click", () => chrome.runtime.sendMessage({ type: "pb-lock-test" }));
   $("add").addEventListener("submit", (e) => {

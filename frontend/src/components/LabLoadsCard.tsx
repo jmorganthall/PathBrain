@@ -98,6 +98,8 @@ export default function LabLoadsCard({ version }: { version: string }) {
   const total = rows.reduce((n, r) => n + r.loads.length, 0);
   const odd = rows.reduce((n, r) => n + r.outliers, 0);
   const unit = data?.unit ?? "ms";
+  // Nothing to compare until something was left out
+  const profiles = (data?.profiles ?? []).some((p) => p.left_out.length) ? (data?.profiles ?? []) : [];
 
   return (
     <FoldCard
@@ -135,6 +137,40 @@ export default function LabLoadsCard({ version }: { version: string }) {
           )}
         </Stack>
         {error && <Alert severity="error">{error}</Alert>}
+        {profiles.length > 0 && (
+          <Box>
+            <Typography variant="subtitle2">Loads that didn&apos;t count, by profile</Typography>
+            <Typography variant="body2" color="text.secondary">
+              Kept, but left out of every result together with the matching load of the profile it was raced against. A
+              profile that fails more often than the others may be causing it.
+            </Typography>
+            <TableContainer>
+              <Table size="small">
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Profile</TableCell>
+                    <TableCell align="right">Didn&apos;t count</TableCell>
+                    <TableCell>Why</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {profiles.map((p) => {
+                    const out = p.left_out.reduce((n, x) => n + x.loads, 0);
+                    return (
+                      <TableRow key={p.fingerprint}>
+                        <TableCell sx={{ whiteSpace: "nowrap" }}>{p.name}</TableCell>
+                        <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+                          {out} of {p.loads} ({((100 * out) / p.loads).toFixed(1)}%)
+                        </TableCell>
+                        <TableCell>{p.left_out.map((x) => `${x.loads}: ${x.reason}`).join("; ") || "—"}</TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          </Box>
+        )}
         {sites.map((site) => {
           const here = visible.filter((r) => r.site === site);
           const max = Math.max(0, ...here.map((r) => r.slowest ?? 0));

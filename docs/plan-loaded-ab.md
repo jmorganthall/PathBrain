@@ -23,7 +23,7 @@ PathBrain switches settings and keeps the books. A wired desktop does the measur
    every 30 seconds. PathBrain opens the window once the NAS has finished its own loads, and
    holds the run until the desktop's round is in (`desktop.give_turn`), so the two never load
    pages at once and a short run is never cut off. When a window is open and the desktop has been idle 5 minutes, it opens a
-   window of its own, loads the lab sites twice each, and posts the timings
+   background tab in a tab group named PathBrain (`extension/lib/testtab.js`), loads the lab sites twice each, and posts the timings
    (`POST /api/lab/samples`). Real pages, real Chrome, a fast machine, wired.
 3. **The load.** While a run measures, the NAS runs a fixed household mix
    (`background_load.py`, off by default): a 25 Mbps paced stream, a 50 MB full-speed
@@ -93,12 +93,12 @@ profile timeline.
    `--disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows`.
    Without those, the browser marks a covered window, and every window once the screen is
    locked or the display is off, as hidden, and a hidden page never paints. The extension
-   drops any lab load that was hidden at any point, or that was drawn less often than every
+   flags any lab load that was hidden at any point, or that was drawn less often than every
    50 ms: with the display off, Windows can leave the browser drawing on a slower timer.
 3. First time only: on the Extensions page (`edge://extensions`), turn on Developer mode, choose Load
    unpacked and pick the folder. A script can't be relied on for this step. In the
    page that opens press Connect, then press Test it now in the extension's Settings.
-   Then press Test while locked, lock the PC and leave it for 4 minutes. It loads the sites
+   Then press Test while locked, lock the PC and leave it for 6 minutes. It loads the sites
    just after the lock and again later, normally with the display off, without touching
    PathBrain or the firewall. Both lines should show all pages timed, about 17 ms a frame at 60 Hz, and paint
    times close to Test it now's.

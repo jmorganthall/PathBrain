@@ -18,7 +18,8 @@ Off by default (``config["lab"]["enabled"]``). Nothing here touches the firewall
 """
 from __future__ import annotations
 
-from collections import defaultdict
+import functools
+from collections import Counter, defaultdict
 from collections.abc import Collection, Mapping
 from datetime import datetime, timedelta, timezone
 from itertools import combinations
@@ -30,6 +31,7 @@ from sqlalchemy.orm import Session
 from . import desktop, pc_links
 from .background_load import condition_of
 from .domain.lab import (
+    FLAG_WORDS,
     PAIR_GAP_MINUTES,
     LAB_METRICS,
     PAINTS,
@@ -79,6 +81,8 @@ def current_window(session: Session, config: dict, *, device: str | None = None,
     cfg = lab_config(config)
     if not cfg.enabled:
         return LabWindow(open=False, reason="lab_off")
+    # Closed or open, the desktop learns which sites this lab tests, so its own test uses them.
+    closed = functools.partial(LabWindow, open=False, sites=list(cfg.sites), settings=cfg.pages)
     now = now or datetime.now(timezone.utc)
     row = session.execute(
         select(Run, effective_fingerprint().label("fp")).where(Run.status == RunStatus.RUNNING)
@@ -86,19 +90,19 @@ def current_window(session: Session, config: dict, *, device: str | None = None,
     ).first()
     run, fp = (row[0], row[1]) if row is not None else (None, None)
     if run is None or run.started_at is None:
-        return LabWindow(open=False, reason="no_run")
+        return closed(reason="no_run")
     if desktop.turn_run_id() != run.id:
-        return LabWindow(open=False, reason="nas_measuring")
+        return closed(reason="nas_measuring")
     turn = desktop.turn()
     if turn is None or turn.device != device:
-        return LabWindow(open=False, reason="another_device")
+        return closed(reason="another_device")
     if now - as_utc(run.started_at) > timedelta(minutes=cfg.max_window_minutes):
-        return LabWindow(open=False, reason="run_too_old")
+        return closed(reason="run_too_old")
     if not fp:
-        return LabWindow(open=False, reason="profile_unknown")
+        return closed(reason="profile_unknown")
     return LabWindow(open=True, window_id=run.id, fingerprint=fp,
                      sites=list(cfg.sites), loads_per_site=turn.loads_per_site or cfg.loads_per_site,
-                     reason="run_in_progress", forced=turn.forced)
+                     reason="run_in_progress", forced=turn.forced, settings=cfg.pages)
 
 
 def store_batch(session: Session, batch: LabBatch) -> LabStored:
@@ -128,8 +132,8 @@ def _parse(ts: str) -> datetime | None:
 def why_not_counted(rec: LabRecord, run: Run, fingerprint: str | None) -> str | None:
     """Why this page load is left out of every result, in words, or None when it counts. The
     one rule every lab reading applies: the run completed under a known profile, the load was
-    recorded inside it, and the page was visible while it painted. Being slow is never a
-    reason: a slow load is a result."""
+    recorded inside it, the page was visible while it painted, and the extension flagged
+    nothing else wrong (`FLAG_WORDS`). Being slow is never a reason: a slow load is a result."""
     if run.status == RunStatus.FORCED:
         return "a forced test or quick check: not used to pick a winner"
     if run.status != RunStatus.COMPLETE or not fingerprint:
@@ -139,7 +143,9 @@ def why_not_counted(rec: LabRecord, run: Run, fingerprint: str | None) -> str | 
     if at is None or start is None or end is None or not (start <= at <= end):
         return "recorded outside its test"
     if rec.hidden_before_paint:
-        return "the page was hidden while it drew"
+        return FLAG_WORDS["hidden"]
+    if rec.flags:
+        return FLAG_WORDS[rec.flags[0]]  # the extension puts the root cause first
     return None
 
 
@@ -204,6 +210,29 @@ def _site_of(host: str, sites: list[str]) -> str:
     return next((s for s in sites if host == s or host.endswith("." + s)), host)
 
 
+def _with_loads(w: WindowReading, passes: dict[str, dict[str, dict[int, float]]]) -> WindowReading:
+    """The window judged on ``passes`` alone: its medians and slowest loads come from them."""
+    return w.model_copy(update={
+        "passes": passes,
+        "sites": {site: {m: median(v.values()) for m, v in by_metric.items() if v}
+                  for site, by_metric in passes.items() if any(by_metric.values())},
+        "slowest": {site: {slow: max(by_metric[m].values()) for m, slow in zip(PAINTS, SLOW_PAINTS)
+                           if m in by_metric and len(by_metric[m]) > 1}
+                    for site, by_metric in passes.items()}})
+
+
+def _matched(x: WindowReading, y: WindowReading) -> tuple[WindowReading, WindowReading]:
+    """Two windows cut to the loads both have: a load left out of one takes its match, the
+    same visit to the same site, out of the other. So neither side is judged on more loads."""
+    def cut(w: WindowReading, other: WindowReading) -> WindowReading:
+        kept = {site: {m: {n: v for n, v in loads.items() if n in other.passes[site][m]}
+                       for m, loads in by_metric.items() if m in other.passes[site]}
+                for site, by_metric in w.passes.items() if site in other.passes}
+        return _with_loads(w, kept)
+
+    return cut(x, y), cut(y, x)
+
+
 def window_readings(session: Session, fingerprints: set[str] | None, *, days: int = 7,
                     now: datetime | None = None) -> list[WindowReading]:
     """Each completed run's per-site medians, oldest first. Only loads that count
@@ -218,33 +247,33 @@ def window_readings(session: Session, fingerprints: set[str] | None, *, days: in
         select(LabSample, Run, effective_fingerprint().label("fp"))
         .join(Run, LabSample.run_id == Run.id)
         .where(Run.status == RunStatus.COMPLETE, LabSample.received_at >= since)
+        .order_by(LabSample.id)
     ).all()
     runs: dict[int, tuple[Run, str, LabSample]] = {}
-    values: dict[int, dict[str, dict[str, list[float]]]] = defaultdict(
-        lambda: defaultdict(lambda: defaultdict(list)))
+    values: dict[int, dict[str, dict[str, dict[int, float]]]] = defaultdict(
+        lambda: defaultdict(lambda: defaultdict(dict)))
+    place: Counter[tuple[int, str]] = Counter()
     for sample, run, fp in rows:
         if not fp or (fingerprints is not None and fp not in fingerprints):
             continue
         rec = sample.record
+        site = _site_of(rec.host, sites)
+        nth = place[(run.id, site)]
+        place[(run.id, site)] += 1  # a load that doesn't count still takes its place
         if why_not_counted(rec, run, fp):
             continue
         runs[run.id] = (run, fp, sample)
         for m, read in _FROM_RECORD.items():
             v = read(rec)
             if v is not None:
-                values[run.id][_site_of(rec.host, sites)][m].append(float(v))
+                values[run.id][site][m][nth] = float(v)
     out: list[WindowReading] = []
     for run_id, (run, fp, sample) in runs.items():
         probe = [ms for _t, ms in run.background_load.probe_ms] if run.background_load else []
-        out.append(WindowReading(
+        out.append(_with_loads(WindowReading(
             window_id=run_id, fingerprint=fp, condition=condition_of(run.background_load),
-            started_at=as_utc(run.started_at), device=sample.device, link=sample.link,
-            sites={site: {m: median(v) for m, v in by_metric.items()}
-                   for site, by_metric in values[run_id].items()},
-            slowest={site: {slow: max(by_metric[m]) for m, slow in zip(PAINTS, SLOW_PAINTS)
-                            if m in by_metric and len(by_metric[m]) > 1}
-                     for site, by_metric in values[run_id].items()},
-            latency_under_load=median(probe) if probe else None))
+            started_at=as_utc(run.started_at), device=sample.device, link=sample.link, way=sample.record.way,
+            latency_under_load=median(probe) if probe else None), values[run_id]))
     return sorted(out, key=lambda w: w.started_at)
 
 
@@ -307,8 +336,8 @@ def _pair_up(readings: list[WindowReading], a: str, b: str) -> list[tuple[Window
     pairs: list[tuple[WindowReading, WindowReading]] = []
     i = 0
     while i < len(mine) - 1:
-        x, y = mine[i], mine[i + 1]
-        if (x.fingerprint != y.fingerprint and (x.device, x.link) == (y.device, y.link) and set(x.sites) & set(y.sites)
+        x, y = _matched(mine[i], mine[i + 1])
+        if (x.fingerprint != y.fingerprint and (x.device, x.link, x.way) == (y.device, y.link, y.way) and set(x.sites) & set(y.sites)
                 and y.started_at - x.started_at <= timedelta(minutes=PAIR_GAP_MINUTES)):
             pairs.append((x, y) if x.fingerprint == a else (y, x))
             i += 2

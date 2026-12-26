@@ -3,11 +3,12 @@
  * the keeper of the content-script registration: the recorder runs only on allow-listed
  * hosts the user has granted.
  */
-importScripts("lib/record.js", "lib/upload.js", "lib/lab.js", "lib/machine.js", "lib/update.js", "lib/connect.js");
+importScripts("lib/record.js", "lib/upload.js", "lib/lab.js", "lib/machine.js", "lib/testtab.js", "lib/update.js", "lib/connect.js");
 const R = globalThis.PathBrainRecord;
 const U = globalThis.PathBrainUpload;
 const L = globalThis.PathBrainLab;
 const M = globalThis.PathBrainMachine;
+const T = globalThis.PathBrainTestTab;
 const V = globalThis.PathBrainUpdate;
 const C = globalThis.PathBrainConnect;
 const SCRIPT_ID = "pathbrain-recorder";
@@ -147,79 +148,116 @@ const LAB_ALARM = "pathbrain-lab";
 let labTabId = null;
 let labRecords = null;
 let labBusy = false;
-let labDropped = 0; // page loads of the last round that were hidden or drawn too slowly
-let labStop = false; // set when Run now or a forced test ends mid-round: the round closes its window and is dropped
+let labLeftOut = ""; // what the last round had to leave out, in words
+let wentOffline = false;
+self.addEventListener("offline", () => { wentOffline = true; });
+
+/** Processor time so far over all cores, in ticks: [busy, all]. */
+async function cpuTicks() {
+  const { processors } = await chrome.system.cpu.getInfo();
+  return processors.reduce(([b, t], { usage: u }) => [b + u.total - u.idle, t + u.total], [0, 0]);
+}
+let labStop = null; // why a round must end now, in words: it closes its tab and is dropped
 let labForced = false; // this round is a Force test now
 let endNavigation = null; // stops waiting for the page being loaded
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** PathBrain's numbers for loading pages, or the built-in ones until it has sent some. */
+async function settings() {
+  const { lab_settings } = await chrome.storage.local.get({ lab_settings: null });
+  return L.settings(lab_settings);
+}
+
+/** Keep the computer from sleeping; the display may still turn off. Counted, so a round inside the
+ *  lock test doesn't let go for both. */
+let awake = 0;
+function keepAwake(on) {
+  awake += on ? 1 : -1;
+  if (awake) chrome.power.requestKeepAwake("system");
+  else chrome.power.releaseKeepAwake();
+}
+
 async function setLabStatus(message) {
   await chrome.storage.local.set({ lab_status: { at: new Date().toISOString(), message } });
 }
 
-/** Navigate the lab tab and resolve when it finishes loading (or after ``timeoutMs``). */
+/** Navigate the lab tab; resolves true when it finishes loading, false after ``timeoutMs``. */
 function navigate(tabId, url, timeoutMs) {
   return new Promise((resolve) => {
     let timer = null;
-    function done() {
+    function done(ok) {
       clearTimeout(timer);
       chrome.tabs.onUpdated.removeListener(onUpdated);
-      resolve();
+      resolve(ok);
     }
     function onUpdated(id, info) {
-      if (id === tabId && info.status === "complete") done();
+      if (id === tabId && info.status === "complete") done(true);
     }
-    timer = setTimeout(done, timeoutMs);
-    endNavigation = done;
+    timer = setTimeout(() => done(false), timeoutMs);
+    endNavigation = () => done(false);
     chrome.tabs.onUpdated.addListener(onUpdated);
-    chrome.tabs.update(tabId, { url }).catch(done);
+    chrome.tabs.update(tabId, { url }).catch(() => done(false));
   });
 }
 
-async function runRound(urls, { forced = false, onPage = () => {}, onLoads = null } = {}) {
+/** Load every url in turn; resolves to one ``L.outcome`` per url, bad loads included. ``inspect``
+ *  false, for the lock test, leaves out the developer tools that keep the tab drawn. */
+async function runRound(urls, { onPage = () => {}, onLoads = null, inspect = true } = {}) {
+  const S = await settings();
+  const out = [];
   labRecords = [];
-  // A normal, unfocused window: a minimized or hidden tab never paints, so it would
-  // record no FCP/LCP. It closes again when the round ends. A forced round opens in front,
-  // since someone is using this computer and another window would cover it.
-  const win = await chrome.windows.create({ url: "about:blank", focused: forced, state: "normal",
-    width: 1280, height: 900 });
-  labTabId = win.tabs[0].id;
-  await chrome.storage.local.set({ lab_window_open: win.id });
-  let told = 0;
+  let slept = false;
+  let beat = Date.now();
+  const pulse = setInterval(() => { slept = slept || Date.now() - beat > S.sleep_gap_ms; beat = Date.now(); }, 1000);
+  keepAwake(true);
   try {
+    labTabId = await T.open(chrome, (id) => chrome.storage.session.set({ lab_tab_open: id }),
+      { inspect, view: { width: S.view_width, height: S.view_height } });
     await sleep(500);
     for (const [i, url] of urls.entries()) {
-      if (labStop) throw new Error("stopped");
+      if (labStop) throw new Error(labStop);
       onPage(i + 1);
-      await navigate(labTabId, url, L.PAGE_TIMEOUT_MS);
-      await sleep(L.SETTLE_MS);
-      // No answer (the site isn't on the list, or it moved elsewhere) means no record either.
-      try { await chrome.tabs.sendMessage(labTabId, { type: "pb-frames" }); } catch (_e) { /* no recorder there */ }
-      if (labStop) throw new Error("stopped");
-      await navigate(labTabId, "about:blank", 5000); // leaving the page sends its record
+      labRecords = [];
+      wentOffline = !navigator.onLine;
+      slept = false;
+      const at = Date.now();
+      const before = await cpuTicks();
+      const loaded = await navigate(labTabId, url, S.page_timeout_ms);
+      await sleep(S.settle_ms);
+      const after = await cpuTicks();
+      let page = null;
+      try { page = await chrome.tabs.sendMessage(labTabId, { type: "pb-frames" }); } catch (_e) { /* an error page, or off the list */ }
+      if (labStop) throw new Error(labStop);
+      await navigate(labTabId, "about:blank", S.leave_page_ms); // leaving the page sends its record
       await sleep(300);
+      out.push(L.outcome({ site: new URL(url).hostname, at, loaded, page: page || null, sent: labRecords,
+        slept: slept || Date.now() - beat > S.sleep_gap_ms, offline: wentOffline || !navigator.onLine,
+        cpu: (100 * (after[0] - before[0])) / Math.max(1, after[1] - before[1]) }, S));
       // Between two pages, with a blank one open, and finished before the next page starts.
-      if (onLoads && labRecords.length > told) { await onLoads(labRecords.slice(told)); told = labRecords.length; }
+      if (onLoads) await onLoads(out.slice(-1));
     }
-    return labRecords.slice();
+    return out;
   } finally {
+    clearInterval(pulse);
+    keepAwake(false);
     labTabId = null;
     labRecords = null;
-    await closeLabWindow();
+    await closeLabTab();
   }
 }
 
-/** Close the lab's window, including one left open by a worker Chrome stopped mid-round. */
-async function closeLabWindow() {
-  const { lab_window_open } = await chrome.storage.local.get({ lab_window_open: null });
-  if (lab_window_open === null) return;
-  try { await chrome.windows.remove(lab_window_open); } catch (_e) { /* already closed */ }
-  await chrome.storage.local.set({ lab_window_open: null });
+/** Close the test tab, including one left open by a worker Chrome stopped mid-round. Kept in
+ *  session storage: after a browser restart the same id could be somebody else's tab. */
+async function closeLabTab() {
+  const { lab_tab_open } = await chrome.storage.session.get({ lab_tab_open: null });
+  if (lab_tab_open === null) return;
+  await T.close(chrome, lab_tab_open);
+  await chrome.storage.session.set({ lab_tab_open: null });
 }
 
 async function askForWindow(origin, token, info) {
-  const about = { version: chrome.runtime.getManifest().version, can_force: true, can_report: true, clock: new Date().toISOString() };
+  const about = { version: chrome.runtime.getManifest().version, can_force: true, can_report: true, can_lock_test: true, clock: new Date().toISOString() };
   return fetch(L.windowUrl(origin, Object.assign(about, info)),
     Object.assign(L.authInit(token, "GET"), { signal: AbortSignal.timeout(U.UPLOAD_TIMEOUT_MS) }));
 }
@@ -233,11 +271,11 @@ async function sendRound(origin, token) {
     status = (await fetch(L.samplesUrl(origin), Object.assign(L.authInit(token, "POST", lab_pending),
       { signal: AbortSignal.timeout(U.UPLOAD_TIMEOUT_MS) }))).status;
   } catch (_e) { /* no answer */ }
-  const n = lab_pending.records.length;
+  const n = lab_pending.records.filter((r) => !(r.flags || []).length).length;
   if (L.roundSettled(status)) await chrome.storage.local.set({ lab_pending: null });
   if (status === 200) await patchRun((run) => ({ rounds: run.rounds + 1, pages: run.pages + n }));
   await setLabStatus(status === 200
-    ? `Measured ${n} page load(s) for test window ${lab_pending.window_id}.` + (labDropped ? ` ${labDropped} dropped: hidden, used, or the screen was drawing too slowly.` : "")
+    ? `Measured ${n} page load(s) for test window ${lab_pending.window_id}.` + (labLeftOut && ` ${labLeftOut}`)
     : L.roundSettled(status)
       ? `PathBrain refused the round for window ${lab_pending.window_id} (${status}).`
       : `Couldn't send ${n} page load(s) for window ${lab_pending.window_id}; will try again.`);
@@ -254,12 +292,18 @@ function setForced(fields) {
   });
 }
 
-/** Stop the forced round here: close its window at once. ``tell``: PathBrain doesn't know yet. */
-async function stopForced(tell) {
-  if (!labForced || labStop) return;
-  labStop = true;
+/** End the round under way at once and drop it. ``why`` is what the options page and popup say. */
+async function stopRound(why) {
+  if (labStop) return;
+  labStop = why;
   if (endNavigation) endNavigation();
-  await closeLabWindow();
+  await closeLabTab();
+}
+
+/** Stop the forced round here. ``tell``: PathBrain doesn't know yet. */
+async function stopForced(tell, why = "Stopped.") {
+  if (!labForced || labStop) return;
+  await stopRound(why);
   if (tell) await postLab(L.FORCE_STOP_PATH);
 }
 
@@ -274,11 +318,12 @@ async function forcedRound(origin, token, info, window, onLoads) {
       if (now && labForced && !(now.open && now.window_id === window.window_id)) await stopForced(false);
     } catch (_e) { /* no answer: carry on, the round ends by itself */ }
   };
+  const S = await settings();
   labForced = true;
   await setForced({ on: true, page: 0, pages: urls.length });
-  const timer = setInterval(say, L.FORCED_ASK_MS);
+  const timer = setInterval(say, S.forced_ask_ms);
   try {
-    return await runRound(urls, { forced: true, onLoads, onPage: (n) => { page = n; setForced({ page: n }); } });
+    return await runRound(urls, { onLoads, onPage: (n) => { page = n; setForced({ page: n }); } });
   } finally {
     clearInterval(timer);
     labForced = false;
@@ -286,8 +331,19 @@ async function forcedRound(origin, token, info, window, onLoads) {
   }
 }
 
-// Closing the test window is a Stop too. (Our own close clears ``labTabId`` first.)
-chrome.tabs.onRemoved.addListener((id) => { if (labTabId !== null && id === labTabId) stopForced(true); });
+// Somebody closed the test tab or its group, or pressed Cancel on the browser's debugging bar:
+// that is a Stop too. (Our own close clears ``labTabId`` first.)
+function lostTab(tabId, why) {
+  if (labTabId === null || tabId !== labTabId) return;
+  if (labForced) stopForced(true, why);
+  else stopRound(why);
+}
+chrome.tabs.onRemoved.addListener((id) => lostTab(id, "Stopped: the test tab was closed."));
+T.keepDrawing(chrome);
+chrome.debugger.onDetach.addListener(({ tabId }, reason) => {
+  if (reason === "canceled_by_user") lostTab(tabId, "Stopped: Cancel was pressed on the browser's debugging bar.");
+  else if (reason !== "target_closed") lostTab(tabId, "Stopped: the browser's inspect tools were taken away from the test tab.");
+});
 
 // ── Run now: measure while its owner is away (popup.html) ───────────────────────────────
 
@@ -333,7 +389,6 @@ async function startRunNow() {
   if (lab_run.on) return;
   const answer = await postRunNow("");
   const on = answer.state !== "refused";
-  labStop = false;
   await serial(async () => {
     await chrome.storage.local.set({ lab_run: Object.assign({}, NOT_RUNNING, { on, message: answer.message }) });
     await chrome.action.setBadgeText({ text: on ? "0" : "" });
@@ -345,7 +400,7 @@ async function startRunNow() {
 async function endRunNow(why, tell) {
   const { lab_run } = await chrome.storage.local.get({ lab_run: NOT_RUNNING });
   if (!lab_run.on) return;
-  if (labBusy) labStop = true;
+  if (labBusy) await stopRound(why);
   await patchRun({ on: false, message: why });
   if (!tell) return;
   const answer = await postRunNow("/stop");
@@ -365,72 +420,112 @@ async function checkPresence(idleState) {
   return where === "away" || where === "leaving";
 }
 
-/** Load up to five of the listed sites once; resolves to ``L.passSummary``'s line. */
-async function testPass() {
-  const { sites } = await chrome.storage.local.get({ sites: [] });
-  const urls = L.roundPlan(await granted(sites), 1).slice(0, 5);
-  return L.passSummary(urls.length, await runRound(urls));
+/** Load the sites PathBrain tests (until it has said which, the first five listed) once. */
+async function testPass(inspect = true) {
+  const { sites, lab_sites } = await chrome.storage.local.get({ sites: [], lab_sites: null });
+  const urls = L.roundPlan(lab_sites || (await granted(sites)).slice(0, 5), 1);
+  return runRound(urls, { inspect });
 }
 
 /** The options page's "Test it now": load the listed sites once and show the timings here. */
 async function labCheck() {
   if (labBusy) { await setLabStatus("A round is already running."); return; }
   labBusy = true;
+  labStop = null;
   try {
     await setLabStatus("Testing…");
-    await setLabStatus(`Test: ${await testPass()}`);
-  } catch (_e) {
-    await setLabStatus("The test failed part-way.");
+    await setLabStatus(`Test: ${L.passSummary(await testPass())}`);
+  } catch (e) {
+    await setLabStatus(`The test failed part-way. ${e.message}`);
   } finally {
     labBusy = false;
   }
 }
 
+/** After loads made with the computer locked all along: remember if this browser drew them. */
+async function noteLocked(got) {
+  const drew = L.drew(got);
+  if (drew !== null) await chrome.storage.local.set({ lab_locked: { version: chrome.runtime.getManifest().version, drew } });
+  return drew;
+}
+
 /** Wait until the computer is locked (or not), up to ``ms``. Asking keeps this worker alive. */
 async function waitForLock(locked, ms) {
   const until = Date.now() + ms;
+  const { away_seconds } = await settings();
   for (;;) {
     // eslint-disable-next-line no-await-in-loop
-    if (((await chrome.idle.queryState(L.AWAY_SECONDS)) === "locked") === locked) return true;
+    if (((await chrome.idle.queryState(away_seconds)) === "locked") === locked) return true;
     if (Date.now() >= until) return false;
     // eslint-disable-next-line no-await-in-loop
     await sleep(Math.min(2000, Math.max(1, until - Date.now())));
   }
 }
 
-/** The options page's "Test while locked": can this computer time pages with its screen
- *  locked, and still once the display has turned off? Touches PathBrain not at all. */
-async function lockTest() {
-  const say = (lines) => chrome.storage.local.set({ lab_lock_test: { at: new Date().toISOString(), lines } });
-  if (labBusy) { await say(["A round is running. Try again when it is done."]); return; }
-  labBusy = true;
-  const lines = [];
+/** Show the lock test's findings here, and on PathBrain's Devices page when it is set up. */
+async function sayLockTest(lines, done) {
+  const at = new Date().toISOString();
+  await chrome.storage.local.set({ lab_lock_test: { at, lines } });
+  const { upload, lab } = await chrome.storage.local.get({ upload: null, lab: null });
+  if (!U.configured(upload)) return;
+  const { device } = L.batchBody(0, lab && lab.device, []);
   try {
-    await say(["Lock this computer now (Windows key + L) and leave it for 4 minutes."]);
-    if (!(await waitForLock(true, L.LOCK_WAIT_MS))) { await say(["This computer wasn't locked within a minute, so nothing was tested."]); return; }
-    const lockedAt = Date.now();
-    for (const [name, after] of [["Just locked", 0], ["Locked for a while", L.LOCK_SECOND_PASS_MS]]) {
-      // eslint-disable-next-line no-await-in-loop
-      let stillLocked = !(await waitForLock(false, lockedAt + after - Date.now()));
-      // eslint-disable-next-line no-await-in-loop
-      const result = stillLocked ? await testPass() : "";
-      // eslint-disable-next-line no-await-in-loop
-      stillLocked = stillLocked && (await chrome.idle.queryState(L.AWAY_SECONDS)) === "locked";
-      lines.push(`${name}: ${stillLocked ? result : "unlocked before this part finished, so it doesn't count."}`);
-      // eslint-disable-next-line no-await-in-loop
-      await say(lines);
-      if (!stillLocked) return;
+    await fetch(U.normalizeServer(upload.server) + L.LOCK_TEST_PATH, Object.assign(
+      L.authInit(upload.token, "POST", { device, at, lines, done }), { signal: AbortSignal.timeout(U.UPLOAD_TIMEOUT_MS) }));
+  } catch (_e) { /* it stays on the options page */ }
+}
+
+/** "Test while locked": can this computer time pages with its screen locked, and still once the
+ *  display has turned off? Two ways: as tests run, and in an ordinary background tab, to show what the
+ *  developer tools add. Nothing it loads counts as a measurement. */
+async function lockTest() {
+  if (labBusy) { await sayLockTest(["A round is running. Try again when it is done."], true); return; }
+  labBusy = true;
+  labStop = null;
+  const lines = [];
+  keepAwake(true); // so a sleeping computer isn't mistaken for a browser that stops drawing
+  try {
+    const S = await settings();
+    await sayLockTest(["Lock this computer now (Windows key + L) and leave it for 6 minutes."], false);
+    if (!(await waitForLock(true, S.lock_wait_ms))) {
+      await sayLockTest([`This computer wasn't locked within ${Math.round(S.lock_wait_ms / 60000)} minutes, so nothing was tested.`], true);
+      return;
     }
-  } catch (_e) {
-    await say(lines.concat(["The test failed part-way."]));
+    const lockedAt = Date.now();
+    for (const [when, after] of [["Just locked", 0], ["Locked for a while", S.lock_second_pass_ms]]) {
+      let stillLocked = !(await waitForLock(false, lockedAt + after - Date.now()));
+      for (const [way, inspect] of [["as tests run", true], ["plain background tab, for comparison", false]]) {
+        if (!stillLocked) break;
+        let got = null;
+        let line = "";
+        try {
+          got = await testPass(inspect);
+          line = L.passSummary(got);
+        } catch (e) {
+          if (labStop) throw e;
+          line = `failed. ${e.message}`; // one way failing says something about that way only
+        }
+        stillLocked = (await chrome.idle.queryState(S.away_seconds)) === "locked";
+        if (!stillLocked) break;
+        const drew = inspect && got ? await noteLocked(got) : null;
+        lines.push(`${when}, ${way}: ${line}` + (drew === null ? "" : drew ? " This browser can measure while the computer is locked."
+          : " This browser can't measure while the computer is locked, so leave it unlocked for tests."));
+        await sayLockTest(lines, false);
+      }
+      if (!stillLocked) { lines.push(`${when}: unlocked before this part finished, so the rest wasn't tested.`); break; }
+    }
+    await sayLockTest(lines, true);
+  } catch (e) {
+    await sayLockTest(lines.concat([`The test failed part-way. ${e.message}`]), true);
   } finally {
+    keepAwake(false);
     labBusy = false;
   }
 }
 
 /** Show PathBrain the page loads just finished. Not kept: the whole round follows at its end. */
 async function tellLoads(origin, token, windowId, device, loads) {
-  const good = loads.filter(L.usable).map((g) => g.record);
+  const good = loads.filter(L.counts).map((g) => g.record);
   if (!good.length) return;
   try {
     await fetch(origin + L.LOAD_PATH, Object.assign(L.authInit(token, "POST", L.batchBody(windowId, device, good)),
@@ -540,53 +635,62 @@ async function labTick() {
   }
   const { lab_run, lab } = await chrome.storage.local.get({ lab_run: NOT_RUNNING, lab: null });
   clearTimeout(labNext);
-  if (lab_run.on || (lab && lab.enabled)) labNext = setTimeout(labTick, L.RUN_NOW_ASK_MS);
+  if (lab_run.on || (lab && lab.enabled)) labNext = setTimeout(labTick, (await settings()).ask_every_ms);
 }
 
 async function askAndMeasure() {
   const { lab, upload, lab_last_window } = await chrome.storage.local.get({ lab: null, upload: null, lab_last_window: null });
   if (!U.configured(upload)) return;
-  const running = await checkPresence(await chrome.idle.queryState(L.AWAY_SECONDS));
+  const S = await settings();
+  chrome.idle.setDetectionInterval(S.away_seconds);
+  const running = await checkPresence(await chrome.idle.queryState(S.away_seconds));
   if (!running && !(lab && lab.enabled)) return;
   const origin = U.normalizeServer(upload.server);
   if (!(await chrome.permissions.contains({ origins: [U.originPattern(origin)] }))) return;
-  await closeLabWindow();
+  await closeLabTab();
   await sendRound(origin, upload.token);
-  const idle = running ? "run_now" : await chrome.idle.queryState(L.IDLE_SECONDS);
+  const idle = running ? "run_now" : await chrome.idle.queryState(S.idle_seconds);
+  const { lab_locked } = await chrome.storage.local.get({ lab_locked: null });
   const info = { device: lab && lab.device, idle, updates: await V.access() };
+  // Found out by an earlier version, it may no longer hold.
+  if (lab_locked && lab_locked.version === chrome.runtime.getManifest().version) info.locked_ok = lab_locked.drew;
   let window;
   try {
     const res = await askForWindow(origin, upload.token, info);
     await chrome.storage.local.set({ refused: [401, 403, 404].includes(res.status) }); // its key was taken back
     if (!res.ok) { await setLabStatus(`PathBrain answered ${res.status} when asked for a test window.`); return; }
     window = await res.json();
+    if (window.settings) await chrome.storage.local.set({ lab_settings: window.settings });
+    if (Array.isArray(window.sites) && window.sites.length) await chrome.storage.local.set({ lab_sites: window.sites });
     if (running && window.run_now === "ended") { await endRunNow("The session finished.", false); return; }
   } catch (_e) {
     await setLabStatus("Couldn't reach PathBrain to ask for a test window.");
     return;
   }
   if (window.extension_update && await updateSelf(origin, upload.token, window.extension_update, false)) return;
+  if (window.lock_test) { lockTest(); return; }
   if (window.report_due && !labBusy) { await sendReport(origin, upload.token, info.device); return; }
   if (labBusy || !L.shouldRun({ labEnabled: true, idleState: idle, window, lastWindowId: lab_last_window })) return;
   labBusy = true;
-  labStop = false;
+  labStop = null;
   try {
     // Say the round is starting, so PathBrain keeps this profile applied until it is in.
     await askForWindow(origin, upload.token, Object.assign({ measuring: window.window_id }, info));
     const onLoads = window.live ? (loads) => tellLoads(origin, upload.token, window.window_id, info.device, loads) : null;
     const got = window.forced ? await forcedRound(origin, upload.token, info, window, onLoads)
       : await runRound(L.roundPlan(window.sites, window.loads_per_site), { onLoads });
-    const records = got.filter(L.usable).map((g) => g.record);
-    labDropped = got.length - records.length;
+    if (idle === "locked" && (await chrome.idle.queryState(S.idle_seconds)) === "locked") await noteLocked(got);
+    const records = got.map((g) => g.record);
+    labLeftOut = L.leftOut(got);
     await chrome.storage.local.set({ lab_last_window: window.window_id,
       lab_pending: L.batchBody(window.window_id, lab && lab.device, records) });
     await sendRound(origin, upload.token);
-  } catch (_e) {
-    await setLabStatus(labStop ? "Stopped part-way through a round; it was dropped."
-      : "A test round failed part-way; it will try the next window.");
+  } catch (e) {
+    // Not again in this run: someone may have just closed the tab, or it would fail the same way.
+    await chrome.storage.local.set({ lab_last_window: window.window_id });
+    await setLabStatus(`${labStop ? "" : "A test round failed. "}${e.message} The round was dropped; the next run gets a new one.`);
   } finally {
     labBusy = false;
-    labStop = false;
   }
 }
 
@@ -606,6 +710,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   if (sender.id !== chrome.runtime.id || !msg) return;
   if (msg.type === "pb-record") {
     if (labTabId !== null && sender.tab && sender.tab.id === labTabId) {
+      // One per page left, in the order they were.
       if (labRecords) labRecords.push({ record: msg.record, hidden: msg.hidden, touched: msg.touched, frame_ms: msg.frame_ms });
     } else {
       store(msg.record);
@@ -622,6 +727,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
 // Every time the worker starts (install, browser start, any event), so a timer can't be missing.
 ensureAlarm();
 ensureLabAlarm();
+closeLabTab(); // left open by a worker stopped part-way
 afterReload();
 // First install: start from the default list. An update or reload keeps the user's edits
 // (including an emptied list), because the key then already exists.
@@ -646,5 +752,5 @@ chrome.permissions.onRemoved.addListener(syncRegistration);
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.sites) syncRegistration();
 });
-chrome.idle.setDetectionInterval(L.AWAY_SECONDS);
+settings().then((S) => chrome.idle.setDetectionInterval(S.away_seconds));
 chrome.idle.onStateChanged.addListener(checkPresence);

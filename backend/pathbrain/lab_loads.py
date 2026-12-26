@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from . import lab, profile_names
 from .background_load import condition_of
 from .config_store import get_config
-from .domain.lab import LabLoad, LabLoads, LeftOut, SiteSpread
+from .domain.lab import LabLoad, LabLoads, LeftOut, ProfileLoads, SiteSpread
 from .models import LabSample, Run
 from .settings_overrides import effective_fingerprint
 
@@ -55,6 +55,18 @@ def _spread(site: str, fingerprint: str, name: str, loads: list[LabLoad], unmeas
     return row
 
 
+def _by_profile(stored: Counter[str], left_out: dict[tuple[str, str], Counter[str]],
+                names: dict[str, str]) -> list[ProfileLoads]:
+    """How many of each profile's loads didn't count, and why, over all sites."""
+    why: dict[str, Counter[str]] = defaultdict(Counter)
+    for (_site, fp), reasons in left_out.items():
+        why[fp] += reasons
+    rows = [ProfileLoads(fingerprint=fp, name=names[fp] if fp in names else fp, loads=n,
+                         left_out=[LeftOut(reason=r, loads=k) for r, k in why[fp].most_common()])
+            for fp, n in stored.items()]
+    return sorted(rows, key=lambda p: -sum(x.loads for x in p.left_out) / p.loads)
+
+
 def every_load(session: Session, metric: str, *, days: int = 7, condition: str | None = None,
                fingerprints: Collection[str] | None = None, now: datetime | None = None) -> LabLoads:
     """Every load of the last ``days`` under one load ``condition`` (None: an ordinary link)."""
@@ -71,12 +83,14 @@ def every_load(session: Session, metric: str, *, days: int = 7, condition: str |
     ).all()
     loads: dict[tuple[str, str], list[LabLoad]] = defaultdict(list)
     unmeasured: Counter[tuple[str, str]] = Counter()
+    stored: Counter[str] = Counter()
     left_out: dict[tuple[str, str], Counter[str]] = defaultdict(Counter)
     for sample, run, fp in rows:
         if not fp or (fingerprints and fp not in fingerprints) or condition_of(run.background_load) != condition:
             continue
         rec = sample.record
         key = (lab._site_of(rec.host, sites), fp)
+        stored[fp] += 1
         reason = lab.why_not_counted(rec, run, fp)
         value = readers[metric](rec)
         if reason:
@@ -90,7 +104,7 @@ def every_load(session: Session, metric: str, *, days: int = 7, condition: str |
     names = profile_names.names_for(session, {fp for _site, fp in keys}) if keys else {}
     return LabLoads(
         days=days, metric=metric, unit=_UNITS[metric] if metric in _UNITS else "ms", metrics=list(readers),
-        condition=condition,
+        condition=condition, profiles=_by_profile(stored, left_out, names),
         rows=[_spread(site, fp, names[fp] if fp in names else fp, loads[(site, fp)],
                       unmeasured[(site, fp)], left_out[(site, fp)]) for site, fp in keys])
 

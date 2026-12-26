@@ -4,10 +4,11 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
-from .. import devices, forced_test, lab, pc_keys, pc_links, pc_rank
+from .. import devices, forced_test, lab, lock_test, pc_keys, pc_links, pc_rank
 from ..config_store import get_config
 from ..database import get_session
-from ..domain.devices import DevicesView, ForceAnswer, ForceAsk, ForcedTest, LinkChoice, PcName
+from ..domain.devices import DevicesView, ForceAnswer, ForceAsk, ForcedTest, LinkChoice, LockTest, PcName
+from .routes_lab import _quiet
 
 router = APIRouter()
 
@@ -41,6 +42,15 @@ def force_test(ask: ForceAsk, session: Session = Depends(get_session)) -> ForceA
     try:
         return forced_test.ask(ask.device, lab.lab_config(get_config(session)), ask.minutes)
     except forced_test.CannotForce as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/devices/lock-test", status_code=202, response_model=LockTest)
+def test_while_locked(ask: ForceAsk, session: Session = Depends(get_session)) -> LockTest:
+    """Check whether this PC's browser can time pages with Windows locked. Measures nothing."""
+    try:
+        return lock_test.ask(ask.device, quiet=_quiet(get_config(session)))
+    except lock_test.CannotTest as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 

@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from statistics import median
 
@@ -34,7 +34,7 @@ from . import coordinator, desktop, job_queue
 from .config_store import get_config
 from .database import session_scope
 from .domain.devices import ForceAnswer, ForcedResult, ForcedSite, ForcedTest, PaintTiming, ShortMinutes
-from .domain.lab import PAINTS, LabConfig
+from .domain.lab import FLAG_WORDS, PAINTS, LabConfig
 from .logging_config import get_logger
 from .models import LabSample, Run, RunStatus
 from .providers import get_provider
@@ -271,11 +271,14 @@ def _close_run(run_id: int, outcome: str) -> bool:
 
 def _note(run_ids: list[int], cfg: LabConfig) -> str:
     with session_scope() as session:
-        kept = len(session.scalars(select(LabSample.id).where(LabSample.run_id.in_(run_ids))).all())
+        records = session.scalars(select(LabSample.record).where(LabSample.run_id.in_(run_ids))).all()
+        kept = sum(not r.flags for r in records)
+        why_not = Counter(FLAG_WORDS[r.flags[0]] for r in records if r.flags)
     asked = len(cfg.sites) * cfg.loads_per_site * len(run_ids)
     note = f"{kept} of {asked} page loads were usable."
     if kept < asked:
-        note += " The rest were hidden, interrupted, or on a site the extension can't time."
+        why_not["never arrived"] += max(0, asked - len(records))
+        note += " Left out: " + ", ".join(f"{why} ({n})" for why, n in why_not.most_common() if n) + "."
     return note
 
 
@@ -309,7 +312,8 @@ def latest_result(session: Session, device: str | None, cfg: LabConfig) -> Force
     records = session.scalars(select(LabSample.record).where(LabSample.run_id.in_(rounds))).all()
     by_site: dict[str, list] = defaultdict(list)
     for rec in records:
-        by_site[_site_of(rec.host, cfg.sites)].append(rec)
+        if not rec.flags:
+            by_site[_site_of(rec.host, cfg.sites)].append(rec)
     sites = []
     for site, recs in sorted(by_site.items()):
         timings = []
