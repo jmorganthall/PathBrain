@@ -87,6 +87,7 @@ def test_the_status_says_what_the_desktop_is_doing(client):
     assert _state() == "gone"
     _ask("active")
     assert _state() == "in_use"
+    assert desktop.status(LabConfig(enabled=True, decides_crown=True), token_set=True).decides_crown is True
     late = (datetime.now(timezone.utc) - timedelta(seconds=40)).isoformat()
     assert client.get("/api/lab/window", headers=AUTH,
                       params={"device": "JM-HPDT", "idle": "locked", "clock": late}).status_code == 200

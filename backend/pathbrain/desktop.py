@@ -149,4 +149,5 @@ def status(cfg: LabConfig, *, token_set: bool, now: datetime | None = None) -> L
         skewed = (_checkin is not None and _checkin.clock_skew_s is not None
                   and abs(_checkin.clock_skew_s) > CLOCK_SKEW_WARN_S)
         return LabStatus(state=state, enabled=cfg.enabled, check_in=_checkin,
-                         last_round=_round, clock_skewed=skewed)
+                         last_round=_round, clock_skewed=skewed,
+                         decides_crown=cfg.decides_crown)

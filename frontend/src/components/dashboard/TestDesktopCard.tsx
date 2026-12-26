@@ -65,7 +65,7 @@ export default function TestDesktopCard() {
         <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" useFlexGap>
           <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
             Test PC{seen?.device ? ` · ${seen.device}` : ""}
-            <HelpTip title="A wired desktop that loads real pages in Chrome. In each test the NAS measures first, then the PC gets a turn with the same profile still applied, which makes each test longer. Turning this on doesn't change how the crown is picked." />
+            <HelpTip title="A wired desktop that loads real pages in Edge or Chrome. In each test the NAS measures first, then the PC gets a turn with the same profile still applied, which makes each test longer." />
           </Typography>
           <FormControlLabel
             control={
@@ -83,6 +83,13 @@ export default function TestDesktopCard() {
           <Typography variant="body2" color="text.secondary">
             {seen ? `Last heard from ${fmtDateTime(seen.at)}.` : ""}
             {round ? ` Last round ${fmtDateTime(round.at)}: ${round.loads} of ${round.expected} pages recorded.` : ""}
+          </Typography>
+        )}
+        {status && (
+          <Typography variant="body2" color="text.secondary">
+            {status.decides_crown
+              ? "The PC's results pick the crown. If Auto-apply is on, the winner is written to the firewall."
+              : "The PC's results are recorded but don't pick the crown."}
           </Typography>
         )}
         {status?.clock_skewed && (
