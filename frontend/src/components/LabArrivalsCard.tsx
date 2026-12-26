@@ -73,7 +73,7 @@ function doing({ status, testing, testing_profile, round_loads, arrivals }: LabA
     case "off":
       return "Testing on PCs is off. Turn on \"Use PCs in tests\" on the Devices page.";
     case "no_token":
-      return "PathBrain has no upload token, so a PC can't connect. The Devices page says how to set one.";
+      return "No PC is connected yet. On the Devices page, press Connect this browser.";
   }
 }
 

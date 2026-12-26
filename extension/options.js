@@ -28,10 +28,10 @@
       li.append(name, remove);
       list.append(li);
     }
-    const { upload, upload_status, outbox } = await chrome.storage.local.get({ upload: null, upload_status: null, outbox: [] });
+    const { upload, upload_status, outbox, refused } = await chrome.storage.local.get({ upload: null, upload_status: null, outbox: [], refused: false });
     if (upload && upload.server && document.activeElement !== $("server")) $("server").value = upload.server;
-    const on = U.configured(upload);
-    const parts = [on ? `Uploading to ${upload.server}.` : "Not uploading.", `${outbox.length} waiting to send.`];
+    const on = U.configured(upload) && !refused;
+    const parts = [`${outbox.length} waiting to send.`];
     if (upload_status && upload_status.at) {
       parts.push(`Last try ${new Date(upload_status.at).toLocaleString()}: ${upload_status.message}`);
       if (upload_status.sent_total) parts.push(`${upload_status.sent_total} sent in all.`);
@@ -39,6 +39,10 @@
     $("upstate").textContent = parts.join(" ");
     $("count").textContent = `${records.length} record${records.length === 1 ? "" : "s"} stored (newest ${R.MAX_RECORDS} kept).`;
     const { lab, lab_status, lab_lock_test } = await chrome.storage.local.get({ lab: null, lab_status: null, lab_lock_test: null });
+    $("connected").textContent = on ? `Connected to ${upload.server}${lab && lab.device ? ` as ${lab.device}` : ""}.` : "Not connected.";
+    $("connect").textContent = on ? "Rename or reconnect" : "Connect";
+    $("stop").hidden = !on;
+    $("send").hidden = !on;
     $("labon").checked = !!(lab && lab.enabled);
     if (lab && lab.device && document.activeElement !== $("device")) $("device").value = lab.device;
     const labParts = [lab && lab.enabled ? "This browser is PathBrain's test machine." : "Lab mode is off."];
@@ -88,13 +92,18 @@
     chrome.runtime.reload();
   }
 
-  async function saveLab(event) {
-    event.preventDefault();
+  async function saveLab() {
     const enabled = $("labon").checked;
-    const device = $("device").value.trim().slice(0, 64);
-    await chrome.storage.local.set({ lab: { enabled, device } });
+    const { lab } = await chrome.storage.local.get({ lab: null });
+    await chrome.storage.local.set({ lab: { enabled, device: (lab && lab.device) || "" } });
     say(enabled ? "Lab mode on. Rounds run when PathBrain opens a test window and this computer is idle." : "Lab mode off.");
     render();
+  }
+
+  /** PathBrain's Devices page starts connecting; without a known address, our own page asks for it. */
+  async function connect() {
+    const server = U.normalizeServer($("server").value);
+    await chrome.tabs.create({ url: server ? globalThis.PathBrainConnect.devicesUrl(server, { connect: "1" }) : "connect.html" });
   }
 
   async function addSite(raw) {
@@ -121,7 +130,8 @@
     if (!$("server").value && U.normalizeServer(server)) $("server").value = U.normalizeServer(server);
   }).catch(() => { /* not a downloaded copy */ });
 
-  $("labform").addEventListener("submit", saveLab);
+  $("labon").addEventListener("change", saveLab);
+  $("connect").addEventListener("click", connect);
   $("upbutton").addEventListener("click", updateStep);
   $("labcheck").addEventListener("click", () => {
     chrome.runtime.sendMessage({ type: "pb-lab-check" });
@@ -143,9 +153,10 @@
     // Inside the click: Edge asks to allow this one address, which the upload needs.
     const ok = await chrome.permissions.request({ origins: [U.originPattern(server)] });
     if (!ok) { say(`Not saved: access to ${server} wasn't allowed.`); return; }
-    await chrome.storage.local.set({ upload: { server, token } });
+    const { lab } = await chrome.storage.local.get({ lab: null });
+    await chrome.storage.local.set({ upload: { server, token }, lab: { enabled: true, device: $("device").value.trim().slice(0, 64) || (lab && lab.device) || "" } });
     $("token").value = "";
-    say(`Saved. Uploading to ${server}.`);
+    say(`Saved. Connected to ${server}.`);
     chrome.runtime.sendMessage({ type: "pb-upload-now" });
   });
   $("send").addEventListener("click", () => {
@@ -158,7 +169,7 @@
     if (upload && upload.server) {
       try { await chrome.permissions.remove({ origins: [U.originPattern(upload.server)] }); } catch (_e) { /* not granted */ }
     }
-    say("Stopped uploading. The address and token are removed; records still wait in the outbox.");
+    say("Disconnected. Records wait here until you connect again.");
   });
   $("defaults").addEventListener("click", async () => {
     // Inside the click, so Edge can prompt for any default whose access was removed.
@@ -185,6 +196,8 @@
   chrome.storage.onChanged.addListener((changes, area) => { if (area === "local") { render(); renderUpdates(); } });
   Promise.all([render(), renderUpdates()]).then(() => {
     // The lists above are filled in by now, so the section has reached its place.
-    if (location.hash) document.querySelector(location.hash).scrollIntoView();
+    if (location.hash !== "#updates") return;
+    $("updates").open = true;
+    $("updates").scrollIntoView();
   });
 })();

@@ -45,10 +45,6 @@ def _ping_allowed() -> bool:
 
 
 ITEMS: tuple[ComposeItem, ...] = (
-    ComposeItem("PATHBRAIN_FIELD_INGEST_TOKEN", "environment",
-         'PATHBRAIN_FIELD_INGEST_TOKEN: "${PATHBRAIN_FIELD_INGEST_TOKEN:-}"',
-         "Lets the browser extension on your PC send its measurements. Put the value in .env.",
-         lambda: bool(get_settings().field_ingest_token.get_secret_value())),
     ComposeItem("WATCHTOWER_URL", "environment", 'WATCHTOWER_URL: "${WATCHTOWER_URL:-}"',
          "Turns on the Update now button.", lambda: bool(get_settings().watchtower_url.strip())),
     ComposeItem("WATCHTOWER_TOKEN", "environment", 'WATCHTOWER_TOKEN: "${WATCHTOWER_TOKEN:-}"',

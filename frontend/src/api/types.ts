@@ -5115,6 +5115,7 @@ export interface TestDevice {
   updates: "on" | "ask" | "none" | null;
   cannot_force: string | null;
   last_forced: ForcedResult | null;
+  has_key: boolean; // connected with "Connect this browser", so it can be disconnected
   link: PcLink | null; // as set by a person; null: the server, or not set
   rank: PcRank | null; // null: the server, or it has not reported its specs yet
   clock_skew_s: number | null;
@@ -5124,8 +5125,9 @@ export interface TestDevice {
 export interface DevicesView {
   devices: TestDevice[];
   pc_testing_on: boolean;
-  token_set: boolean;
+  token_set: boolean; // is any PC let in
   chosen: string | null;
+  sites: string[];
   decides_crown: boolean;
   extension_version: string | null;
   forced: ForcedTest | null;

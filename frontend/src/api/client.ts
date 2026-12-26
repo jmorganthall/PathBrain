@@ -728,6 +728,7 @@ export const api = {
     ),
   setPcLink: (device: string | null, link: PcLink | null) =>
     request<void>("/devices/link", { method: "PUT", body: JSON.stringify({ device, link }) }),
+  disconnectPc: (device: string) => request<void>("/devices/disconnect", { method: "POST", body: JSON.stringify({ device }) }),
   forceTestStop: () => request<ForcedTest | null>("/devices/force/stop", { method: "POST" }),
   labStatus: () => request<LabStatus>("/lab/status"),
   labArrivals: () => request<LabArrivals>("/lab/arrivals"),

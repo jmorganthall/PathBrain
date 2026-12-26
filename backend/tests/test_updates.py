@@ -690,7 +690,9 @@ def test_every_optional_compose_variable_is_one_the_check_knows():
     offered = set(re.findall(r'^\s+([A-Z_]+): "\$\{', compose, flags=re.M))
     always_set = {"PATHBRAIN_CONFIG_PROVIDER", "PATHBRAIN_OPNSENSE_URL", "PATHBRAIN_OPNSENSE_API_KEY",
                   "PATHBRAIN_OPNSENSE_API_SECRET", "PATHBRAIN_OPNSENSE_VERIFY_TLS"}
-    assert offered - always_set == {i.key for i in deploy_check.ITEMS if i.where == "environment"}
+    # PCs are connected on the Devices page now; the token only keeps older setups working.
+    not_needed = {"PATHBRAIN_FIELD_INGEST_TOKEN"}
+    assert offered - always_set - not_needed == {i.key for i in deploy_check.ITEMS if i.where == "environment"}
     for item in deploy_check.ITEMS:
         assert item.line in compose
 

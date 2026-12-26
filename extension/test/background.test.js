@@ -13,7 +13,7 @@ const DIR = path.join(__dirname, "..");
 
 function sandbox({ status = 200, granted = true } = {}) {
   const alarms = {};
-  const env = { idle: "active", badge: "", json: {}, pages: [], reloads: 0 };
+  const env = { idle: "active", badge: "", json: {}, pages: [], reloads: 0, opened: [] };
   const scripts = new Set();
   const store = {};
   const listeners = {};
@@ -28,7 +28,7 @@ function sandbox({ status = 200, granted = true } = {}) {
   };
   const chrome = {
     idle: { queryState: async () => env.idle, setDetectionInterval() {}, onStateChanged: on("idle") },
-    runtime: { id: "me", getManifest: () => ({ version: "0" }), onMessage: on("message"), onInstalled: on("installed"), onStartup: on("startup"), openOptionsPage() {}, reload: () => { env.reloads += 1; } },
+    runtime: { id: "me", getManifest: () => ({ version: "0" }), getURL: (p) => `chrome-extension://me/${p}`, onMessage: on("message"), onInstalled: on("installed"), onStartup: on("startup"), openOptionsPage() {}, reload: () => { env.reloads += 1; } },
     storage: { local: { get, set: async (o) => Object.assign(store, JSON.parse(JSON.stringify(o))), remove: async () => {} }, onChanged: on("changed") },
     permissions: { contains: async () => granted, onAdded: on("padded"), onRemoved: on("premoved") },
     scripting: {
@@ -36,7 +36,7 @@ function sandbox({ status = 200, granted = true } = {}) {
       registerContentScripts: async ([s]) => { await tick(); if (scripts.has(s.id)) throw new Error("Duplicate script ID"); scripts.add(s.id); },
     },
     alarms: { get: async (n) => alarms[n], create: (n, o) => { alarms[n] = o; }, onAlarm: on("alarm") },
-    tabs: { onRemoved: on("tabgone") },
+    tabs: { onRemoved: on("tabgone"), create: async ({ url }) => { env.opened.push(url); } },
     action: { setBadgeText: async ({ text }) => { env.badge = text; } },
   };
   // The next ask, 5 s away, must not keep the test process alive.
@@ -127,7 +127,7 @@ test("nothing is sent without an address, a token and access to that address", a
 
 test("installing sets both timers and the recorder, even with two syncs at once", async () => {
   const s = sandbox();
-  s.listeners.installed();
+  s.listeners.installed({ reason: "update" });
   s.listeners.changed({ sites: {} }, "local"); // the install's own write to the site list
   await s.settle();
   assert.deepEqual(Object.keys(s.alarms).sort(), ["pathbrain-lab", "pathbrain-upload"]);
@@ -189,7 +189,7 @@ test("a refused Run now says why and leaves nothing running", async () => {
   s.send({ type: "pb-run-now" });
   await s.settle();
   assert.equal(s.store.lab_run.on, false);
-  assert.match(s.store.lab_run.message, /address and token/);
+  assert.match(s.store.lab_run.message, /Connect this browser/);
 });
 
 /** A sandbox whose lab window "loads" pages: leaving each one sends the message ``page`` returns. */
@@ -369,4 +369,16 @@ test("without access to its folder it asks its owner instead", async () => {
   assert.equal(s.store.update_status.state, "waiting");
   assert.equal(s.installs, 0);
   assert.ok(s.calls.some((c) => c.url.includes("/api/lab/ping") || c.url.endsWith("/api/lab/machine")), "it still does its other work");
+});
+
+test("a first install goes on to connecting; an update, or a browser already connected, doesn't", async () => {
+  for (const [reason, upload, opened] of [["install", null, ["http://nas:8000/devices?connect=1"]], ["update", null, []],
+    ["install", { server: "http://nas:8000", token: "t" }, []]]) {
+    const s = sandbox();
+    s.env.json = { server: "http://nas:8000" };
+    if (upload) s.store.upload = upload;
+    s.listeners.installed({ reason });
+    await s.settle();
+    assert.deepEqual(s.env.opened, opened);
+  }
 });

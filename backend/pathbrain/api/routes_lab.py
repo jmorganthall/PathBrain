@@ -1,22 +1,21 @@
 """The desktop lab (`pathbrain.lab`): the extension's window and upload endpoints, plus the
 summary read.
 
-The window and upload need the same LAN token as field ingest (``Authorization: Bearer``);
-with no token set they answer 404. The summary is an ordinary read, like the rest of the API.
+The window and upload need a key PathBrain accepts (``Authorization: Bearer``, `pc_keys`); while
+there is none at all they answer 404. The summary is an ordinary read, like the rest of the API.
 """
 from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
-from .. import coordinator, desktop, duel, extension_package, forced_test, job_queue, lab, lab_arrivals, lab_loads, pc_rank, run_now
-from ..config import get_settings
+from .. import coordinator, desktop, duel, extension_package, field_ingest, forced_test, job_queue, lab, lab_arrivals, lab_loads, pc_keys, pc_rank, run_now
 from ..config_store import get_config
 from ..database import get_session
 from ..domain.devices import ForcedTest, MachineReport
-from ..domain.lab import (ExtensionFiles, HeadToHead, LabArrivals, LabBatch, LabLoads, LabRule, LabRunNow, LabStatus, LabStored,
+from ..domain.lab import (ConnectAsk, Connected, ExtensionFiles, HeadToHead, LabArrivals, LabBatch, LabLoads, LabRule, LabRunNow, LabStatus, LabStored,
                           LabSummary, LabWindow, Matchups, SelfUpdate)
 from .routes_field import _token_ok
 
@@ -89,6 +88,24 @@ def lab_extension(request: Request) -> Response:
         "Content-Disposition": 'attachment; filename="pathbrain-extension.zip"', "Cache-Control": "no-store"})
 
 
+@router.post("/lab/connect", response_model=Connected)
+def lab_connect(ask: ConnectAsk, origin: str | None = Header(default=None),
+                session: Session = Depends(get_session)) -> Connected:
+    """Make this browser a test PC and hand it a key of its own.
+
+    Only for PathBrain's own extension: a browser always names the page a request comes from, so no
+    website can ask, even one open on a PC at home. PathBrain has no login, so anyone who can open
+    it on the network could already do all that a key allows."""
+    if origin not in field_ingest.allowed_origins():
+        raise HTTPException(status_code=403, detail="Only the PathBrain extension can connect.")
+    try:
+        return pc_keys.connect(session, ask)
+    except pc_keys.NameTaken as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.post("/lab/run-now", dependencies=[Depends(_token_ok)], response_model=LabRunNow)
 def lab_run_now(session: Session = Depends(get_session)) -> LabRunNow:
     """Start (or join) a head-to-head session for the desktop to measure, right away."""
@@ -154,13 +171,13 @@ def lab_samples(batch: LabBatch, session: Session = Depends(get_session)) -> Lab
 def lab_status(session: Session = Depends(get_session)) -> LabStatus:
     """Is the test desktop connected, in use, ready or measuring?"""
     return desktop.status(lab.lab_config(get_config(session)),
-                          token_set=bool(get_settings().field_ingest_token.get_secret_value()))
+                          token_set=pc_keys.any_accepted(session))
 
 
 @router.api_route("/lab/arrivals", methods=["GET"], response_model=LabArrivals)
 def lab_latest(limit: int = Query(45, ge=1, le=200), session: Session = Depends(get_session)) -> LabArrivals:
     """The newest page loads from the PC and what it is doing. The page asks every few seconds."""
-    return lab_arrivals.latest(session, token_set=bool(get_settings().field_ingest_token.get_secret_value()),
+    return lab_arrivals.latest(session, token_set=pc_keys.any_accepted(session),
                                limit=limit)
 
 

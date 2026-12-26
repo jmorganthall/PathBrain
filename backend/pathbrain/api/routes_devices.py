@@ -4,11 +4,10 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
-from .. import devices, forced_test, lab, pc_links, pc_rank
-from ..config import get_settings
+from .. import devices, forced_test, lab, pc_keys, pc_links, pc_rank
 from ..config_store import get_config
 from ..database import get_session
-from ..domain.devices import DevicesView, ForceAnswer, ForceAsk, ForcedTest, LinkChoice
+from ..domain.devices import DevicesView, ForceAnswer, ForceAsk, ForcedTest, LinkChoice, PcName
 
 router = APIRouter()
 
@@ -17,7 +16,7 @@ router = APIRouter()
 def list_devices(session: Session = Depends(get_session)) -> DevicesView:
     """The server and every PC that has connected or measured, with what each is doing now."""
     return devices.view(session, lab.lab_config(get_config(session)),
-                        token_set=bool(get_settings().field_ingest_token.get_secret_value()))
+                        token_set=pc_keys.any_accepted(session))
 
 
 @router.put("/devices/link", response_class=Response, status_code=204)
@@ -25,6 +24,13 @@ def set_link(choice: LinkChoice, session: Session = Depends(get_session)) -> Res
     """Say whether a PC is wired or on Wi-Fi. It counts from the next page loads on."""
     pc_links.choose(session, choice.device, choice.link)
     pc_rank.refresh(session)
+    return Response(status_code=204)
+
+
+@router.post("/devices/disconnect", response_class=Response, status_code=204)
+def disconnect(pc: PcName, session: Session = Depends(get_session)) -> Response:
+    """Take back a PC's key: it can't check in or send anything until it is connected again."""
+    pc_keys.disconnect(session, pc.device)
     return Response(status_code=204)
 
 

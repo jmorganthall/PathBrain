@@ -75,13 +75,13 @@ own FCP/LCP, so this version doesn't try.
 
 ## Install in Edge (load unpacked)
 
-1. On PathBrain's dashboard, on the Test PC card, press **Download the extension** and unzip it
-   somewhere it can stay. (Or copy this `extension/` folder.) The download has PathBrain's
-   address filled in, never the token.
+1. On PathBrain's Devices page, press **Connect this browser**, then **Download**, and unzip it
+   somewhere it can stay. The download has PathBrain's address filled in, never a key.
 2. In Edge, go to `edge://extensions`.
 3. Turn on **Developer mode** (toggle on the left side of the page, or at the bottom).
 4. Click **Load unpacked** and pick the `extension` folder (the one containing `manifest.json`).
-5. Click the extension's toolbar button, then **Settings** (or **Details → Extension options**), to open its options page.
+5. PathBrain opens. Press **Connect**, and **Allow** in the browser's prompt.
+   The rest is optional: the toolbar button's **Settings** has the list of sites.
 6. Check the list. The seven default sites are already on it; remove any you don't want, or add
    one (e.g. `example.com`) and click **Allow** in Edge's prompt.
 7. Reload any open tabs on those sites. From then on each full page load on them is recorded.
@@ -89,7 +89,7 @@ own FCP/LCP, so this version doesn't try.
 If Edge's per-extension **Site access** is set to "On click", recording won't run; leave it at
 "On specific sites" (the default).
 
-### Automatic updates
+### Automatic updates (optional)
 
 In **Settings**, under **Automatic updates**, press **Choose the folder**, pick the folder you chose
 with Load unpacked and press **Allow**. The extension checks that it really runs from that folder and
@@ -118,24 +118,27 @@ Lab mode setting. The toolbar popup says so when any of them is missing.
 Edge may show a "developer mode extensions" notice at startup; that is expected for unpacked
 extensions.
 
-## Uploading to PathBrain
+## Connecting to PathBrain
 
-Optional, and off until you set it up.
+Press **Connect this browser** on PathBrain's Devices page. The first time, it shows how to add the
+extension; once added, the extension opens that page itself. Then its own page (`connect.html`) asks
+for a name and **Connect**, and the browser asks once to allow PathBrain's address and the test sites.
+Nothing is copied by hand and nothing needs setting on the server.
 
-1. On the PathBrain server, set `PATHBRAIN_FIELD_INGEST_TOKEN` in `.env` to a long random
-   value (for example `openssl rand -hex 24`), and recreate the container. With no token set,
-   PathBrain refuses all uploads.
-2. On the extension's options page, under **Upload to PathBrain**, enter the PathBrain address
-   (for example `http://192.168.2.6:8000`) and the same token, then **Save**. Edge asks to
-   allow that one address.
+PathBrain makes each PC a key of its own (`POST /api/lab/connect`), keeps only its hash, and takes it
+back with **Disconnect** on the Devices page. It gives a key only to a request whose `Origin` is this
+extension's, which no website can fake. PathBrain has no login, so someone on the home network who
+builds such a request by hand could get one too; it allows sending measurements and starting a test,
+which anyone who can open PathBrain can already do.
+
+A PC set up earlier with the shared `PATHBRAIN_FIELD_INGEST_TOKEN` keeps working. **Connect by hand**
+in Settings still takes an address and that token.
 
 The service worker sends waiting records every 5 minutes, in batches of 200, in the background.
 A page never waits on an upload, and the page script never talks to the network. A batch
-leaves the outbox only when PathBrain accepts it; if PathBrain is down or refuses the token,
-the batch stays and is tried again on the next round. The options page shows how many are
-waiting and the result of the last try. **Send now** tries straight away. **Stop uploading**
-forgets the address and token. Records made before uploading was set up are sent too (the
-outbox keeps the newest 5,000).
+leaves the outbox only when PathBrain accepts it; otherwise it stays and is tried again on the next
+round. **Send records now** in Settings tries straight away. **Disconnect** there forgets the address
+and key; records then wait (the newest 5,000).
 
 ### Extension ID
 

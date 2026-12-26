@@ -9,7 +9,7 @@ from __future__ import annotations
 from sqlalchemy import distinct, func, select
 from sqlalchemy.orm import Session
 
-from . import desktop, extension_package, forced_test, pc_links, pc_rank, test_plans
+from . import desktop, extension_package, forced_test, pc_keys, pc_links, pc_rank, test_plans
 from .domain.devices import DevicesView, TestDevice
 from .domain.lab import LAB_METRICS, LabConfig
 from .lab import METRIC_WORDS, as_utc
@@ -55,14 +55,18 @@ def view(session: Session, cfg: LabConfig, *, token_set: bool) -> DevicesView:
             "clock_skew_s": seen.clock_skew_s if skewed else None,
             "cannot_force": forced_test.refusal(seen.device, cfg),
             "joins_next_test": up is not None and up.device == seen.device})
+    keyed = pc_keys.devices(session)
+    for name in keyed - pcs.keys():  # connected, and not heard from since PathBrain started
+        pcs[name] = TestDevice(kind="pc", name=name, state="gone", cannot_force=forced_test.OFFLINE, pages=0, measures=measures)
     links = pc_links.current(session)
     for name, pc in pcs.items():
+        pc.has_key = name in keyed
         pc.link = links[name] if name in links else None
         pc.rank = ranks[name] if name in ranks else None
         pc.last_forced = forced_test.latest_result(session, name, cfg)
     listed = sorted(pcs.values(), key=lambda d: (d.state == "gone", d.rank.place if d.rank else len(pcs) + 1, d.name or ""))
     return DevicesView(
         devices=[_server(session), *listed], plans=test_plans.plans(session, listed, cfg, token_set=token_set),
-        pc_testing_on=cfg.enabled, token_set=token_set, chosen=cfg.device, decides_crown=cfg.decides_crown,
+        pc_testing_on=cfg.enabled, token_set=token_set, chosen=cfg.device, sites=cfg.sites, decides_crown=cfg.decides_crown,
         extension_version=extension_package.version(), forced=forced_test.current(),
         forced_seconds=forced_test.about_seconds(cfg))

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>PathBrain Field Recorder</title>
+  <title>PathBrain settings</title>
   <style>
     :root { color-scheme: light dark; --fg: #1b1b1f; --muted: #5f6368; --line: #d6d6db; --bg: #fff; --accent: #0b57d0; }
     @media (prefers-color-scheme: dark) { :root { --fg: #e6e6ea; --muted: #a0a4ab; --line: #3a3b40; --bg: #1c1c1f; --accent: #8ab4f8; } }
@@ -15,14 +15,22 @@
     button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
     ul { list-style: none; padding: 0; margin: 8px 0; } li { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
     #status { color: var(--muted); min-height: 1.5em; }
+    details { margin: 16px 0; } summary { cursor: pointer; font-weight: 600; }
     .empty { color: var(--muted); font-style: italic; }
   </style>
 </head>
 <body>
-  <h1>PathBrain Field Recorder</h1>
+  <h1>PathBrain</h1>
   <p class="note">Records page-load timings and how the visible part of the page fills in, on the
-    sites listed here, and nothing else. Only the site's hostname is kept, never the page address. Records stay in
-    this browser.</p>
+    sites listed here, and nothing else. Only the site's hostname is kept, never the page address. Records go to
+    your own PathBrain and nowhere else.</p>
+
+  <h2>PathBrain</h2>
+  <p id="connected"></p>
+  <p><button id="connect" type="button" class="primary">Connect</button>
+    <button id="stop" type="button">Disconnect</button></p>
+  <p id="upstate" class="note"></p>
+  <p><button id="send" type="button">Send records now</button></p>
 
   <h2>Sites to record</h2>
   <p class="note">A site also covers its subdomains. The list starts with Google News, YouTube,
@@ -36,49 +44,44 @@
   </form>
   <ul id="sites"></ul>
 
-  <h2>Upload to PathBrain</h2>
-  <p class="note">Optional. Records are sent in the background every few minutes, never while a
-    page loads. A batch is kept and retried until PathBrain accepts it. The token is the
-    <code>PATHBRAIN_FIELD_INGEST_TOKEN</code> set on the PathBrain server.</p>
-  <form id="upload">
-    <input type="text" id="server" placeholder="http://192.168.2.6:8000" autocomplete="off" aria-label="PathBrain address">
-    <input type="password" id="token" placeholder="Token" autocomplete="off" aria-label="Upload token">
-    <button class="primary" type="submit">Save</button>
-  </form>
-  <p>
-    <button id="send" type="button">Send now</button>
-    <button id="stop" type="button">Stop uploading</button>
-  </p>
-  <p id="upstate" class="note"></p>
   <h2>Lab mode (test machine)</h2>
-  <p class="note">Turn this on only on the computer PathBrain should test from, ideally a wired
-    desktop, in a browser profile used for nothing else. Every 30 seconds it asks PathBrain whether it
-    is this computer's turn to measure. When it is and this computer has been idle for 5 minutes, it opens
-    a window, loads the lab sites, closes the window and sends the timings. It needs the upload
-    address and token above, and the lab sites on the list above.</p>
+  <p class="note">With this on, PathBrain tests from this computer when nobody has used it for a few
+    minutes: it loads the test sites, closes them and sends the timings.</p>
   <form id="labform">
     <label><input type="checkbox" id="labon"> Use this browser as PathBrain's test machine</label>
-    <input type="text" id="device" placeholder="Device name, e.g. JM-HPDT" autocomplete="off" aria-label="Device name">
-    <button class="primary" type="submit">Save</button>
   </form>
   <p><button id="labcheck" type="button">Test it now</button>
     <button id="locktest" type="button">Test while locked</button></p>
   <p id="labstate" class="note"></p>
   <p id="lockstate" class="note" style="white-space: pre-line"></p>
-  <h2 id="updates">Automatic updates</h2>
-  <p class="note">When PathBrain comes with a newer version of this extension, it can install itself here, between
-    tests. For that it needs to write to its own folder, the one you picked with Load unpacked.</p>
-  <p id="upsteps"></p>
-  <p><button id="upbutton" type="button" class="primary"></button></p>
-  <p id="upversion" class="note" role="status"></p>
   <h2>Records</h2>
   <p id="count" class="note"></p>
   <button id="export" type="button">Export JSON</button>
   <button id="clear" type="button">Clear records</button>
   <p id="status" role="status"></p>
+  <details id="byhand">
+    <summary>Connect by hand</summary>
+    <p class="note">Only if Connect doesn't work. The token is the <code>PATHBRAIN_FIELD_INGEST_TOKEN</code>
+      set on the PathBrain server.</p>
+    <form id="upload">
+      <input type="text" id="server" placeholder="http://192.168.2.6:8000" autocomplete="off" aria-label="PathBrain address">
+      <input type="password" id="token" placeholder="Token" autocomplete="off" aria-label="Upload token">
+      <input type="text" id="device" placeholder="Name for this computer" maxlength="64" autocomplete="off" aria-label="Name for this computer">
+      <button class="primary" type="submit">Save</button>
+    </form>
+  </details>
+  <details id="updates">
+    <summary>Automatic updates (optional)</summary>
+    <p class="note">A newer version that comes with PathBrain can install itself here, between tests. For that it
+      needs to write to its own folder, the one you picked with Load unpacked.</p>
+    <p id="upsteps"></p>
+    <p><button id="upbutton" type="button"></button></p>
+    <p id="upversion" class="note" role="status"></p>
+  </details>
 
   <script src="lib/record.js"></script>
   <script src="lib/upload.js"></script>
+  <script src="lib/connect.js"></script>
   <script src="lib/lab.js"></script>
   <script src="lib/update.js"></script>
   <script src="options.js"></script>

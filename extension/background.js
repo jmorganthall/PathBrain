@@ -3,12 +3,13 @@
  * the keeper of the content-script registration: the recorder runs only on allow-listed
  * hosts the user has granted.
  */
-importScripts("lib/record.js", "lib/upload.js", "lib/lab.js", "lib/machine.js", "lib/update.js");
+importScripts("lib/record.js", "lib/upload.js", "lib/lab.js", "lib/machine.js", "lib/update.js", "lib/connect.js");
 const R = globalThis.PathBrainRecord;
 const U = globalThis.PathBrainUpload;
 const L = globalThis.PathBrainLab;
 const M = globalThis.PathBrainMachine;
 const V = globalThis.PathBrainUpdate;
+const C = globalThis.PathBrainConnect;
 const SCRIPT_ID = "pathbrain-recorder";
 
 async function granted(sites) {
@@ -315,12 +316,12 @@ async function postLab(path) {
 
 async function postRunNow(path) {
   const { upload } = await chrome.storage.local.get({ upload: null });
-  if (!U.configured(upload)) return { state: "refused", message: "Set the PathBrain address and token in Settings first." };
+  if (!U.configured(upload)) return { state: "refused", message: "Connect this browser to PathBrain first." };
   try {
     const res = await fetch(U.normalizeServer(upload.server) + L.RUN_NOW_PATH + path,
       Object.assign(L.authInit(upload.token, "POST"), { signal: AbortSignal.timeout(U.UPLOAD_TIMEOUT_MS) }));
     if (res.status === 200) return await res.json();
-    return { state: "refused", message: res.status === 404 ? "This PathBrain is too old for Run now, or has no token set."
+    return { state: "refused", message: [401, 403, 404].includes(res.status) ? "This browser isn't connected any more. Connect it again."
       : `PathBrain answered ${res.status}.` };
   } catch (_e) {
     return { state: "refused", message: "Couldn't reach PathBrain." };
@@ -507,7 +508,7 @@ async function updateSelf(origin, token, offered, asked) {
 
 async function updateNow() {
   const { upload } = await chrome.storage.local.get({ upload: null });
-  if (!U.configured(upload)) { await setUpdateStatus(null, "Set the PathBrain address and token first.", "failed"); return; }
+  if (!U.configured(upload)) { await setUpdateStatus(null, "Connect this browser to PathBrain first.", "failed"); return; }
   await updateSelf(U.normalizeServer(upload.server), upload.token, null, true);
 }
 
@@ -556,6 +557,7 @@ async function askAndMeasure() {
   let window;
   try {
     const res = await askForWindow(origin, upload.token, info);
+    await chrome.storage.local.set({ refused: [401, 403, 404].includes(res.status) }); // its key was taken back
     if (!res.ok) { await setLabStatus(`PathBrain answered ${res.status} when asked for a test window.`); return; }
     window = await res.json();
     if (running && window.run_now === "ended") { await endRunNow("The session finished.", false); return; }
@@ -615,6 +617,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   else if (msg.type === "pb-run-stop") endRunNow("Stopped.", true);
   else if (msg.type === "pb-force-stop") stopForced(true);
   else if (msg.type === "pb-update-now") updateNow();
+  else if (msg.type === "pb-connected") labTick();
 });
 // Every time the worker starts (install, browser start, any event), so a timer can't be missing.
 ensureAlarm();
@@ -622,11 +625,21 @@ ensureLabAlarm();
 afterReload();
 // First install: start from the default list. An update or reload keeps the user's edits
 // (including an emptied list), because the key then already exists.
-chrome.runtime.onInstalled.addListener(async () => {
+chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   const have = await chrome.storage.local.get("sites");
   if (!Array.isArray(have.sites)) await chrome.storage.local.set({ sites: R.DEFAULT_SITES.slice() });
   await syncRegistration();
+  if (reason === "install") await offerToConnect();
 });
+
+/** Just installed: go on to connecting, through PathBrain's page, which knows the test sites. */
+async function offerToConnect() {
+  const { upload } = await chrome.storage.local.get({ upload: null });
+  if (U.configured(upload)) return;
+  let server = null;
+  try { server = U.normalizeServer((await (await fetch(chrome.runtime.getURL("pathbrain.json"))).json()).server); } catch (_e) { /* not a copy from PathBrain */ }
+  await chrome.tabs.create({ url: server ? C.devicesUrl(server, { connect: "1" }) : "connect.html" });
+}
 chrome.runtime.onStartup.addListener(syncRegistration);
 chrome.permissions.onAdded.addListener(syncRegistration);
 chrome.permissions.onRemoved.addListener(syncRegistration);

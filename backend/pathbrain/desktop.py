@@ -77,6 +77,13 @@ def reset() -> None:
         _links.clear()
 
 
+def forget(device: str) -> None:
+    """Drop a PC that was disconnected or renamed, unless it is measuring now."""
+    with _lock:
+        if (_turn is None or _turn.device != device) and device in _checkins:
+            del _checkins[device]
+
+
 def check_in(*, device: str | None, idle: str | None, measuring: int | None,
              version: str | None, clock: datetime | None, can_force: bool = False, page: int = 0,
              pages: int = 0, updates: SelfUpdate | None = None, now: datetime | None = None) -> None:

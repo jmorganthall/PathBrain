@@ -138,6 +138,22 @@ class LabWindow(BaseModel):
     extension_update: Optional[str] = None
 
 
+class ConnectAsk(BaseModel):
+    """A browser's extension asking to become a test PC, after someone pressed Connect in it."""
+
+    model_config = ConfigDict(extra="forbid")
+    device: str = Field(min_length=1, max_length=64)
+    #: The name this same extension used until now. None: it was never connected.
+    was: Optional[str] = Field(default=None, max_length=64)
+    #: The person said the name belongs to this very PC, whose extension was installed anew.
+    same_pc: bool = False
+
+
+class Connected(BaseModel):
+    device: str
+    token: str  # shown this once; PathBrain keeps only its hash
+
+
 class ExtensionFile(BaseModel):
     path: str
     text: str
