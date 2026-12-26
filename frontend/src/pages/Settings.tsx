@@ -67,6 +67,8 @@ import ProfileQuadrant from "../components/ProfileQuadrant";
 import ApplyConfirmDialog, { type ApplyConfirm } from "../components/ApplyConfirmDialog";
 import { Blurb, FoldCard, HelpTip } from "../components/Explain";
 import FrozenNotice from "../components/FrozenNotice";
+import RetiredScoresNotice from "../components/RetiredScoresNotice";
+import { usePcDecides } from "../hooks/usePcDecides";
 import PageHeader from "../components/PageHeader";
 import {
   changes, ChangeText, LiveStrip, LOAD_COLUMNS, LOAD_PREFIX, LoadCell, loadFields, loadTip, RankMove, SitesTable,
@@ -714,6 +716,7 @@ export default function Settings() {
   const [seeded, setSeeded] = useState(0);
   // Nothing comparable under the current methodology yet: the field is ordered by the
   // previous version's standings until fresh runs arrive.
+  const pcDecides = usePcDecides();
   const [seedInfo, setSeedInfo] = useState<SeededField | null>(null);
   // The recent-evidence window sizing the "Overall (recent)" drift-lens column.
   const [crownWindow, setCrownWindow] = useState(100);
@@ -1044,7 +1047,7 @@ export default function Settings() {
   // (`overallMetrics` state is declared above, next to the column-menu memos that depend on it.)
   const rankedMetrics = useMemo(
     () => [
-      { key: "overall", label: "Overall", metricKey: null as string | null, tip: COLUMN_TIPS.overall },
+      { key: "overall", label: pcDecides ? "Old Overall" : "Overall", metricKey: null as string | null, tip: COLUMN_TIPS.overall },
       ...overallMetrics.map((k) => ({
         key: `crown:${k}`,
         label: metricMeta(k).label,
@@ -1054,7 +1057,7 @@ export default function Settings() {
         tip: `${metricMeta(k).description} Shown as a standing (1 = best) by this crown metric across profiles — hover a cell for the profile's normalized value + raw median. Overall is the corner over these.`,
       })),
     ],
-    [overallMetrics, metricMeta],
+    [overallMetrics, metricMeta, pcDecides],
   );
   // Per-metric rankings over the *full* profile set (not the current page), so a row's
   // standing is stable across pagination/sorting.
@@ -1407,6 +1410,7 @@ export default function Settings() {
         }
       />
 
+      {pcDecides && <RetiredScoresNotice />}
       <FrozenNotice kinds={["race", "refresh", "profile_test"]} />
 
       {error && (

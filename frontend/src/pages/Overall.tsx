@@ -44,6 +44,8 @@ import StackedLineChartIcon from "@mui/icons-material/StackedLineChart";
 
 import { useVerdict } from "../hooks/useVerdict";
 import { api } from "../api/client";
+import RetiredScoresNotice from "../components/RetiredScoresNotice";
+import { usePcDecides } from "../hooks/usePcDecides";
 import type { OverallCorner, OverallOut, OverallProfile, FastestLegs} from "../api/types";
 import { FoldCard, HelpTip } from "../components/Explain";
 import PageHeader from "../components/PageHeader";
@@ -299,6 +301,7 @@ export default function Overall() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
+  const pcDecides = usePcDecides();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -348,6 +351,7 @@ export default function Overall() {
         }
       />
 
+      {pcDecides && <RetiredScoresNotice />}
       {loading && !data && (
         <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 2 }}>
           <CircularProgress size={20} />

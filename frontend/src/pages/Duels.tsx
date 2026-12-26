@@ -3356,11 +3356,24 @@ export default function Duels() {
               <Typography variant="body2">
                 <MilitaryTechIcon sx={{ fontSize: 16, verticalAlign: "text-bottom", color: "warning.main" }} />{" "}
                 <b>{card.incumbent.name || card.incumbent.label}</b> defends
-                {card.incumbent.overall != null
-                  ? ` (Overall ${fmtNum(card.incumbent.overall, 1)})`
-                  : ""}
-                {" "}as the ring&apos;s current #1.
+                {card.contenders === "pc" ? (
+                  "."
+                ) : (
+                  <>
+                    {card.incumbent.overall != null
+                      ? ` (Overall ${fmtNum(card.incumbent.overall, 1)})`
+                      : ""}
+                    {" "}as the ring&apos;s current #1.
+                  </>
+                )}
               </Typography>
+              {card.contenders === "pc" && (
+                <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+                  Your PC decides these matches. Unfinished matches go first, then profiles it hasn&apos;t tested,
+                  in an order suggested by the old scores.
+                  <HelpTip title="The old scores take turns: the old head-to-head rating, the fastest first paint, the fastest largest paint, the old Overall, then the profile whose settings differ most. Once your PC has tested a profile, only the PC's results place it. A profile that falls behind steps aside and is tried again after the others." />
+                </Typography>
+              )}
               {card.contenders === "ring" && (
                 <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
                   Challengers ordered by the match most likely to unseat the belt
@@ -3382,7 +3395,7 @@ export default function Duels() {
                     <TableRow>
                       <TableCell>#</TableCell>
                       <TableCell>Challenger</TableCell>
-                      <TableCell align="right">Overall</TableCell>
+                      <TableCell align="right">{card.contenders === "pc" ? "Old Overall" : "Overall"}</TableCell>
                       <TableCell align="right">Iterations</TableCell>
                       <TableCell>Why it's in the queue</TableCell>
                     </TableRow>

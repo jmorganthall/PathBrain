@@ -2296,7 +2296,7 @@ export interface DuelCard {
   } | null;
   queue: DuelCardEntry[];
   total?: number;
-  contenders: "ring" | "leaders" | "heirs" | "levers";
+  contenders: "ring" | "leaders" | "heirs" | "levers" | "pc";
   top_n: number;
   rematch_hours?: number;
   champion_freshness_days?: number;

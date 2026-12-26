@@ -46,8 +46,11 @@ from . import profile_names
 from . import decidability
 from . import host_adjust
 from . import host_pressure
+from . import lab
+from . import pc_order
 from .config_store import get_config
 from .database import session_scope
+from .domain.lab import Matchups, NextTest, PcStanding
 from .domain.verdict import OpenNomination
 from .logging_config import get_logger
 from .session_runtime import FailureStreak, FirewallUnavailable, SessionAbort, describe_failure
@@ -602,6 +605,46 @@ def _lab_decides(session) -> bool:
     from .lab import lab_config
 
     return lab_config(get_config(session)).decides_crown
+
+
+def _pc_decides(session, cfg: dict) -> bool:
+    """Whether the PC picks who is tested and ends the matches in a session of this kind: it
+    decides the crown, and the session is the ordinary ring (not a lever or legacy order)."""
+    return ("contenders" not in cfg or cfg["contenders"] in ("ring", None, "")) and _lab_decides(session)
+
+
+def _pc_line_up(session, field: dict, defender_fp: str, baseline: list[dict] | None,
+                ratings: dict[str, dict], found: Matchups) -> list[NextTest]:
+    """Who the PC tests next against ``defender_fp`` (`pc_order.line_up`), minus profiles the
+    firewall can't be set to and matches that could not differ."""
+    profiles = {p["fingerprint"]: p for p in field["profiles"]
+                if p["fingerprint"] == defender_fp or _reachable(p["settings"], baseline)}
+    line = pc_order.line_up(
+        session, found, defender_fp, profiles, ratings,
+        {n.fingerprint: n.reason for n in _open_nominations()},
+        live=fingerprint(baseline) if baseline else None)
+    blocked = undecidable_bouts(field, defender_fp, [c.fingerprint for c in line])
+    return [c for c in line if c.fingerprint not in blocked]
+
+
+def _adjudicate_on_pc(seat: _Seat, found: Matchups) -> tuple[str | None, str]:
+    """The stopping rule when the PC decides the crown: the match ends when the PC's pairs end
+    it, whatever the NAS scored. A win or a clear loss is a verdict; trailing early or too close
+    to call frees the seat as a draw. With no PC pairs coming in (the PC is asleep or in use)
+    the match waits, and is carried to the next session like any open match."""
+    now = pc_order.against(found, seat.reference_fp)
+    if seat.fp not in now:
+        return None, ""
+    seat.pc = now[seat.fp]
+    if seat.pc.result == "open":
+        return None, ""
+    if seat.pc_before is not None and seat.pc_before.result == seat.pc.result \
+            and seat.pc.pairs < seat.pc_before.pairs + pc_order.BEHIND_PAIRS:
+        return None, ""  # seated again after an earlier answer: give it new pairs first
+    verdict = {"won": "challenger", "lost": "incumbent", "behind": "draw", "close": "draw"}[seat.pc.result]
+    lead = {"won": "the PC says it wins", "lost": "the PC says it loses",
+            "behind": "set aside, behind on the PC so far", "close": "too close to call on the PC"}[seat.pc.result]
+    return verdict, f"{lead}: {seat.pc.detail}"
 
 
 def title_seed(session) -> tuple[str, str | None] | None:
@@ -3049,6 +3092,10 @@ class _Seat:
         # Seated in the prospect seat (a thin profile whose pooled ceiling reaches the
         # crown), under the shorter `prospect_max_pairs` cap.
         self.prospect = False
+        # When the PC decides the crown: where this match stands on the PC's pairs, and where
+        # it stood when it was seated. None: the PC has no pairs for it.
+        self.pc: PcStanding | None = None
+        self.pc_before: PcStanding | None = None
 
 
 def _append_crown(seat: _Seat, leg: _Leg, usable: list[_Leg]) -> None:
@@ -3728,6 +3775,9 @@ def _match_record(seat: _Seat, inc: dict, *, method: str, verdict: str, reason: 
         # close (or a restart) with its margins intact rather than restarted from zero.
         "sessions": list(seat.sessions),
         "carried": len(seat.sessions) > 1,
+        # The PC's answer, when it decided this match. The Overall fields above are then the
+        # NAS's retired reading of the same rounds, kept as a record.
+        **({"pc": seat.pc.model_dump(mode="json")} if seat.pc is not None else {}),
     }
 
 
@@ -3926,6 +3976,10 @@ def _run_ring(
     cadence = belt_every(cfg)
     n_seats = seats(cfg)
     only_browser = browser_only(cfg)
+    # When the PC decides the crown it also decides who is tested and when a match is over;
+    # the NAS's scores only suggest an order (`pc_order`).
+    with session_scope() as session:
+        pc_decides = campaign is None and _pc_decides(session, cfg)
     overrides = leg_overrides(leg_iterations, only_browser)
     streak_needed = streak_to_decide(alpha, min_pairs, max_pairs, streak_wins)
     mode = str(cfg.get("contenders", "ring") or "ring")
@@ -4350,7 +4404,7 @@ def _run_ring(
             ratings = ledger_ratings(session)
             # The Overall ranking's open question, re-read every cycle so a tie the last
             # round just settled stops being fought (None under any policy but fused).
-            fused_target = None if campaign is not None else _fused_target(session, cfg)
+            fused_target = None if campaign is not None or pc_decides else _fused_target(session, cfg)
             # What a seat can still settle tonight: the fit's open question is seated
             # first only when its rounds-to-separate fit the window that remains.
             round_budget = (
@@ -4430,7 +4484,7 @@ def _run_ring(
             # without taking the belt (their shared record doesn't favour it yet) has
             # raised the most informative question on the ledger, so the pair re-opens.
             rematch_now: frozenset[str] | None = None
-            if matchups and not draining:
+            if matchups and not draining and not pc_decides:
                 rematch_now = _rematch_candidate(matchups, incumbent_fp, belt_now, rematched)
                 if rematch_now is not None:
                     rematched.add(rematch_now)
@@ -4481,6 +4535,9 @@ def _run_ring(
                     history=levers_mod.rounds_by_lever(ledger, settings_by_fp, base=base_fp),
                     settled=settled,
                 )
+            pc_found = lab.crown_matchups(session) if pc_decides and not draining and len(seated) < n_seats else None
+            pc_line = (_pc_line_up(session, field, incumbent_fp, baseline, ratings, pc_found)
+                       if pc_found is not None else [])
             while not draining and len(seated) < n_seats:
                 snap = next(
                     (c for c in carried if str(c.get("incumbent")) == incumbent_fp), None
@@ -4519,6 +4576,11 @@ def _run_ring(
                         # A generated step is a profile the field has never seen: it joins
                         # the session's map so the leg can be applied, named and recorded.
                         settings_by_fp.setdefault(challenger_fp, variant["profile"])
+                elif pc_found is not None:
+                    prospect = False
+                    up = next((c for c in pc_line
+                               if frozenset((incumbent_fp, c.fingerprint)) not in fought), None)
+                    challenger_fp, why_challenger = (up.fingerprint, up.why) if up else (None, "")
                 else:
                     pick_kw = dict(
                         heirs=heirs, baseline=baseline, cooldown_hours=cooldown_hours,
@@ -4574,6 +4636,9 @@ def _run_ring(
                 )
                 fresh.prospect = is_prospect
                 fresh.lever = dict(variant["lever"]) if variant else None
+                if pc_found is not None:
+                    before = pc_order.against(pc_found, incumbent_fp)
+                    fresh.pc_before = before[challenger_fp] if challenger_fp in before else None
                 fresh.sessions.append(duel_id)
                 seated.append(fresh)
                 log.info("Duel %s seat %d: challenger %s (%s)", duel_id, len(seated),
@@ -4674,8 +4739,14 @@ def _run_ring(
         lead = trail  # the closing leg opens the next cycle (None if the window cut it)
 
         # 3. Adjudicate every seated match and free the decided seats.
+        pc_now = None
+        if pc_decides:
+            with session_scope() as session:
+                pc_now = lab.crown_matchups(session)
         for seat in list(seated):
-            if seat.verdict is None:
+            if seat.verdict is None and pc_now is not None:
+                seat.verdict, seat.reason = _adjudicate_on_pc(seat, pc_now)
+            elif seat.verdict is None:
                 seat.verdict, seat.reason = _adjudicate(
                     seat, method=method, min_pairs=min_pairs,
                     max_pairs=prospect_cap if seat.prospect else max_pairs,
@@ -5189,7 +5260,8 @@ def fight_card(session, limit: int = 12, contenders: str | None = None,
     heirs = _engine_heirs(_compute_heirs(field, session, live))
     profiles = {p["fingerprint"]: p for p in field.get("profiles", [])}
     # The Overall ranking's open question — the same read the engine makes each cycle.
-    fused_target = _fused_target(session, cfg)
+    pc_decides = _pc_decides(session, cfg)
+    fused_target = None if pc_decides else _fused_target(session, cfg)
     round_budget = (
         _session_round_budget(session, cfg, 60.0 * float(cfg.get("duration_minutes", 120) or 120))
         if fused_target else None
@@ -5233,8 +5305,10 @@ def fight_card(session, limit: int = 12, contenders: str | None = None,
         session, field, ratings, incumbent_fp, baseline=live,
         cooldown_hours=rematch_hours(cfg),
         rank_sigma=(rank_sigma(cfg) if crown_rule(cfg) == RATING_RULE else None),
-    ) if mode == "ring" else None
-    order, dropped = queue_with_reasons(
+    ) if mode == "ring" and not pc_decides else None
+    pc_line = {c.fingerprint: c for c in _pc_line_up(
+        session, field, incumbent_fp, live, ratings, lab.crown_matchups(session))} if pc_decides else {}
+    order, dropped = (list(pc_line), {}) if pc_decides else queue_with_reasons(
         field,
         heirs,
         incumbent_fp,
@@ -5248,7 +5322,7 @@ def fight_card(session, limit: int = 12, contenders: str | None = None,
     )
     # The ring's reason for each entry — so the preview explains the running order in the
     # ladder's own terms rather than restating the pooled standings.
-    ring_why = {
+    ring_why = {} if pc_decides else {
         c["fingerprint"]: c
         for c in contender_order(
             field, ratings, incumbent_fp, baseline=live, heirs=heirs, fused=fused_target,
@@ -5323,15 +5397,15 @@ def fight_card(session, limit: int = 12, contenders: str | None = None,
             # queue is ordered by, and why it sits where it does.
             "rating": (ring_why.get(fp) or {}).get("rating"),
             "ceiling": (ring_why.get(fp) or {}).get("ceiling"),
-            "ring_why": (ring_why.get(fp) or {}).get("why"),
+            "ring_why": pc_line[fp].why if fp in pc_line else (ring_why.get(fp) or {}).get("why"),
             # Its priority tier — the ring is never given to a lower tier while a higher
             # one still has someone waiting, so this is the real running order.
-            "tier": tiers.get(fp, FILLER_TIER),
-            "tier_name": TIER_NAMES.get(tiers.get(fp, FILLER_TIER), "untested"),
+            "tier": pc_line[fp].tier if fp in pc_line else tiers.get(fp, FILLER_TIER),
+            "tier_name": pc_line[fp].tier_name if fp in pc_line else TIER_NAMES.get(tiers.get(fp, FILLER_TIER), "untested"),
             # Fought inside the rematch window. It is NOT skipped for that any more — the
             # cooldown only decides the order among equals, so this bout still runs (last
             # within its tier) rather than handing the ring to an unmeasured profile.
-            "on_cooldown": _recently_decided(session, incumbent_fp, fp, cooldown_hours),
+            "on_cooldown": fp not in pc_line and _recently_decided(session, incumbent_fp, fp, cooldown_hours),
         }
 
     inc = profiles[incumbent_fp]
@@ -5357,7 +5431,7 @@ def fight_card(session, limit: int = 12, contenders: str | None = None,
         },
         "queue": [_entry(fp, i + 1) for i, fp in enumerate(order[: max(int(limit), 1)])],
         "total": len(order),
-        "contenders": mode,
+        "contenders": "pc" if pc_decides else mode,
         "top_n": int(cfg.get("contender_top_n", 8) or 8),
         "rematch_hours": cooldown_hours,
         # The belt-holder's own ring rating — the bar every ceiling above is measured against.
