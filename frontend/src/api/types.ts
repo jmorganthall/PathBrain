@@ -4876,6 +4876,31 @@ export interface HostPressure {
   attribution?: "host" | "pathbrain" | "quiet" | null;
 }
 
+/** GET /lab/loads — every page load of one site under one profile, for one metric. */
+export interface LabSiteSpread {
+  site: string;
+  fingerprint: string;
+  name: string;
+  loads: { run_id: number; at: string; value: number; outlier: boolean }[];
+  median: number | null;
+  fastest: number | null;
+  slowest: number | null;
+  quarter: number | null;
+  three_quarters: number | null;
+  outliers: number;
+  unmeasured: number;
+  left_out: { reason: string; loads: number }[];
+}
+
+export interface LabLoads {
+  days: number;
+  metric: string;
+  unit: "ms" | "score" | "count";
+  metrics: string[];
+  condition: string | null;
+  rows: LabSiteSpread[];
+}
+
 /** GET /lab/status — what the test desktop is doing right now. */
 export interface LabStatus {
   state: "no_token" | "off" | "never_seen" | "gone" | "in_use" | "ready" | "measuring";

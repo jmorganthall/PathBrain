@@ -15,6 +15,12 @@ from sqlalchemy.types import JSON, TypeDecorator
 SmoothnessMetric = Literal["layout_shift", "blocking_time", "long_task_time", "long_task_count"]
 
 
+#: How a matchup is won (`lab._judge`). "typical": clearly better on a typical load of
+#: something, clearly worse on none. "typical_and_slow": the slowest loads are judged too, and
+#: any site where a profile is clearly worse stops it from winning.
+LabRule = Literal["typical", "typical_and_slow"]
+
+
 class LabConfig(BaseModel):
     """The ``lab`` config section. ``sites`` must also be on the extension's site list on
     the desktop. A run past ``max_window_minutes`` opens no window."""
@@ -22,7 +28,8 @@ class LabConfig(BaseModel):
     enabled: bool = False
     sites: list[str] = Field(default_factory=lambda: [
         "wikipedia.org", "news.google.com", "reddit.com", "youtube.com", "slickdeals.net"])
-    loads_per_site: int = 2
+    #: Three, so one odd load cannot move a site's median (the median of two is their average).
+    loads_per_site: int = 3
     max_window_minutes: float = 30
     #: When True, the lab's paired matches decide the Verdict (`lab.decide`), so Auto-apply
     #: follows them. Until they name a winner the sitting crown is held: no switch, no
@@ -33,6 +40,7 @@ class LabConfig(BaseModel):
     #: What smoothness is read from, judged beside first and largest paint. None means
     #: smoothness is not judged and the two paints decide alone.
     smoothness_metric: Optional[SmoothnessMetric] = "layout_shift"
+    rule: LabRule = "typical"
 
 
 class LongTasks(BaseModel):
@@ -174,6 +182,8 @@ class LabSummary(BaseModel):
 LAB_METRICS = ("largest_paint", "first_paint", "latency_under_load", "time_to_first_byte",
                "layout_shift", "blocking_time", "long_task_time", "long_task_count")
 PAINTS = ("first_paint", "largest_paint")
+#: Each paint's slowest load of a site in a round, beside its median above.
+SLOW_PAINTS = ("first_paint_slowest", "largest_paint_slowest")
 
 
 class WindowReading(BaseModel):
@@ -185,7 +195,54 @@ class WindowReading(BaseModel):
     condition: Optional[str] = None  # None means an ordinary (unloaded) link
     started_at: datetime
     sites: dict[str, dict[str, float]] = Field(default_factory=dict)
+    #: Per site, `SLOW_PAINTS`. A site loaded once has none: one load has no slow side.
+    slowest: dict[str, dict[str, float]] = Field(default_factory=dict)
     latency_under_load: Optional[float] = None  # None means no latency probe ran
+
+
+class LabLoad(BaseModel):
+    """One page load for one metric, as measured."""
+
+    run_id: int
+    at: datetime
+    value: float
+    outlier: bool = False  # far from this profile's other loads of the site; it still counts
+
+
+class LeftOut(BaseModel):
+    """Loads kept in the raw record but left out of every result, and why."""
+
+    reason: str
+    loads: int
+
+
+class SiteSpread(BaseModel):
+    """Every load of one site under one profile, for one metric. The summary numbers are None
+    when no load measured the metric; the quartiles also need `lab_loads.MIN_FOR_SPREAD`."""
+
+    site: str
+    fingerprint: str
+    name: str
+    loads: list[LabLoad] = Field(default_factory=list)  # oldest first
+    median: Optional[float] = None
+    fastest: Optional[float] = None
+    slowest: Optional[float] = None
+    quarter: Optional[float] = None  # a quarter of loads were at or under this
+    three_quarters: Optional[float] = None  # three quarters were at or under this
+    outliers: int = 0
+    unmeasured: int = 0  # counted loads where the page never produced this metric
+    left_out: list[LeftOut] = Field(default_factory=list)
+
+
+class LabLoads(BaseModel):
+    """Every stored load behind the lab's results, one metric at a time."""
+
+    days: int
+    metric: str
+    unit: Literal["ms", "score", "count"]
+    metrics: list[str]
+    condition: Optional[str] = None  # None means an ordinary (unloaded) link
+    rows: list[SiteSpread] = Field(default_factory=list)
 
 
 class MetricMatch(BaseModel):
@@ -216,18 +273,29 @@ class PairResult(BaseModel):
     gaps_pct: dict[str, float] = Field(default_factory=dict)
 
 
+class SiteCall(BaseModel):
+    """One site where one side is clearly better on one judged measure."""
+
+    site: str
+    metric: str
+    better: Literal["a", "b"]
+    gap_pct: float  # median over the pairs, b minus a: positive means a was better
+
+
 class HeadToHead(BaseModel):
     """Profile a against profile b under one load condition.
 
     ``outcome``: ``won`` (``winner`` is clearly better on something and clearly worse on
     nothing, or the paints split and it is clearly nearer both bests); ``trade_off`` (each is
     clearly better on something, no winner); ``unclear`` (enough pairs, nothing settled);
-    ``too_few_pairs``."""
+    ``too_few_pairs``. Under the "typical_and_slow" rule a win is also refused, as a
+    ``trade_off``, when ``site_calls`` holds a site the winner is clearly worse on."""
 
     a: str
     b: str
     days: int
     condition: Optional[str] = None  # None means an ordinary (unloaded) link
+    rule: LabRule = "typical"
     judged_on: list[str]
     pairs: int
     outcome: Literal["won", "trade_off", "unclear", "too_few_pairs"]
@@ -236,6 +304,7 @@ class HeadToHead(BaseModel):
     #: (positive favours a). None means no pair measured both paints.
     paint_distance_pct: Optional[float] = None
     metrics: list[MetricMatch]
+    site_calls: list[SiteCall] = Field(default_factory=list)
     results: list[PairResult] = Field(default_factory=list)
 
 
