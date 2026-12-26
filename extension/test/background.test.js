@@ -13,7 +13,7 @@ const DIR = path.join(__dirname, "..");
 
 function sandbox({ status = 200, granted = true } = {}) {
   const alarms = {};
-  const env = { cpu: 0.1, idle: "active", badge: "", json: {} };
+  const env = { cpu: 0.1, idle: "active", badge: "", json: {}, session: {} };
   const scripts = new Set();
   const store = {};
   const listeners = {};
@@ -31,7 +31,8 @@ function sandbox({ status = 200, granted = true } = {}) {
     system: { cpu: { getInfo: async () => { ticks += 100; return { processors: [{ usage: { total: ticks, idle: ticks * (1 - env.cpu) } }] }; } } },
     idle: { queryState: async () => env.idle, setDetectionInterval() {}, onStateChanged: on("idle") },
     runtime: { id: "me", getManifest: () => ({ version: "0" }), onMessage: on("message"), onInstalled: on("installed"), onStartup: on("startup"), openOptionsPage() {} },
-    storage: { local: { get, set: async (o) => Object.assign(store, JSON.parse(JSON.stringify(o))), remove: async () => {} }, onChanged: on("changed") },
+    storage: { local: { get, set: async (o) => Object.assign(store, JSON.parse(JSON.stringify(o))), remove: async () => {} },
+      session: { get: async (q) => Object.assign({}, q, env.session), set: async (o) => { Object.assign(env.session, o); } }, onChanged: on("changed") },
     permissions: { contains: async () => granted, onAdded: on("padded"), onRemoved: on("premoved") },
     scripting: {
       unregisterContentScripts: async ({ ids }) => { await tick(); for (const i of ids) if (!scripts.delete(i)) throw new Error("no such id"); },
@@ -39,12 +40,14 @@ function sandbox({ status = 200, granted = true } = {}) {
     },
     alarms: { get: async (n) => alarms[n], create: (n, o) => { alarms[n] = o; }, onAlarm: on("alarm") },
     tabs: { onRemoved: on("tabgone") },
+    power: { requestKeepAwake: (level) => { env.awake = level; }, releaseKeepAwake: () => { env.awake = null; } },
+    debugger: { onEvent: on("inspected"), onDetach: on("detached") },
     action: { setBadgeText: async ({ text }) => { env.badge = text; } },
   };
   // The next ask, 5 s away, must not keep the test process alive.
   const later = (fn, ms) => { const t = setTimeout(fn, ms); if (ms >= 5000) t.unref(); return t; };
   const ctx = {
-    chrome, URL, URLSearchParams, AbortController, AbortSignal, setTimeout: later, clearTimeout, setInterval, clearInterval, console: { log() { throw new Error("logged"); } },
+    chrome, URL, URLSearchParams, AbortController, AbortSignal, setTimeout: later, clearTimeout, setInterval, clearInterval, performance, console: { log() { throw new Error("logged"); } },
     fetch: async (url, init) => { calls.push({ url, init }); if (status === 0) throw new Error("down"); return { status, ok: status === 200, json: async () => env.json }; },
   };
   ctx.navigator = { onLine: true };
@@ -195,16 +198,24 @@ test("a refused Run now says why and leaves nothing running", async () => {
   assert.match(s.store.lab_run.message, /address and token/);
 });
 
-/** A sandbox whose lab window "loads" pages: leaving each one sends the message ``page`` returns. */
+/** A sandbox whose test tab "loads" pages: leaving each one sends the message ``page`` returns. */
 function withPages(s, page, kind = () => ({ frame_ms: 17, status: 200, blocked: false, sign_in: false })) {
   const c = s.chrome;
   let at = null;
-  c.windows = { create: async (o) => { s.env.opened = o; return { id: 1, tabs: [{ id: 5 }] }; }, remove: async () => { s.env.closed = true; } };
+  const did = s.env.did = [];
+  const note = (name, answer) => async (...args) => { did.push([name, ...args]); return answer; };
+  c.windows = { getLastFocused: async () => { if (s.env.noWindow) throw new Error("No last-focused window"); return { id: 1 }; },
+    create: note("window", { id: 2, tabs: [{ id: 5, windowId: 2 }] }) };
+  c.tabGroups = { query: async () => (s.env.groups || []), update: note("group look") };
+  Object.assign(c.debugger, { attach: note("attach"), detach: note("detach"), sendCommand: note("command") });
   c.tabs = {
+    create: note("tab", { id: 5, windowId: 1 }), group: note("group", 9), ungroup: note("ungroup"),
+    remove: async () => { s.env.closed = true; },
     onRemoved: c.tabs.onRemoved,
     onUpdated: { addListener: (fn) => { c.done = fn; }, removeListener() {} },
     sendMessage: async () => { const k = kind(at); if (!k) throw new Error("no receiver"); return k; },
     update: async (_id, { url }) => {
+      if (!url) return; // muting it
       if (at && kind(at)) s.listeners.message(Object.assign({ type: "pb-record" }, page(at)), { id: "me", tab: { id: 5 } });
       at = url.startsWith("https") ? new URL(url).hostname : null;
       setTimeout(() => c.done(5, { status: "complete" }), 1);
@@ -263,6 +274,7 @@ test("the lock test measures just after the lock and again later, and never asks
   s.send({ type: "pb-lock-test" });
   await until(() => s.store.lab_lock_test && s.store.lab_lock_test.lines.length === 2);
   assert.match(s.store.lab_lock_test.lines[0], /^Just locked: 3 of 3 pages timed, one load each\. A frame every 17 ms/);
+  assert.match(s.store.lab_lock_test.lines[0], /This browser can measure while the computer is locked\.$/);
   assert.match(s.store.lab_lock_test.lines[1], /^Locked for a while: 3 of 3/);
   assert.equal(s.calls.length, 0);
 });
@@ -281,7 +293,7 @@ test("the test loads the sites PathBrain tests, and a page passed through is not
   s.store.lab_sites = ["wikipedia.org", "reddit.com"];
   const update = s.chrome.tabs.update;
   s.chrome.tabs.update = async (id, to) => {
-    if (to.url.includes("reddit")) s.listeners.message({ type: "pb-record", record: rec("www.reddit.com", 1), hidden: false, frame_ms: null }, { id: "me", tab: { id: 5 } });
+    if (to.url && to.url.includes("reddit")) s.listeners.message({ type: "pb-record", record: rec("www.reddit.com", 1), hidden: false, frame_ms: null }, { id: "me", tab: { id: 5 } });
     return update(id, to);
   };
   s.send({ type: "pb-lab-check" });
@@ -302,21 +314,22 @@ function forced(page) {
 }
 const posts = (s, end) => s.calls.filter((c) => c.url.endsWith(end) && c.init.method === "POST");
 
-test("a forced round runs while the PC is in use, in front, and leaves out a page someone touched", async () => {
+test("a forced round runs while the PC is in use, behind its tab, and flags a page someone touched", async () => {
   const s = forced((host) => ({ record: rec(host, 1), hidden: false, touched: host === "reddit.com", frame_ms: 17 }));
   s.listeners.alarm({ name: "pathbrain-lab" });
   await until(() => posts(s, "/api/lab/samples").length);
-  assert.equal(s.env.opened.focused, true);
-  assert.deepEqual(JSON.parse(posts(s, "/api/lab/samples")[0].init.body).records.map((r) => r.host), ["wikipedia.org"]);
+  assert.deepEqual(JSON.parse(posts(s, "/api/lab/samples")[0].init.body).records.map((r) => [r.host, r.way, r.flags]),
+    [["reddit.com", "tab", ["touched"]], ["wikipedia.org", "tab", []]]);
   assert.ok(s.calls.some((c) => /can_force=true/.test(c.url)));
   assert.ok(s.calls.some((c) => /measuring=4&page=[12]&pages=2/.test(c.url)), "says how far it is");
   await s.settle();
   assert.equal(s.store.lab_forced.on, false);
-  assert.equal(posts(s, "/force/stop").length, 0, "closing its own window is not a Stop");
+  assert.equal(posts(s, "/force/stop").length, 0, "closing its own tab is not a Stop");
 });
 
 for (const [how, act, told] of [
-  ["closing its window", (s) => s.listeners.tabgone(5), 1],
+  ["closing its tab or group", (s) => s.listeners.tabgone(5), 1],
+  ["Cancel on the debugging bar", (s) => s.listeners.detached({ tabId: 5 }, "canceled_by_user"), 1],
   ["Stop in the popup", (s) => s.send({ type: "pb-force-stop" }), 1],
   ["Stop in PathBrain", (s) => { s.env.json = { open: false }; }, 0]]) {
   test(`${how} ends a forced round at once and sends nothing`, async () => {
@@ -332,3 +345,115 @@ for (const [how, act, told] of [
     assert.equal(posts(s, "/force/stop").length, told);
   });
 }
+
+test("each load is shown to PathBrain between two pages, and the round still goes whole", async () => {
+  for (const live of [true, undefined]) { // an older PathBrain doesn't say it takes them
+    const s = sandbox();
+    s.store.upload = { server: "http://pb.lan:8000", token: "t" };
+    s.store.lab = { enabled: true, device: "PC" };
+    s.env.idle = "idle";
+    s.env.json = { open: true, window_id: 4, live, sites: ["reddit.com", "wikipedia.org"], loads_per_site: 1 };
+    withPages(s, (host) => ({ record: rec(host, 1), hidden: false, frame_ms: 17 }));
+    const pageAt = [];
+    const update = s.chrome.tabs.update;
+    s.chrome.tabs.update = async (id, to) => { if (to.url) pageAt.push([to.url, posts(s, "/api/lab/load").length]); return update(id, to); };
+    s.listeners.alarm({ name: "pathbrain-lab" });
+    await until(() => posts(s, "/api/lab/samples").length);
+    const shown = posts(s, "/api/lab/load").map((c) => JSON.parse(c.init.body).records.map((r) => r.host));
+    assert.deepEqual(shown, live ? [["reddit.com"], ["wikipedia.org"]] : []);
+    if (live) assert.deepEqual(pageAt.map(([, n]) => n), [0, 0, 1, 1], "the first is sent before the second page opens");
+    assert.equal(JSON.parse(posts(s, "/api/lab/samples")[0].init.body).records.length, 2);
+  }
+});
+
+test("a report on this computer is sent when PathBrain asks, and no round runs with it", async () => {
+  const s = sandbox();
+  s.store.upload = { server: "http://pb.lan:8000", token: "t" };
+  s.store.lab = { enabled: true, device: "PC" };
+  s.env.idle = "idle";
+  s.env.json = { open: false, report_due: true };
+  s.listeners.alarm({ name: "pathbrain-lab" });
+  await until(() => posts(s, "/api/lab/machine").length);
+  const report = JSON.parse(posts(s, "/api/lab/machine")[0].init.body);
+  assert.deepEqual([report.device, report.cpu, report.request_ms.length], ["PC", null, 30]);
+  assert.ok(report.speed.length > 1);
+});
+
+test("the test tab opens behind the one in use, in the PathBrain group, and is kept drawing", async () => {
+  const s = sandbox();
+  withPages(s, (host) => ({ record: rec(host, 1), hidden: false }));
+  const T = require("../lib/testtab.js");
+  const ids = [];
+  assert.equal(await T.open(s.chrome, async (id) => ids.push(id)), 5);
+  assert.deepEqual(ids, [5]);
+  const did = s.env.did;
+  assert.deepEqual(did[0], ["tab", { windowId: 1, url: "about:blank", active: false }]);
+  assert.ok(!did.some(([what]) => what === "window"), "no window of its own");
+  assert.deepEqual(did.find(([what]) => what === "group look")[2], { title: "PathBrain", color: "cyan", collapsed: false });
+  assert.deepEqual(did.filter(([what]) => what === "command").map((d) => d[2]),
+    ["Emulation.setFocusEmulationEnabled", "Emulation.setDeviceMetricsOverride", "Page.enable", "Page.startScreencast"]);
+  s.env.groups = [{ id: 3 }];
+  await T.open(s.chrome, async () => {});
+  assert.deepEqual(did.filter(([what]) => what === "group")[1][1], { tabIds: [5], groupId: 3 }); // joins the one there
+});
+
+test("the computer is kept awake for a round and no longer, and a load it slept through is flagged", async () => {
+  const s = sandbox();
+  let during = null;
+  withPages(s, (host) => { during = s.env.awake; return { record: rec(host, 1), hidden: false }; });
+  s.store.lab_sites = ["wikipedia.org"];
+  s.lab.SLEEP_GAP_MS = -1; // any gap at all counts as sleep
+  s.send({ type: "pb-lab-check" });
+  await until(() => s.store.lab_status && /timed/.test(s.store.lab_status.message));
+  assert.match(s.store.lab_status.message, /went to sleep during it/);
+  assert.equal(during, "system");
+  assert.equal(s.env.awake, null);
+});
+
+test("with no window open the test tab gets one, not focused", async () => {
+  const s = sandbox();
+  withPages(s, (host) => ({ record: rec(host, 1), hidden: false }));
+  s.env.noWindow = true;
+  await require("../lib/testtab.js").open(s.chrome, async () => {});
+  assert.deepEqual(s.env.did[0], ["window", { url: "about:blank", focused: false }]);
+});
+
+test("a round somebody cancels while it was idle is dropped, and not tried again in the same run", async () => {
+  const s = forced((host) => ({ record: rec(host, 1), hidden: false }));
+  s.env.json.forced = false;
+  s.env.idle = "idle";
+  const update = s.chrome.tabs.update;
+  s.chrome.tabs.update = async (id, to) => { if (to.url && to.url.includes("wikipedia")) s.listeners.detached({ tabId: 5 }, "canceled_by_user"); return update(id, to); };
+  s.listeners.alarm({ name: "pathbrain-lab" });
+  await until(() => s.store.lab_status && /Cancel was pressed/.test(s.store.lab_status.message));
+  assert.match(s.store.lab_status.message, /The round was dropped; the next run gets a new one/);
+  assert.equal(posts(s, "/api/lab/samples").length, 0);
+  assert.equal(s.store.lab_last_window, 4);
+  assert.equal(s.env.closed, true);
+});
+
+test("a browser that refuses its inspect tools says so, and opens no window instead", async () => {
+  const s = forced((host) => ({ record: rec(host, 1), hidden: false }));
+  s.env.json.forced = false;
+  s.env.idle = "idle";
+  s.chrome.debugger.attach = async () => { throw new Error("Cannot attach to this target."); };
+  s.listeners.alarm({ name: "pathbrain-lab" });
+  await until(() => s.store.lab_status);
+  assert.match(s.store.lab_status.message, /A test round failed\. Cannot attach/);
+  assert.equal(s.env.closed, true);
+});
+
+test("a round on a locked computer that drew nothing tells PathBrain it can't measure while locked", async () => {
+  const s = forced((host) => ({ record: rec(host, 1), hidden: true }));
+  s.env.json.forced = false;
+  s.env.idle = "locked";
+  s.listeners.alarm({ name: "pathbrain-lab" });
+  await until(() => s.store.lab_locked && posts(s, "/api/lab/samples").length);
+  assert.deepEqual(s.store.lab_locked, { version: "0", drew: false });
+  await s.settle();
+  s.listeners.alarm({ name: "pathbrain-lab" });
+  await until(() => s.calls.some((c) => /locked_ok=false/.test(c.url)));
+  assert.ok(s.calls.some((c) => /locked_ok=false/.test(c.url)));
+  assert.equal(s.lab.drew([{ record: { flags: ["no_page"] } }]), null, "nothing arrived, so nothing learned");
+  assert.equal(s.lab.drew([{ record: { flags: ["site_error"] } }]), true);
+});

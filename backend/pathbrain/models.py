@@ -32,6 +32,7 @@ from .database import Base
 from .domain.background_load import LoadReport, LoadReportJSON
 from .domain.results import SiteLoads, SiteLoadsJSON
 from .domain.blind import PipesJSON
+from .domain.devices import MachineReport, MachineReportJSON
 from .domain.lab import LabRecord, LabRecordJSON
 
 
@@ -1353,6 +1354,18 @@ class RunSiteLoads(Base):
 
     run_id: Mapped[int] = mapped_column(Integer, ForeignKey("runs.id"), primary_key=True)
     loads: Mapped[SiteLoads] = mapped_column(SiteLoadsJSON)
+
+
+class PcReport(Base):
+    """What a test PC said about itself (`pc_rank`): append-only, the latest few are read."""
+
+    __tablename__ = "pc_reports"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    # The device name set in the extension. None means the extension was given no name.
+    device: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    report: Mapped[MachineReport] = mapped_column(MachineReportJSON)
 
 
 class BlindSessionStatus(str, enum.Enum):

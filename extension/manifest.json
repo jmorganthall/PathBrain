@@ -10,9 +10,11 @@
     "alarms",
     "debugger",
     "idle",
+    "power",
     "scripting",
     "storage",
     "system.cpu",
+    "system.memory",
     "tabGroups"
   ],
   "host_permissions": [

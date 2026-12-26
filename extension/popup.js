@@ -1,19 +1,33 @@
-/* PathBrain Field Recorder — the toolbar popup: Run now, Stop, and how much it has collected. */
+/* PathBrain Field Recorder — the toolbar popup: Run now, Stop, how much it has collected, and what is
+   missing when this computer isn't set up to test. */
 (function () {
   "use strict";
   const $ = (id) => document.getElementById(id);
   const many = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
+  const L = globalThis.PathBrainLab;
+  const U = globalThis.PathBrainUpload;
+
   let forced = false;
 
+  async function showSetup() {
+    const { upload, lab } = await chrome.storage.local.get({ upload: null, lab: null });
+    const origin = upload && U.normalizeServer(upload.server);
+    const allowed = !!origin && await chrome.permissions.contains({ origins: [U.originPattern(origin)] });
+    const problem = L.setupProblem({ upload, lab, allowed });
+    $("setup").hidden = !problem;
+    $("setup").textContent = problem || "";
+  }
+
   async function render() {
+    await showSetup();
     const { lab_run, lab_status, lab_forced } = await chrome.storage.local.get({ lab_run: null, lab_status: null, lab_forced: null });
     forced = !!(lab_forced && lab_forced.on);
     $("about").hidden = forced;
     if (forced) {
       $("title").textContent = "Testing now";
       $("count").textContent = `Page ${Math.max(1, lab_forced.page)} of ${lab_forced.pages}.`;
-      $("message").textContent = "Started with Force test now in PathBrain. Leave the test window in front until it closes.";
+      $("message").textContent = "Started with Force test now in PathBrain. It runs in the tab group named PathBrain. You can keep using this PC, but heavy use can spoil a page.";
       $("go").textContent = "Stop";
       $("go").className = "stop";
       $("go").disabled = false;

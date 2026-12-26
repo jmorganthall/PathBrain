@@ -24,7 +24,7 @@ def _clean():
         s.query(LabSample).delete()
 
 
-def _window(fp: str, minute: int, loads: list[tuple[str, float | None, list[str]]]) -> None:
+def _window(fp: str, minute: int, loads: list[tuple[str, float | None, list[str]]], way: str | None = None) -> None:
     """One completed run and its loads, as (host, largest paint, flags) in the order loaded."""
     start = START + timedelta(minutes=minute)
     with session_scope() as s:
@@ -35,7 +35,7 @@ def _window(fp: str, minute: int, loads: list[tuple[str, float | None, list[str]
         for i, (host, lcp, flags) in enumerate(loads):
             s.add(LabSample(run_id=run.id, seq=i, record=LabRecord(
                 v=1, host=host, recorded_at=(start + timedelta(seconds=10 * i + 1)).isoformat(),
-                fcp_ms=100.0, lcp_ms=lcp, flags=flags)))
+                fcp_ms=100.0, lcp_ms=lcp, flags=flags, way=way)))
 
 
 def _pairs(a: str, b: str):
@@ -73,6 +73,15 @@ def test_failures_are_counted_by_profile_and_a_slow_load_is_not_one(client):
         ("fl-bad", 4, {FLAG_WORDS["timeout"]: 2, FLAG_WORDS["busy_pc"]: 1}), ("fl-good", 2, {})]
     good = next(r for r in body["rows"] if r["fingerprint"] == "fl-good")
     assert [x["value"] for x in good["loads"]] == [400, 60000]
+
+
+def test_a_round_from_the_tab_group_is_never_paired_with_one_from_a_window():
+    _window("wy-a", 0, [("reddit.com", 400, [])])
+    _window("wy-b", 5, [("reddit.com", 500, [])], way="tab")
+    assert _pairs("wy-a", "wy-b") == []
+    _window("wy-a", 10, [("reddit.com", 410, [])], way="tab")
+    [(a, b)] = _pairs("wy-a", "wy-b")
+    assert a.way == b.way == "tab"
 
 
 def test_the_extension_and_pathbrain_know_the_same_flags():

@@ -23,7 +23,7 @@ PathBrain switches settings and keeps the books. A wired desktop does the measur
    every 30 seconds. PathBrain opens the window once the NAS has finished its own loads, and
    holds the run until the desktop's round is in (`desktop.give_turn`), so the two never load
    pages at once and a short run is never cut off. When a window is open and the desktop has been idle 5 minutes, it opens a
-   window of its own, loads the lab sites twice each, and posts the timings
+   background tab in a tab group named PathBrain (`extension/lib/testtab.js`), loads the lab sites twice each, and posts the timings
    (`POST /api/lab/samples`). Real pages, real Chrome, a fast machine, wired.
 3. **The load.** While a run measures, the NAS runs a fixed household mix
    (`background_load.py`, off by default): a 25 Mbps paced stream, a 50 MB full-speed

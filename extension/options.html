@@ -54,7 +54,9 @@
   <p class="note">Turn this on only on the computer PathBrain should test from, ideally a wired
     desktop, in a browser profile used for nothing else. Every 30 seconds it asks PathBrain whether it
     is this computer's turn to measure. When it is and this computer has been idle for 5 minutes, it opens
-    a window, loads the lab sites, closes the window and sends the timings. It needs the upload
+    a tab group named PathBrain behind the tab in use, loads the lab sites there, closes it and sends the
+    timings. Meanwhile the browser shows a bar saying PathBrain is debugging it; that is what keeps the
+    hidden tab drawing. Pressing Cancel on it stops the round. It needs the upload
     address and token above, and the lab sites on the list above.</p>
   <form id="labform">
     <label><input type="checkbox" id="labon"> Use this browser as PathBrain's test machine</label>

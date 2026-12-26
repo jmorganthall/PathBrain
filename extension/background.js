@@ -3,10 +3,11 @@
  * the keeper of the content-script registration: the recorder runs only on allow-listed
  * hosts the user has granted.
  */
-importScripts("lib/record.js", "lib/upload.js", "lib/lab.js", "lib/testtab.js");
+importScripts("lib/record.js", "lib/upload.js", "lib/lab.js", "lib/machine.js", "lib/testtab.js");
 const R = globalThis.PathBrainRecord;
 const U = globalThis.PathBrainUpload;
 const L = globalThis.PathBrainLab;
+const M = globalThis.PathBrainMachine;
 const T = globalThis.PathBrainTestTab;
 const SCRIPT_ID = "pathbrain-recorder";
 
@@ -184,9 +185,13 @@ function navigate(tabId, url, timeoutMs) {
 }
 
 /** Load every url in turn; resolves to one ``L.outcome`` per url, bad loads included. */
-async function runRound(urls, { onPage = () => {} } = {}) {
+async function runRound(urls, { onPage = () => {}, onLoads = null } = {}) {
   const out = [];
   labRecords = [];
+  let slept = false;
+  let beat = Date.now();
+  const pulse = setInterval(() => { slept = slept || Date.now() - beat > L.SLEEP_GAP_MS; beat = Date.now(); }, 1000);
+  chrome.power.requestKeepAwake("system"); // the display may still turn off
   try {
     labTabId = await T.open(chrome, (id) => chrome.storage.session.set({ lab_tab_open: id }));
     await sleep(500);
@@ -195,6 +200,7 @@ async function runRound(urls, { onPage = () => {} } = {}) {
       onPage(i + 1);
       labRecords = [];
       wentOffline = !navigator.onLine;
+      slept = false;
       const at = Date.now();
       const before = await cpuTicks();
       const loaded = await navigate(labTabId, url, L.PAGE_TIMEOUT_MS);
@@ -206,11 +212,15 @@ async function runRound(urls, { onPage = () => {} } = {}) {
       await navigate(labTabId, "about:blank", 5000); // leaving the page sends its record
       await sleep(300);
       out.push(L.outcome({ site: new URL(url).hostname, at, loaded, page: page || null, sent: labRecords,
-        offline: wentOffline || !navigator.onLine,
+        slept: slept || Date.now() - beat > L.SLEEP_GAP_MS, offline: wentOffline || !navigator.onLine,
         cpu: (100 * (after[0] - before[0])) / Math.max(1, after[1] - before[1]) }));
+      // Between two pages, with a blank one open, and finished before the next page starts.
+      if (onLoads) await onLoads(out.slice(-1));
     }
     return out;
   } finally {
+    clearInterval(pulse);
+    chrome.power.releaseKeepAwake();
     labTabId = null;
     labRecords = null;
     await closeLabTab();
@@ -227,7 +237,7 @@ async function closeLabTab() {
 }
 
 async function askForWindow(origin, token, info) {
-  const about = { version: chrome.runtime.getManifest().version, can_force: true, clock: new Date().toISOString() };
+  const about = { version: chrome.runtime.getManifest().version, can_force: true, can_report: true, clock: new Date().toISOString() };
   return fetch(L.windowUrl(origin, Object.assign(about, info)),
     Object.assign(L.authInit(token, "GET"), { signal: AbortSignal.timeout(U.UPLOAD_TIMEOUT_MS) }));
 }
@@ -278,7 +288,7 @@ async function stopForced(tell, why = "Stopped.") {
 }
 
 /** One forced round. Every 2 seconds it says how far it is and hears whether it was stopped. */
-async function forcedRound(origin, token, info, window) {
+async function forcedRound(origin, token, info, window, onLoads) {
   const urls = L.roundPlan(window.sites, window.loads_per_site);
   let page = 0;
   const say = async () => {
@@ -292,7 +302,7 @@ async function forcedRound(origin, token, info, window) {
   await setForced({ on: true, page: 0, pages: urls.length });
   const timer = setInterval(say, L.FORCED_ASK_MS);
   try {
-    return await runRound(urls, { onPage: (n) => { page = n; setForced({ page: n }); } });
+    return await runRound(urls, { onLoads, onPage: (n) => { page = n; setForced({ page: n }); } });
   } finally {
     clearInterval(timer);
     labForced = false;
@@ -389,11 +399,11 @@ async function checkPresence(idleState) {
   return where === "away" || where === "leaving";
 }
 
-/** Load the sites PathBrain tests (until it has said which, the first five listed) once; resolves to ``L.passSummary``'s line. */
+/** Load the sites PathBrain tests (until it has said which, the first five listed) once. */
 async function testPass() {
   const { sites, lab_sites } = await chrome.storage.local.get({ sites: [], lab_sites: null });
   const urls = L.roundPlan(lab_sites || (await granted(sites)).slice(0, 5), 1);
-  return L.passSummary(await runRound(urls));
+  return runRound(urls);
 }
 
 /** The options page's "Test it now": load the listed sites once and show the timings here. */
@@ -403,12 +413,19 @@ async function labCheck() {
   labStop = null;
   try {
     await setLabStatus("Testing…");
-    await setLabStatus(`Test: ${await testPass()}`);
+    await setLabStatus(`Test: ${L.passSummary(await testPass())}`);
   } catch (e) {
     await setLabStatus(`The test failed part-way. ${e.message}`);
   } finally {
     labBusy = false;
   }
+}
+
+/** After loads made with the computer locked all along: remember if this browser drew them. */
+async function noteLocked(got) {
+  const drew = L.drew(got);
+  if (drew !== null) await chrome.storage.local.set({ lab_locked: { version: chrome.runtime.getManifest().version, drew } });
+  return drew;
 }
 
 /** Wait until the computer is locked (or not), up to ``ms``. Asking keeps this worker alive. */
@@ -439,10 +456,13 @@ async function lockTest() {
       // eslint-disable-next-line no-await-in-loop
       let stillLocked = !(await waitForLock(false, lockedAt + after - Date.now()));
       // eslint-disable-next-line no-await-in-loop
-      const result = stillLocked ? await testPass() : "";
+      const got = stillLocked ? await testPass() : [];
       // eslint-disable-next-line no-await-in-loop
       stillLocked = stillLocked && (await chrome.idle.queryState(L.AWAY_SECONDS)) === "locked";
-      lines.push(`${name}: ${stillLocked ? result : "unlocked before this part finished, so it doesn't count."}`);
+      const drew = stillLocked ? await noteLocked(got) : null;
+      const verdict = drew === null ? "" : drew ? " This browser can measure while the computer is locked."
+        : " This browser can't measure while the computer is locked, so leave it unlocked for tests.";
+      lines.push(`${name}: ${stillLocked ? L.passSummary(got) + verdict : "unlocked before this part finished, so it doesn't count."}`);
       // eslint-disable-next-line no-await-in-loop
       await say(lines);
       if (!stillLocked) return;
@@ -450,6 +470,29 @@ async function lockTest() {
   } catch (_e) {
     await say(lines.concat(["The test failed part-way."]));
   } finally {
+    labBusy = false;
+  }
+}
+
+/** Show PathBrain the page loads just finished. Not kept: the whole round follows at its end. */
+async function tellLoads(origin, token, windowId, device, loads) {
+  const good = loads.filter(L.counts).map((g) => g.record);
+  if (!good.length) return;
+  try {
+    await fetch(origin + L.LOAD_PATH, Object.assign(L.authInit(token, "POST", L.batchBody(windowId, device, good)),
+      { signal: AbortSignal.timeout(3000) }));
+  } catch (_e) { /* only the live view misses them */ }
+}
+
+/** This computer's specs and its connection to PathBrain, so the best PC gets picked. */
+async function sendReport(origin, token, device) {
+  labBusy = true;
+  try {
+    const ask = (path) => fetch(origin + path, Object.assign(L.authInit(token, "GET"), { signal: AbortSignal.timeout(U.UPLOAD_TIMEOUT_MS) }));
+    const report = await M.report({ system: chrome.system, ask, now: () => performance.now(), pause: sleep,
+      device: L.batchBody(0, device, []).device, version: chrome.runtime.getManifest().version });
+    await fetch(origin + M.MACHINE_PATH, Object.assign(L.authInit(token, "POST", report), { signal: AbortSignal.timeout(U.UPLOAD_TIMEOUT_MS) }));
+  } catch (_e) { /* PathBrain asks again */ } finally {
     labBusy = false;
   }
 }
@@ -481,7 +524,10 @@ async function askAndMeasure() {
   await closeLabTab();
   await sendRound(origin, upload.token);
   const idle = running ? "run_now" : await chrome.idle.queryState(L.IDLE_SECONDS);
+  const { lab_locked } = await chrome.storage.local.get({ lab_locked: null });
   const info = { device: lab && lab.device, idle };
+  // Found out by an earlier version, it may no longer hold.
+  if (lab_locked && lab_locked.version === chrome.runtime.getManifest().version) info.locked_ok = lab_locked.drew;
   let window;
   try {
     const res = await askForWindow(origin, upload.token, info);
@@ -493,14 +539,17 @@ async function askAndMeasure() {
     await setLabStatus("Couldn't reach PathBrain to ask for a test window.");
     return;
   }
+  if (window.report_due && !labBusy) { await sendReport(origin, upload.token, info.device); return; }
   if (labBusy || !L.shouldRun({ labEnabled: true, idleState: idle, window, lastWindowId: lab_last_window })) return;
   labBusy = true;
   labStop = null;
   try {
     // Say the round is starting, so PathBrain keeps this profile applied until it is in.
     await askForWindow(origin, upload.token, Object.assign({ measuring: window.window_id }, info));
-    const got = window.forced ? await forcedRound(origin, upload.token, info, window)
-      : await runRound(L.roundPlan(window.sites, window.loads_per_site));
+    const onLoads = window.live ? (loads) => tellLoads(origin, upload.token, window.window_id, info.device, loads) : null;
+    const got = window.forced ? await forcedRound(origin, upload.token, info, window, onLoads)
+      : await runRound(L.roundPlan(window.sites, window.loads_per_site), { onLoads });
+    if (idle === "locked" && (await chrome.idle.queryState(L.IDLE_SECONDS)) === "locked") await noteLocked(got);
     const records = got.map((g) => g.record);
     labLeftOut = L.leftOut(got);
     await chrome.storage.local.set({ lab_last_window: window.window_id,

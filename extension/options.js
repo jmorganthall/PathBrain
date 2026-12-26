@@ -102,7 +102,7 @@
   $("labform").addEventListener("submit", saveLab);
   $("labcheck").addEventListener("click", () => {
     chrome.runtime.sendMessage({ type: "pb-lab-check" });
-    say("A window opens, loads each test site once, and closes. Leave it uncovered.");
+    say("A tab group named PathBrain opens, loads each test site once, and closes. Your own tab stays in front.");
   });
   $("locktest").addEventListener("click", () => chrome.runtime.sendMessage({ type: "pb-lock-test" }));
   $("add").addEventListener("submit", (e) => {

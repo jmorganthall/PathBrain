@@ -80,10 +80,12 @@ def test_a_pc_in_use_measures_at_once_and_its_results_are_kept_apart(client):
     live = client.get("/api/devices").json()["forced"]
     assert live["state"] == "measuring" and (live["page"], live["pages"]) == (1, 2)
     assert client.post("/api/lab/samples", headers=AUTH, json={
-        "window_id": rid, "device": "PC", "records": [_rec("www.reddit.com")]}).status_code == 200
+        "window_id": rid, "device": "PC", "records": [
+            _rec("www.reddit.com"), {**_rec("www.reddit.com"), "fcp_ms": 9000, "flags": ["site_error"]}]}).status_code == 200
     _wait(lambda: not forced_test.active())
     body = client.get("/api/devices").json()
     assert body["forced"]["state"] == "done" and "1 of 2" in body["forced"]["message"]
+    assert "Left out: the site answered with an error (1)." in body["forced"]["message"]
     result = _pc(client)["last_forced"]
     assert result["sites"] == [{"site": "reddit.com", "loads": 1, "timings": [
         {"label": "first paint", "ms": 100.0}, {"label": "largest paint", "ms": 200.0}]}]

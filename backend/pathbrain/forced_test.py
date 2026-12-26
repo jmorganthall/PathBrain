@@ -17,7 +17,7 @@ in front of somebody long after they asked, so one that could not start within
 from __future__ import annotations
 
 import threading
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from statistics import median
 
@@ -28,7 +28,7 @@ from . import coordinator, desktop, job_queue
 from .config_store import get_config
 from .database import session_scope
 from .domain.devices import ForceAnswer, ForcedResult, ForcedSite, ForcedTest, PaintTiming
-from .domain.lab import PAINTS, LabConfig
+from .domain.lab import FLAG_WORDS, PAINTS, LabConfig
 from .logging_config import get_logger
 from .models import LabSample, Run, RunStatus
 from .providers import get_provider

@@ -12,7 +12,9 @@ posted its round. No desktop, or one somebody is using, costs a run nothing.
 
 **More than one PC can connect**, each known by the device name set in its extension. A run's
 turn goes to exactly one of them (:func:`_pick`): two machines loading pages at once would
-share the line, and one median over both would describe neither.
+share the line, and one median over both would describe neither. The best free PC gets it
+(`pc_rank`), and a PC that has measured half of a back-to-back pair keeps the next turn, since
+two profiles measured on two machines can't be compared.
 
 In memory only: a restart forgets the desktops until their next check-in, seconds later. One
 process owns this, like the coordinator lock. Nothing here touches the firewall.
@@ -26,7 +28,7 @@ from datetime import datetime, timezone
 
 from . import extension_package
 from .domain.devices import PcState
-from .domain.lab import LabCheckIn, LabConfig, LabRound, LabStatus, LabTurn
+from .domain.lab import PAIR_GAP_MINUTES, LabCheckIn, LabConfig, LabRecord, LabRound, LabStatus, LabTurn, LiveRound
 from .logging_config import get_logger
 
 log = get_logger("desktop")
@@ -41,6 +43,10 @@ ROUND_S = 300.0
 FREE = ("idle", "locked", "run_now")
 #: More clock difference than this and loads can fall outside the run that made them.
 CLOCK_SKEW_WARN_S = 5.0
+#: A PC this close to the best score counts as good as the best, so two alike PCs don't trade places.
+AS_GOOD = 0.9
+#: After this long, half a pair can't be completed (`lab._pair_up`).
+HALF_PAIR_S = PAIR_GAP_MINUTES * 60.0
 
 
 _lock = threading.Lock()
@@ -48,19 +54,25 @@ _lock = threading.Lock()
 _checkins: dict[str | None, LabCheckIn] = {}
 _rounds: dict[str | None, LabRound] = {}
 _turn: LabTurn | None = None
+#: Each PC's score (`pc_rank`); a PC that has not reported is absent.
+_scores: dict[str | None, float] = {}
+#: The round that still needs its other half from the same PC, or None.
+_half: LabRound | None = None
+_live: LiveRound | None = None
 
 
 def reset() -> None:
     """Forget everything (tests)."""
-    global _turn
+    global _turn, _half, _live
     with _lock:
-        _turn = None
+        _turn = _half = _live = None
         _checkins.clear()
         _rounds.clear()
+        _scores.clear()
 
 
 def check_in(*, device: str | None, idle: str | None, measuring: int | None,
-             version: str | None, clock: datetime | None, can_force: bool = False, page: int = 0,
+             version: str | None, clock: datetime | None, can_force: bool = False, locked_ok: bool | None = None, page: int = 0,
              pages: int = 0, now: datetime | None = None) -> None:
     """Record one ask from the desktop. ``measuring`` names the run it is measuring for;
     ``page`` of ``pages`` is how far a forced round has got."""
@@ -70,11 +82,18 @@ def check_in(*, device: str | None, idle: str | None, measuring: int | None,
     skew = round((clock - now).total_seconds(), 1) if clock else None
     with _lock:
         _checkins[device] = LabCheckIn(at=now, device=device, idle=idle, version=version,
-                                       clock_skew_s=skew, can_force=can_force)
+                                       clock_skew_s=skew, can_force=can_force, locked_ok=locked_ok)
         if (measuring is not None and _turn is not None and _turn.run_id == measuring
                 and _turn.device == device):
             _turn.started = True
             _turn.page, _turn.pages = page, pages
+
+
+def set_scores(scores: dict[str | None, float]) -> None:
+    """The PCs' scores, whenever they change."""
+    with _lock:
+        _scores.clear()
+        _scores.update(scores)
 
 
 def turn_run_id() -> int | None:
@@ -98,11 +117,35 @@ def seen(device: str | None, now: datetime | None = None) -> LabCheckIn | None:
 
 def round_stored(run_id: int, loads: int, expected: int, device: str | None) -> None:
     """The desktop posted its round for ``run_id``: its turn is over."""
+    global _half, _live
     with _lock:
-        _rounds[device] = LabRound(at=datetime.now(timezone.utc), window_id=run_id, loads=loads,
-                                    expected=expected, device=device)
+        done = LabRound(at=datetime.now(timezone.utc), window_id=run_id, loads=loads,
+                        expected=expected, device=device)
+        _rounds[device] = done
         if _turn is not None and _turn.run_id == run_id and _turn.device == device:
             _turn.done = True
+            _live = None  # it is stored now
+            if not _turn.forced:
+                owed = _owed(done.at)
+                _half = None if owed is not None and owed.device == device else done
+
+
+def _owed(now: datetime) -> LabRound | None:
+    """The round measured just now that still lacks the other half of its pair, or None."""
+    return _half if _half is not None and (now - _half.at).total_seconds() <= HALF_PAIR_S else None
+
+
+def load_arrived(run_id: int, device: str | None, records: list[LabRecord]) -> None:
+    """One page load of the round in progress, to show at once. Anything else is ignored."""
+    with _lock:
+        if _live is not None and _live.run_id == run_id and _live.device == device:
+            _live.records.extend(records[:_live.expected - len(_live.records)])
+
+
+def live() -> LiveRound | None:
+    """The round in progress and its loads so far, or None."""
+    with _lock:
+        return _live.model_copy(deep=True) if _live is not None else None
 
 
 def abandon_turn() -> None:
@@ -121,7 +164,8 @@ def _pick(chosen: str | None, now: datetime) -> LabCheckIn | None:
     """The PC that gets the next turn, or None when none is free.
 
     One whose owner pressed Run now comes first. Otherwise only the ``chosen`` PC may measure,
-    or, with none chosen, the one that measured last, so results keep coming from one machine."""
+    or, with none chosen: the one that owes the second half of a pair, else the best score.
+    Among PCs about as good, or with no scores at all, the one that measured last goes on."""
     free = [c for c in _checkins.values() if _present(c, now) and c.idle in FREE]
     asked = [c for c in free if c.idle == "run_now"]
     able = asked or [c for c in free if chosen is None or c.device == chosen]
@@ -129,6 +173,12 @@ def _pick(chosen: str | None, now: datetime) -> LabCheckIn | None:
     def last_round(c: LabCheckIn) -> float:
         return _rounds[c.device].at.timestamp() if c.device in _rounds else 0.0
 
+    owed = _owed(now)
+    if owed is not None and any(c.device == owed.device for c in able):
+        able = [c for c in able if c.device == owed.device]
+    best = max((_scores[c.device] for c in able if c.device in _scores), default=None)
+    if best is not None:
+        able = [c for c in able if c.device in _scores and _scores[c.device] >= AS_GOOD * best]
     return min(able, key=lambda c: (-last_round(c), c.device or ""), default=None)
 
 
@@ -150,7 +200,7 @@ def give_turn(run_id: int, cfg: LabConfig, *, forced: LabCheckIn | None = None,
     that PC even while someone is using it. Returns how it ended:
     ``off``, ``not_ready``, ``measured``, ``not_started``, ``timed_out``, ``abandoned`` or
     ``stopped``."""
-    global _turn
+    global _turn, _live
     if not cfg.enabled:
         return "off"
     with _lock:
@@ -158,6 +208,7 @@ def give_turn(run_id: int, cfg: LabConfig, *, forced: LabCheckIn | None = None,
         if picked is None:
             return "not_ready"
         _turn = LabTurn(run_id=run_id, device=picked.device, forced=forced is not None)
+        _live = LiveRound(run_id=run_id, device=picked.device, expected=len(cfg.sites) * cfg.loads_per_site)
     began = time.monotonic()
     started_at: float | None = None
     outcome = "stopped"
@@ -184,7 +235,7 @@ def give_turn(run_id: int, cfg: LabConfig, *, forced: LabCheckIn | None = None,
             time.sleep(poll_s)
     finally:
         with _lock:
-            _turn = None
+            _turn = _live = None
     log.info("Run %s: desktop turn ended '%s' after %.0f s", run_id, outcome, time.monotonic() - began)
     return outcome
 

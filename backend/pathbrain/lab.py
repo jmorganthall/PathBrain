@@ -32,6 +32,7 @@ from . import desktop
 from .background_load import condition_of
 from .domain.lab import (
     FLAG_WORDS,
+    PAIR_GAP_MINUTES,
     LAB_METRICS,
     PAINTS,
     SLOW_PAINTS,
@@ -184,8 +185,6 @@ def summary(session: Session, *, days: int = 7, now: datetime | None = None) -> 
     return LabSummary(days=days, rows=out)
 
 
-#: Back-to-back means the second window started within this long of the first one starting.
-PAIR_GAP_MINUTES = 30
 #: The condition that decides the crown: an ordinary link with no background load. Loaded
 #: windows are judged too, on request, but separately: they never reach the crown.
 CROWN_CONDITION = None

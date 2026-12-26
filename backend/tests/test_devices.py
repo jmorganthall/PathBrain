@@ -7,12 +7,12 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from pydantic import SecretStr
 
-from pathbrain import desktop, devices, lab
+from pathbrain import desktop, devices, lab, pc_rank
 from pathbrain.config import get_settings
 from pathbrain.config_store import get_config, save_config
 from pathbrain.database import session_scope
 from pathbrain.domain.lab import LabConfig, LabRecord, LabTurn, WindowReading
-from pathbrain.models import LabSample, Run, RunStatus
+from pathbrain.models import LabSample, PcReport, Run, RunStatus
 from pathbrain.plugins import iter_plugins
 
 TOKEN = "devices-test-token"
@@ -25,7 +25,9 @@ def _fresh(monkeypatch):
 
     def clean(on):
         desktop.reset()
+        pc_rank.reset()
         with session_scope() as s:
+            s.query(PcReport).delete()
             s.query(Run).filter(Run.status == RunStatus.RUNNING).update({"status": RunStatus.FAILED})
             s.query(LabSample).delete()
             save_config(s, {"lab": {"enabled": on, "device": None}})
@@ -137,3 +139,10 @@ def test_two_machines_are_never_paired():
 
     assert lab._pair_up([window(1, "a", "A"), window(2, "b", "B")], "a", "b") == []
     assert len(lab._pair_up([window(1, "a", "A"), window(2, "b", "A")], "a", "b")) == 1
+
+
+def test_a_browser_that_cannot_measure_while_locked_says_so(client):
+    _ask("QUIET")
+    desktop.check_in(device="LOCKED", idle="locked", measuring=None, version="1", clock=None, locked_ok=False)
+    pcs = _pcs(client)
+    assert pcs["LOCKED"]["locked_ok"] is False and pcs["QUIET"]["locked_ok"] is None

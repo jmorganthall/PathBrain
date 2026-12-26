@@ -11,11 +11,11 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
-from .. import desktop, extension_package, forced_test, lab, lab_arrivals, lab_loads, run_now
+from .. import desktop, extension_package, forced_test, lab, lab_arrivals, lab_loads, pc_rank, run_now
 from ..config import get_settings
 from ..config_store import get_config
 from ..database import get_session
-from ..domain.devices import ForcedTest
+from ..domain.devices import ForcedTest, MachineReport
 from ..domain.lab import (HeadToHead, LabArrivals, LabBatch, LabLoads, LabRule, LabRunNow, LabStatus, LabStored,
                           LabSummary, LabWindow, Matchups)
 from .routes_field import _token_ok
@@ -32,15 +32,19 @@ def lab_window(device: str | None = Query(default=None, max_length=64),
                idle: str | None = Query(default=None, max_length=16),
                version: str | None = Query(default=None, max_length=32),
                clock: datetime | None = None, measuring: int | None = None,
-               can_force: bool = False, page: int = Query(default=0, ge=0, le=1000),
+               can_force: bool = False, can_report: bool = False, locked_ok: bool | None = None,
+               page: int = Query(default=0, ge=0, le=1000),
                pages: int = Query(default=0, ge=0, le=1000),
                session: Session = Depends(get_session)) -> LabWindow:
     """Is it the desktop's turn to measure? Asked by the extension every 30 seconds, and once
     more with ``measuring`` as it starts a round. Each ask is also its check-in."""
     device = device or None  # an empty name is no name, as in the uploads
     desktop.check_in(device=device, idle=idle, measuring=measuring, version=version, clock=clock,
-                     can_force=can_force, page=page, pages=pages)
-    window = lab.current_window(session, get_config(session), device=device)
+                     can_force=can_force, locked_ok=locked_ok, page=page, pages=pages)
+    config = get_config(session)
+    pc_rank.ranks(session)  # the first ask after a restart loads the PCs' scores
+    window = lab.current_window(session, config, device=device)
+    window.report_due = not window.open and pc_rank.due(device, idle, can_report, lab.lab_config(config))
     if idle == "run_now":
         run_now.asked()
         window.run_now = run_now.phase()
@@ -71,8 +75,36 @@ def lab_run_now_stop() -> LabRunNow:
 
 @router.post("/lab/force/stop", dependencies=[Depends(_token_ok)], response_model=ForcedTest | None)
 def lab_force_stop() -> ForcedTest | None:
-    """Stop the forced test, pressed on the PC itself (or its test window was closed)."""
+    """Stop the forced test, pressed on the PC itself (or its test tab was closed)."""
     return forced_test.stop("Stopped on the PC.")
+
+
+@router.api_route("/lab/ping", methods=["GET"], dependencies=[Depends(_token_ok)], response_class=Response, status_code=204)
+async def lab_ping() -> Response:
+    """Nothing, quickly: a PC times a burst of these to learn how steady its connection is."""
+    return Response(status_code=204)
+
+
+@router.api_route("/lab/download", methods=["GET"], dependencies=[Depends(_token_ok)])
+def lab_download() -> Response:
+    """A fixed number of bytes for a PC to time, over the home network only."""
+    return Response(bytes(pc_rank.DOWNLOAD_BYTES), media_type="application/octet-stream",
+                    headers={"Cache-Control": "no-store"})
+
+
+@router.post("/lab/machine", dependencies=[Depends(_token_ok)], response_class=Response, status_code=204)
+def lab_machine(report: MachineReport, session: Session = Depends(get_session)) -> Response:
+    """A PC's specs, speed check and connection to PathBrain (`pc_rank`)."""
+    pc_rank.store(session, report)
+    return Response(status_code=204)
+
+
+@router.post("/lab/load", dependencies=[Depends(_token_ok)], response_class=Response, status_code=204)
+def lab_load(batch: LabBatch) -> Response:
+    """Page loads of the round in progress, as each finishes. Shown, not stored: the finished
+    round comes whole to ``/lab/samples``."""
+    desktop.load_arrived(batch.window_id, batch.device, batch.records)
+    return Response(status_code=204)
 
 
 @router.post("/lab/samples", dependencies=[Depends(_token_ok)], response_model=LabStored)

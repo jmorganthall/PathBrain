@@ -57,8 +57,10 @@ function doing({ status, testing, testing_profile, round_loads, arrivals }: LabA
   const pc = status.check_in?.device ?? "The PC";
   const profile = testing_profile ?? "the current settings";
   switch (status.state) {
-    case "measuring":
-      return `${pc} is loading pages on ${profile}. All ${round_loads} loads arrive together when it finishes the round.`;
+    case "measuring": {
+      const done = arrivals.filter((x) => x.live).length;
+      return `${pc} is loading pages on ${profile}: ${done ? `${done} of ${round_loads} so far` : `${round_loads} in this round`}.`;
+    }
     case "ready":
       if (arrivals[0]?.state === "waiting") return `${pc} sent its loads for ${profile}. They count once the test finishes.`;
       return testing ? `The NAS is testing ${profile}. ${pc} goes next.` : `${pc} is ready. No test is running.`;
@@ -163,7 +165,9 @@ export default function LabArrivalsCard({ onChanged }: { onChanged?: (version: s
     };
   }, []);
 
-  const version = data ? `${data.arrivals[0]?.id ?? 0}:${data.arrivals.filter((x) => x.state === "waiting").length}` : null;
+  // Loads of a round still going are not stored, so other cards have nothing new to read yet.
+  const stored = data?.arrivals.filter((x) => !x.live) ?? [];
+  const version = data ? `${stored[0]?.id ?? 0}:${stored.filter((x) => x.state === "waiting").length}` : null;
   useEffect(() => {
     if (version) onChanged?.(version);
   }, [version, onChanged]);
