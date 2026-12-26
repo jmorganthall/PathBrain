@@ -51,7 +51,7 @@ def view(session: Session, cfg: LabConfig, *, token_set: bool) -> DevicesView:
         known = pcs[seen.device] if seen.device in pcs else TestDevice(
             kind="pc", name=seen.device, state=state, pages=0, measures=measures)
         pcs[seen.device] = known.model_copy(update={
-            "state": state, "last_seen": seen.at, "extension_version": seen.version,
+            "state": state, "last_seen": seen.at, "extension_version": seen.version, "updates": seen.updates,
             "clock_skew_s": seen.clock_skew_s if skewed else None,
             "cannot_force": forced_test.refusal(seen.device, cfg),
             "joins_next_test": up is not None and up.device == seen.device})

@@ -134,6 +134,26 @@ class LabWindow(BaseModel):
     live: bool = True
     #: Only for a desktop in Run now: is there still a session for it to measure?
     run_now: Optional[Literal["running", "queued", "ended"]] = None
+    #: Nothing is being measured and this PathBrain ships this later version of the extension.
+    extension_update: Optional[str] = None
+
+
+class ExtensionFile(BaseModel):
+    path: str
+    sha256: str  # of the text as UTF-8
+    text: str
+
+
+class ExtensionFiles(BaseModel):
+    """The extension this build ships, for an installed copy to replace itself with."""
+
+    version: str
+    files: list[ExtensionFile]
+
+
+#: Can an extension install new versions by itself: ``on``, ``ask`` (its browser wants a click) or
+#: ``none`` (never set up).
+SelfUpdate = Literal["on", "ask", "none"]
 
 
 class LabCheckIn(BaseModel):
@@ -145,6 +165,7 @@ class LabCheckIn(BaseModel):
     version: Optional[str] = None
     clock_skew_s: Optional[float] = None  # desktop clock minus the NAS's. None: not sent
     can_force: bool = False  # does its extension know forced tests (0.7.1 and later)?
+    updates: Optional[SelfUpdate] = None  # None: an extension from before 0.7.3
 
 
 class LabRunNow(BaseModel):

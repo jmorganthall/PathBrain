@@ -10,13 +10,14 @@
     h1 { font-size: 16px; margin: 0 0 8px; }
     p { margin: 0 0 12px; } .note { color: var(--muted); }
     button { font: inherit; width: 100%; padding: 8px 12px; border-radius: 6px; border: 1px solid var(--accent); cursor: pointer; background: var(--accent); color: var(--on); }
-    #setup { padding: 8px 12px; border: 1px solid var(--warn); border-radius: 6px; }
+    #setup, #update { padding: 8px 12px; border: 1px solid var(--warn); border-radius: 6px; }
     button.stop { background: transparent; color: var(--accent); }
     a { color: var(--accent); }
   </style>
 </head>
 <body>
   <p id="setup" role="alert" hidden></p>
+  <p id="update" role="status" hidden></p>
   <h1 id="title">Run now</h1>
   <p id="count" role="status"></p>
   <p id="message" class="note"></p>

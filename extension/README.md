@@ -89,6 +89,26 @@ own FCP/LCP, so this version doesn't try.
 If Edge's per-extension **Site access** is set to "On click", recording won't run; leave it at
 "On specific sites" (the default).
 
+### Automatic updates
+
+In **Settings**, under **Automatic updates**, press **Choose the folder**, pick the folder you chose
+with Load unpacked and press **Allow**. The extension checks that it really runs from that folder and
+reloads. Then press **Finish** and choose **Allow on every visit**. "Allow this time" lasts only until
+the next reload.
+
+From then on, when PathBrain comes with a newer version, the extension fetches the files from it
+(`GET /api/lab/extension/files`, same token), checks each file's checksum, writes them over its own
+folder and reloads. Settings are kept. It does this only while Lab mode is on, never while a test is
+running or queued or in the 30 minutes before the nightly session, and not while its settings page is open. It never goes back to an older version.
+The version it replaced is kept in `previous/`: if a new one doesn't work, copy that folder's files
+back over it and press **Reload**. `start-lab-browser.cmd` isn't updated this way.
+
+PathBrain is plain `http` on the home network. The checksums catch damaged files, not a machine on
+that network pretending to be PathBrain, which could put its own code in this browser. That is one
+more reason to use a browser profile that isn't signed in to anything.
+
+### By hand
+
 To update, unzip the new download over the old folder, then click **Reload** on the extension's card
 in `edge://extensions`. Don't remove the extension first: that deletes its address, token, PC name and
 Lab mode setting. The toolbar popup says so when any of them is missing.

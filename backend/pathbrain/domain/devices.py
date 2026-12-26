@@ -7,6 +7,8 @@ from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.types import JSON, TypeDecorator
 
+from .lab import SelfUpdate
+
 #: What a connected PC is doing (`desktop.connected`).
 PcState = Literal["measuring", "ready", "in_use", "gone"]
 
@@ -68,6 +70,7 @@ class TestDevice(BaseModel):
     pages: Optional[int] = None  # page loads recorded, all time. None means not counted (the server)
     measures: list[str] = Field(default_factory=list)
     extension_version: Optional[str] = None  # None means the server, or not heard from since a restart
+    updates: Optional[SelfUpdate] = None  # None means the server, not heard from, or too old to say
     #: None: Force test now works on it. Otherwise why not, in words.
     cannot_force: Optional[str] = None
     last_forced: Optional[ForcedResult] = None  # None means it never finished a forced test

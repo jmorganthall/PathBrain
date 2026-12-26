@@ -63,14 +63,18 @@ def _queued() -> bool:
     return _ticket_id is not None and any(t["ticket_id"] == _ticket_id for t in job_queue.pending())
 
 
-def _minutes_available(config: dict, now: datetime) -> int:
+def minutes_to_nightly(config: dict, now: datetime) -> int | None:
+    """Minutes until the nightly session starts, or None when none is scheduled."""
     d = config["duel"]
     if not d["enabled"] or d["continuous"]:
-        return MAX_MINUTES
+        return None
     night = next_daily(int(d["hour"]), int(d["minute"]), d)
-    if night is None:
-        return MAX_MINUTES
-    return min(MAX_MINUTES, int((night - now).total_seconds() // 60) - NIGHT_MARGIN_MINUTES)
+    return None if night is None else int((night - now).total_seconds() // 60)
+
+
+def _minutes_available(config: dict, now: datetime) -> int:
+    left = minutes_to_nightly(config, now)
+    return MAX_MINUTES if left is None else min(MAX_MINUTES, left - NIGHT_MARGIN_MINUTES)
 
 
 def asked(now: datetime | None = None) -> None:

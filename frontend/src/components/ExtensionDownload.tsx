@@ -34,6 +34,10 @@ export default function ExtensionDownload() {
             Click the extension's toolbar icon, then Settings. PathBrain's address is filled in; enter the token
             set as <code>PATHBRAIN_FIELD_INGEST_TOKEN</code> on the server and save.
           </li>
+          <li>
+            Under Automatic updates, choose the same <code>pathbrain-extension</code> folder and press Allow. Then press
+            Finish and choose Allow on every visit. New versions then install themselves.
+          </li>
           <li>Turn on Lab mode, save, and press Test it now.</li>
           <li>Press Test while locked, then lock the PC for 4 minutes, to check it can measure while locked.</li>
           <li>Turn on Measure on the PC, on the dashboard's Test PC card. To measure right away, press Run now in the extension.</li>

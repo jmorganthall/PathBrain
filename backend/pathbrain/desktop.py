@@ -28,7 +28,7 @@ from datetime import datetime, timezone
 
 from . import extension_package
 from .domain.devices import PcState
-from .domain.lab import PAIR_GAP_MINUTES, LabCheckIn, LabConfig, LabRecord, LabRound, LabStatus, LabTurn, LiveRound
+from .domain.lab import PAIR_GAP_MINUTES, LabCheckIn, LabConfig, LabRecord, LabRound, LabStatus, LabTurn, LiveRound, SelfUpdate
 from .logging_config import get_logger
 
 log = get_logger("desktop")
@@ -73,7 +73,7 @@ def reset() -> None:
 
 def check_in(*, device: str | None, idle: str | None, measuring: int | None,
              version: str | None, clock: datetime | None, can_force: bool = False, page: int = 0,
-             pages: int = 0, now: datetime | None = None) -> None:
+             pages: int = 0, updates: SelfUpdate | None = None, now: datetime | None = None) -> None:
     """Record one ask from the desktop. ``measuring`` names the run it is measuring for;
     ``page`` of ``pages`` is how far a forced round has got."""
     now = now or datetime.now(timezone.utc)
@@ -82,7 +82,7 @@ def check_in(*, device: str | None, idle: str | None, measuring: int | None,
     skew = round((clock - now).total_seconds(), 1) if clock else None
     with _lock:
         _checkins[device] = LabCheckIn(at=now, device=device, idle=idle, version=version,
-                                       clock_skew_s=skew, can_force=can_force)
+                                       clock_skew_s=skew, can_force=can_force, updates=updates)
         if (measuring is not None and _turn is not None and _turn.run_id == measuring
                 and _turn.device == device):
             _turn.started = True

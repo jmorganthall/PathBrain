@@ -65,6 +65,12 @@
     <button id="locktest" type="button">Test while locked</button></p>
   <p id="labstate" class="note"></p>
   <p id="lockstate" class="note" style="white-space: pre-line"></p>
+  <h2 id="updates">Automatic updates</h2>
+  <p class="note">When PathBrain comes with a newer version of this extension, it can install itself here, between
+    tests. For that it needs to write to its own folder, the one you picked with Load unpacked.</p>
+  <p id="upsteps"></p>
+  <p><button id="upbutton" type="button" class="primary"></button></p>
+  <p id="upversion" class="note" role="status"></p>
   <h2>Records</h2>
   <p id="count" class="note"></p>
   <button id="export" type="button">Export JSON</button>
@@ -74,6 +80,7 @@
   <script src="lib/record.js"></script>
   <script src="lib/upload.js"></script>
   <script src="lib/lab.js"></script>
+  <script src="lib/update.js"></script>
   <script src="options.js"></script>
 </body>
 </html>

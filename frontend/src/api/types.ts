@@ -5096,6 +5096,8 @@ export interface TestDevice {
   pages: number | null;
   measures: string[];
   extension_version: string | null;
+  /** Can its extension install new versions itself? null: the server, not heard from, or too old to say. */
+  updates: "on" | "ask" | "none" | null;
   cannot_force: string | null;
   last_forced: ForcedResult | null;
   rank: PcRank | null; // null: the server, or it has not reported its specs yet
