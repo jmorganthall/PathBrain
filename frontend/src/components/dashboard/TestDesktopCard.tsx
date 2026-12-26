@@ -131,6 +131,7 @@ export default function TestDesktopCard() {
                   set as <code>PATHBRAIN_FIELD_INGEST_TOKEN</code> on the server and save.
                 </li>
                 <li>Turn on Lab mode, save, and press Test it now.</li>
+                <li>Press Test while locked, then lock the PC for 4 minutes, to check it can measure while locked.</li>
                 <li>Turn on Measure on the PC above. To measure right away, press Run now in the extension.</li>
               </Box>
             </Collapse>

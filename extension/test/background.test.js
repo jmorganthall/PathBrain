@@ -48,7 +48,7 @@ function sandbox({ status = 200, granted = true } = {}) {
   vm.runInContext(fs.readFileSync(path.join(DIR, "background.js"), "utf8"), ctx);
   const send = (msg) => listeners.message(msg, { id: "me" });
   const settle = () => new Promise((r) => setTimeout(r, 30));
-  return { env, store, calls, send, settle, listeners, alarms, scripts, answer: (code) => { status = code; } };
+  return { chrome, lab: ctx.PathBrainLab, env, store, calls, send, settle, listeners, alarms, scripts, answer: (code) => { status = code; } };
 }
 
 const rec = (host, i) => ({ v: 1, host, recorded_at: new Date(i * 1000).toISOString(), nav_type: "navigate",
@@ -172,4 +172,58 @@ test("a refused Run now says why and leaves nothing running", async () => {
   await s.settle();
   assert.equal(s.store.lab_run.on, false);
   assert.match(s.store.lab_run.message, /address and token/);
+});
+
+/** A sandbox whose lab window "loads" pages: leaving each one sends the message ``page`` returns. */
+function withPages(s, page) {
+  const c = s.chrome;
+  let at = null;
+  c.windows = { create: async () => ({ id: 1, tabs: [{ id: 5 }] }), remove: async () => {} };
+  c.tabs = {
+    onUpdated: { addListener: (fn) => { c.done = fn; }, removeListener() {} },
+    sendMessage: async () => 17,
+    update: async (_id, { url }) => {
+      if (at) s.listeners.message(Object.assign({ type: "pb-record" }, page(at)), { id: "me", tab: { id: 5 } });
+      at = url.startsWith("https") ? new URL(url).hostname : null;
+      setTimeout(() => c.done(5, { status: "complete" }), 1);
+    },
+  };
+  s.lab.SETTLE_MS = 1;
+  s.store.sites = ["reddit.com", "wikipedia.org", "youtube.com"];
+}
+const until = async (ok) => { for (let i = 0; i < 400 && !ok(); i++) await new Promise((r) => setTimeout(r, 20)); };
+
+test("a page hidden at any point, or drawn too slowly, never reaches PathBrain", async () => {
+  const s = sandbox();
+  s.store.upload = { server: "http://pb.lan:8000", token: "t" };
+  s.store.lab = { enabled: true, device: "PC" };
+  s.env.idle = "locked";
+  s.env.json = { open: true, window_id: 4, sites: ["reddit.com", "wikipedia.org", "youtube.com"], loads_per_site: 1 };
+  withPages(s, (host) => ({ record: rec(host, 1), hidden: host === "reddit.com", frame_ms: host === "youtube.com" ? 100 : 17 }));
+  s.listeners.alarm({ name: "pathbrain-lab" });
+  const post = () => s.calls.find((c) => c.url.endsWith("/api/lab/samples"));
+  await until(post);
+  assert.deepEqual(JSON.parse(post().init.body).records.map((r) => r.host), ["wikipedia.org"]);
+  await s.settle();
+  assert.match(s.store.lab_status.message, /Measured 1 page load.*2 dropped/);
+});
+
+test("the lock test measures just after the lock and again later, and never asks PathBrain", async () => {
+  const s = sandbox();
+  s.env.idle = "locked";
+  s.lab.LOCK_SECOND_PASS_MS = 50;
+  withPages(s, (host) => ({ record: rec(host, 1), hidden: false, frame_ms: 17 }));
+  s.send({ type: "pb-lock-test" });
+  await until(() => s.store.lab_lock_test && s.store.lab_lock_test.lines.length === 2);
+  assert.match(s.store.lab_lock_test.lines[0], /^Just locked: 3 of 3 pages timed\. A frame every 17 ms/);
+  assert.match(s.store.lab_lock_test.lines[1], /^Locked for a while: 3 of 3/);
+  assert.equal(s.calls.length, 0);
+});
+
+test("the lock test counts nothing if the computer is never locked", async () => {
+  const s = sandbox();
+  s.lab.LOCK_WAIT_MS = 10;
+  s.send({ type: "pb-lock-test" });
+  await until(() => /wasn't locked/.test(JSON.stringify(s.store.lab_lock_test || {})));
+  assert.match(s.store.lab_lock_test.lines[0], /nothing was tested/);
 });

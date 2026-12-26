@@ -68,12 +68,18 @@ profile timeline.
    for Chrome) with its own profile (`%LOCALAPPDATA%\PathBrainLab`), apart from everyday
    browsing, so cache and extensions stay fixed, and with
    `--disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows`.
-   Without those, Windows reports a covered or locked window as hidden, and a hidden page
-   never paints (those loads are dropped as `hidden_before_paint`).
+   Without those, the browser marks a covered window, and every window once the screen is
+   locked or the display is off, as hidden, and a hidden page never paints. The extension
+   drops any lab load that was hidden at any point, or that was drawn less often than every
+   50 ms: with the display off, Windows can leave the browser drawing on a slower timer.
 3. First time only: on the Extensions page (`edge://extensions`), turn on Developer mode, choose Load
    unpacked and pick the folder. A script can't be relied on for this step. In the
    extension's options set the PathBrain address and token, turn on Lab mode, name the
    device, and press Test it now.
+   Then press Test while locked, lock the PC and leave it for 4 minutes. It loads the sites
+   just after the lock and again later, normally with the display off, without touching
+   PathBrain or the firewall. Both lines should show all pages timed, about 17 ms a frame at 60 Hz, and paint
+   times close to Test it now's.
 4. Keep the desktop awake overnight (sleep off; the display can turn off).
 
 ## Keep, freeze, cut

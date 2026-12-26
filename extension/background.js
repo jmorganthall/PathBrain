@@ -144,6 +144,7 @@ const LAB_ALARM = "pathbrain-lab";
 let labTabId = null;
 let labRecords = null;
 let labBusy = false;
+let labDropped = 0; // page loads of the last round that were hidden or drawn too slowly
 let labStop = false; // set when Run now ends mid-round: the round closes its window and is dropped
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -184,6 +185,8 @@ async function runRound(urls) {
       if (labStop) throw new Error("stopped");
       await navigate(labTabId, url, L.PAGE_TIMEOUT_MS);
       await sleep(L.SETTLE_MS);
+      // No answer (the site isn't on the list, or it moved elsewhere) means no record either.
+      try { await chrome.tabs.sendMessage(labTabId, { type: "pb-frames" }); } catch (_e) { /* no recorder there */ }
       await navigate(labTabId, "about:blank", 5000); // leaving the page sends its record
       await sleep(300);
     }
@@ -222,7 +225,7 @@ async function sendRound(origin, token) {
   if (L.roundSettled(status)) await chrome.storage.local.set({ lab_pending: null });
   if (status === 200) await patchRun((run) => ({ rounds: run.rounds + 1, pages: run.pages + n }));
   await setLabStatus(status === 200
-    ? `Measured ${n} page load(s) for test window ${lab_pending.window_id}.`
+    ? `Measured ${n} page load(s) for test window ${lab_pending.window_id}.` + (labDropped ? ` ${labDropped} dropped: hidden, or the screen was drawing too slowly.` : "")
     : L.roundSettled(status)
       ? `PathBrain refused the round for window ${lab_pending.window_id} (${status}).`
       : `Couldn't send ${n} page load(s) for window ${lab_pending.window_id}; will try again.`);
@@ -294,19 +297,64 @@ async function checkPresence(idleState) {
   return where === "away" || where === "leaving";
 }
 
+/** Load up to five of the listed sites once; resolves to ``L.passSummary``'s line. */
+async function testPass() {
+  const { sites } = await chrome.storage.local.get({ sites: [] });
+  const urls = L.roundPlan(await granted(sites), 1).slice(0, 5);
+  return L.passSummary(urls.length, await runRound(urls));
+}
+
 /** The options page's "Test it now": load the listed sites once and show the timings here. */
 async function labCheck() {
   if (labBusy) { await setLabStatus("A round is already running."); return; }
   labBusy = true;
   try {
-    const { sites } = await chrome.storage.local.get({ sites: [] });
-    const urls = L.roundPlan(await granted(sites), 1).slice(0, 5);
-    await setLabStatus(`Testing ${urls.length} site(s)…`);
-    const got = (await runRound(urls)).filter((r) => r.fcp_ms !== null && !r.hidden_before_paint);
-    await setLabStatus(`Test: ${got.length} of ${urls.length} pages timed. ` + got.map((r) =>
-      `${r.host} FCP ${Math.round(r.fcp_ms)} ms, LCP ${r.lcp_ms === null ? "none" : Math.round(r.lcp_ms) + " ms"}`).join("; "));
+    await setLabStatus("Testing…");
+    await setLabStatus(`Test: ${await testPass()}`);
   } catch (_e) {
     await setLabStatus("The test failed part-way.");
+  } finally {
+    labBusy = false;
+  }
+}
+
+/** Wait until the computer is locked (or not), up to ``ms``. Asking keeps this worker alive. */
+async function waitForLock(locked, ms) {
+  const until = Date.now() + ms;
+  for (;;) {
+    // eslint-disable-next-line no-await-in-loop
+    if (((await chrome.idle.queryState(L.AWAY_SECONDS)) === "locked") === locked) return true;
+    if (Date.now() >= until) return false;
+    // eslint-disable-next-line no-await-in-loop
+    await sleep(Math.min(2000, Math.max(1, until - Date.now())));
+  }
+}
+
+/** The options page's "Test while locked": can this computer time pages with its screen
+ *  locked, and still once the display has turned off? Touches PathBrain not at all. */
+async function lockTest() {
+  const say = (lines) => chrome.storage.local.set({ lab_lock_test: { at: new Date().toISOString(), lines } });
+  if (labBusy) { await say(["A round is running. Try again when it is done."]); return; }
+  labBusy = true;
+  const lines = [];
+  try {
+    await say(["Lock this computer now (Windows key + L) and leave it for 4 minutes."]);
+    if (!(await waitForLock(true, L.LOCK_WAIT_MS))) { await say(["This computer wasn't locked within a minute, so nothing was tested."]); return; }
+    const lockedAt = Date.now();
+    for (const [name, after] of [["Just locked", 0], ["Locked for a while", L.LOCK_SECOND_PASS_MS]]) {
+      // eslint-disable-next-line no-await-in-loop
+      let stillLocked = !(await waitForLock(false, lockedAt + after - Date.now()));
+      // eslint-disable-next-line no-await-in-loop
+      const result = stillLocked ? await testPass() : "";
+      // eslint-disable-next-line no-await-in-loop
+      stillLocked = stillLocked && (await chrome.idle.queryState(L.AWAY_SECONDS)) === "locked";
+      lines.push(`${name}: ${stillLocked ? result : "unlocked before this part finished, so it doesn't count."}`);
+      // eslint-disable-next-line no-await-in-loop
+      await say(lines);
+      if (!stillLocked) return;
+    }
+  } catch (_e) {
+    await say(lines.concat(["The test failed part-way."]));
   } finally {
     labBusy = false;
   }
@@ -356,7 +404,9 @@ async function askAndMeasure() {
   try {
     // Say the round is starting, so PathBrain keeps this profile applied until it is in.
     await askForWindow(origin, upload.token, Object.assign({ measuring: window.window_id }, info));
-    const records = await runRound(L.roundPlan(window.sites, window.loads_per_site));
+    const got = await runRound(L.roundPlan(window.sites, window.loads_per_site));
+    const records = got.filter(L.usable).map((g) => g.record);
+    labDropped = got.length - records.length;
     await chrome.storage.local.set({ lab_last_window: window.window_id,
       lab_pending: L.batchBody(window.window_id, lab && lab.device, records) });
     await sendRound(origin, upload.token);
@@ -385,12 +435,13 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   if (sender.id !== chrome.runtime.id || !msg) return;
   if (msg.type === "pb-record") {
     if (labTabId !== null && sender.tab && sender.tab.id === labTabId) {
-      if (labRecords) labRecords.push(msg.record);
+      if (labRecords) labRecords.push({ record: msg.record, hidden: msg.hidden, frame_ms: msg.frame_ms });
     } else {
       store(msg.record);
     }
   } else if (msg.type === "pb-upload-now") uploadNow();
   else if (msg.type === "pb-lab-check") labCheck();
+  else if (msg.type === "pb-lock-test") lockTest();
   else if (msg.type === "pb-run-now") startRunNow();
   else if (msg.type === "pb-run-stop") endRunNow("Stopped.", true);
 });
