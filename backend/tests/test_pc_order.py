@@ -209,3 +209,44 @@ def test_the_line_up_shows_the_pc_order_and_why(client, monkeypatch):
     assert card["queue"][0]["fingerprint"] == "old-best"
     assert card["queue"][0]["ring_why"] == "#1 on the old Overall"
     assert card["queue"][0]["tier_name"] == "not tested on the PC yet"
+
+
+# ── How long the NAS holds each turn ──────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("decides, enabled, idle, passes", [
+    (True, True, "idle", 1),
+    (True, True, "active", 5),  # someone is using the PC
+    (True, True, None, 5),  # no PC has checked in
+    (True, False, "idle", 5),  # PC testing is off, so the PC gets no turn
+    (False, True, "idle", 5),  # the NAS still decides
+])
+def test_the_nas_steps_back_only_while_a_pc_can_measure(monkeypatch, decides, enabled, idle, passes):
+    from pathbrain import desktop
+
+    desktop.reset()
+    if idle:
+        desktop.check_in(device="pc", idle=idle, measuring=None, version="1", clock=None)
+    asked = []
+    try:
+        with session_scope() as s:
+            save_config(s, {"lab": {"decides_crown": decides, "enabled": enabled}})
+        monkeypatch.setattr(duel_mod, "leg_overrides", lambda n, _only: asked.append(n) or {})
+        d, applied = _ring(monkeypatch, {CROWN: MID, "pcfast00000x": FAST}, {CROWN: 50.0, "pcfast00000x": 60.0})
+    finally:
+        desktop.reset()
+        with session_scope() as s:
+            save_config(s, {"lab": {"enabled": False}})
+    assert d.iterations_run == passes * len(applied)
+    assert asked[-1] == passes  # the browser's own cap moves with it
+
+
+def test_the_nas_passes_can_be_changed(client):
+    try:
+        assert client.get("/api/duel/config").json()["nas_iterations_with_pc"] == 1
+        assert client.put("/api/duel/config", json={"nas_iterations_with_pc": 3}).status_code == 200
+        assert client.get("/api/duel/config").json()["nas_iterations_with_pc"] == 3
+        assert client.put("/api/duel/config", json={"nas_iterations_with_pc": 0}).status_code == 422
+    finally:
+        with session_scope() as s:
+            save_config(s, {"duel": {"nas_iterations_with_pc": 1}})

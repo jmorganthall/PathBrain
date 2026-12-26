@@ -76,6 +76,7 @@ def _schedule_payload(cfg: dict) -> dict:
         "tie_sigma": duel.tie_sigma(d),
         "rating_prior_pairs": duel.rating_prior(d),
         "iterations_per_round": duel.iterations_per_round(d),
+        "nas_iterations_with_pc": duel.pc_leg_iterations(d),
         # The ring's shape — see `duel._run_ring`.
         "belt_every": duel.belt_every(d),
         "seats": duel.seats(d),
@@ -201,6 +202,10 @@ def update_duel_config(payload: DuelScheduleUpdate) -> dict:
                 status_code=422, detail="iterations_per_round must be between 1 and 25"
             )
         updates["iterations_per_round"] = int(payload.iterations_per_round)
+    if payload.nas_iterations_with_pc is not None:
+        if not 1 <= payload.nas_iterations_with_pc <= 25:
+            raise HTTPException(status_code=422, detail="nas_iterations_with_pc must be between 1 and 25")
+        updates["nas_iterations_with_pc"] = payload.nas_iterations_with_pc
     if payload.belt_every is not None:
         if not 2 <= int(payload.belt_every) <= 6:
             raise HTTPException(status_code=422, detail="belt_every must be between 2 and 6")

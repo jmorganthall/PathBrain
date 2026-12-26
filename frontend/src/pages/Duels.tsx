@@ -3111,6 +3111,14 @@ export default function Duels() {
                 helper="More iterations per leg means less noise per round and fewer rounds to a verdict. Roughly break-even on wall clock, and far more matches actually get decided. Try 3 to 5."
               />
               <NumField
+                label="NAS iterations when a PC is measuring"
+                value={cfg?.nas_iterations_with_pc ?? 1}
+                disabled={!cfg || busy}
+                min={1}
+                onCommit={(v) => void patch({ nas_iterations_with_pc: Math.round(v) })}
+                helper="Used when your PC decides the winner and is free to measure. The NAS's scores decide nothing then, so 1 leaves the most time for your PC. With no PC free, the number above applies."
+              />
+              <NumField
                 label="Belt leg every N legs"
                 value={cfg?.belt_every ?? 3}
                 disabled={!cfg || busy}

@@ -582,6 +582,10 @@ DEFAULT_CONFIG: dict = {
         # 5 at only 3 bouts (17% LESS wall clock) 78% and 92%. Fewer, cleaner rounds beat
         # more, noisier ones, so the default is 5 (`duel.DEFAULT_ITERATIONS_PER_ROUND`).
         "iterations_per_round": 5,
+        # The same, for a leg the PC is free to measure when the PC decides the crown
+        # (`duel.pc_leg_iterations`): the NAS's scores decide nothing then, and the PC waits
+        # for them. With no PC free, a leg runs `iterations_per_round`.
+        "nas_iterations_with_pc": 1,
         # The ring's shape (see `duel._run_ring`). `belt_every`: the belt's reference leg
         # recurs every N legs — 3 (the default, `duel.DEFAULT_BELT_EVERY`) is B C D B C D,
         # a third more challenger legs per hour at up to two legs' distance from the belt;

@@ -44,6 +44,7 @@ from . import alerts
 from . import coordinator, frozen
 from . import profile_names
 from . import decidability
+from . import desktop
 from . import host_adjust
 from . import host_pressure
 from . import lab
@@ -1282,6 +1283,13 @@ def iterations_per_round(cfg: dict | None) -> int:
     except (TypeError, ValueError):
         return DEFAULT_ITERATIONS_PER_ROUND
     return max(1, min(value, 25))
+
+
+def pc_leg_iterations(cfg: dict) -> int:
+    """NAS iterations for a leg the PC is free to measure, when the PC decides the crown
+    (``duel.nas_iterations_with_pc``, 1 by default), never more than an ordinary leg runs."""
+    asked = cfg["nas_iterations_with_pc"] if "nas_iterations_with_pc" in cfg else 1
+    return max(1, min(int(asked), iterations_per_round(cfg)))
 
 
 #: How many pairs a head-to-head could plausibly add before "how many more rounds?" stops
@@ -4171,13 +4179,21 @@ def _run_ring(
         if settle_s > 0:
             time.sleep(settle_s)
         opponents = ", ".join(s.profile["label"] for s in seated) or "—"
+        # Asked before every leg: with a PC free the NAS only opens the run for it; with none
+        # the NAS measures at full depth, so the time is not wasted.
+        n_iterations = leg_iterations
+        if pc_decides:
+            with session_scope() as session:
+                lab_cfg = lab.lab_config(get_config(session))
+            if lab_cfg.enabled and desktop.ready(chosen=lab_cfg.device):
+                n_iterations = pc_leg_iterations(cfg)
         run_id, ok, completed = run_chunk(
             label=f"duel · {profile.get('name') or profile['label']}",
             notes=f"Duel #{duel_id}: {inc['label']} (belt) vs {opponents}",
-            iterations=leg_iterations,
+            iterations=n_iterations,
             teardown=False,  # keep Chromium warm across the whole ladder
             job_group=f"duel-{duel_id}",
-            config_overrides=overrides,
+            config_overrides=overrides if n_iterations == leg_iterations else leg_overrides(n_iterations, only_browser),
             on_created=_leg_run_created,
         )
         _state["run_id"] = None

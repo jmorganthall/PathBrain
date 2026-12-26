@@ -2396,6 +2396,7 @@ export interface DuelConfig {
   crown_rules: string[];
   /** Benchmark iterations per leg of a round — divides the round's noise by sqrt(k). */
   iterations_per_round?: number;
+  nas_iterations_with_pc?: number;
   // The ring's shape. `belt_every`: the belt's reference leg recurs every N legs (3, the
   // default = B C D B C D, a third more challenger legs per hour at up to two legs from the
   // belt; 2 = strict alternation B C B D…, every challenger leg flanked by belt legs). `seats`: how
@@ -2698,6 +2699,8 @@ export interface DecidabilityEntry {
 export interface DecidabilityReport {
   power: RingResolvingPower;
   iterations_per_round: number;
+  // The same for a leg a PC is free to measure, when the PC decides the crown.
+  nas_iterations_with_pc?: number;
   detect_sigma: number;
   card: {
     incumbent?: { fingerprint: string; name?: string | null; label?: string | null; why?: string } | null;
