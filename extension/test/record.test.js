@@ -62,9 +62,11 @@ test("a record holds the hostname and timings only, and only for an allowed site
   };
   const rec = R.buildRecord(obs, SITES);
   assert.deepEqual(rec, {
-    v: 1, host: "www.example.com", recorded_at: "2026-11-15T12:00:00.000Z", nav_type: "navigate",
+    v: 2, host: "www.example.com", recorded_at: "2026-11-15T12:00:00.000Z", nav_type: "navigate",
     ttfb_ms: 182.4, fcp_ms: 410.1, lcp_ms: 905.5, cls: 0.02,
     long_tasks: { count: 1, total_ms: 75, blocking_ms: 25, window_ms: R.LOAD_WINDOW_MS }, hidden_before_paint: false,
+    started_at: null, response_end_ms: null, load_event_ms: null, resources: { items: [], dropped: 0 },
+    task_times: [], fill: null,
   });
   const text = JSON.stringify(rec);
   for (const leak of ["account", "12345", "token", "abc", "https"]) assert.ok(!text.includes(leak), leak);
@@ -87,6 +89,9 @@ test("the service worker refuses anything but the exact record shape", () => {
   assert.equal(R.isValidRecord({ ...rec, url: "https://example.com/x" }, SITES), false);
   assert.equal(R.isValidRecord({ ...rec, host: "https://example.com/x" }, SITES), false);
   assert.equal(R.isValidRecord(null, SITES), false);
+  // Nothing but numbers in the lists, so an address or page text can't ride along.
+  assert.equal(R.isValidRecord({ ...rec, resources: { items: [["https://x/a.js", 1]], dropped: 0 } }, SITES), false);
+  assert.equal(R.isValidRecord({ ...rec, fill: { v: 1, title: "secret" } }, SITES), false);
 });
 
 test("the store keeps only the newest records past the cap", () => {

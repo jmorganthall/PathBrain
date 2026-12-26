@@ -57,6 +57,36 @@ class LongTasks(BaseModel):
     window_ms: float = 0
 
 
+#: What one page load says on each measure, by measure name. One it can't say is absent.
+Readings = dict[str, float]
+
+
+class ResourceEnds(BaseModel):
+    """When each resource finished and its size: ``[end_ms, bytes]``, in time order. Bytes are
+    0 where the other site doesn't share them. ``dropped`` counts ends past the record's cap."""
+
+    model_config = ConfigDict(extra="forbid")
+    items: list[tuple[float, int]] = Field(default_factory=list, max_length=400)
+    dropped: int = 0
+
+
+class VisualFill(BaseModel):
+    """How the visible part of the page filled in (``extension/lib/fill.js``): ``[ms, share of
+    the final view already in place]``, kept where the share changed, plus the last sample."""
+
+    model_config = ConfigDict(extra="forbid")
+    v: int
+    cols: int
+    rows: int
+    points: int
+    every_ms: float
+    taken: int
+    samples: list[tuple[float, float]] = Field(max_length=200)
+    end_ms: float
+    ended_by: Literal["window", "input", "left"]
+    cost_ms: float = 0
+
+
 class LabRecord(BaseModel):
     """One page load, exactly the extension's record shape (``extension/lib/record.js``):
     hostname only, timings in ms. A timing is None when the page never produced it
@@ -73,6 +103,13 @@ class LabRecord(BaseModel):
     cls: Optional[float] = None
     long_tasks: Optional[LongTasks] = None
     hidden_before_paint: bool = False
+    # Record version 2. None means the record is older, or was trimmed while it waited.
+    started_at: Optional[str] = None
+    response_end_ms: Optional[float] = None
+    load_event_ms: Optional[float] = None
+    resources: Optional[ResourceEnds] = None
+    task_times: Optional[list[tuple[float, float]]] = Field(default=None, max_length=60)
+    fill: Optional[VisualFill] = None
 
 
 class LabWindow(BaseModel):

@@ -185,6 +185,7 @@ _OWNER_NAMES: tuple[tuple[str, str], ...] = (
     ("test-current", "a “test current profile” session"),
     ("baseline-test", "a baseline (SQM off) test"),
     ("challenger", "a challenger race"),
+    ("blind-ab", "a blind test"),
     ("experiment", "an experiment"),
     ("crown-follow", "the crown follower"),
     ("refresh", "a profile re-run"),

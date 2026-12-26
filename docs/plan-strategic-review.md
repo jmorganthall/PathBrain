@@ -281,14 +281,28 @@ parallel with C once S4 is done.
 
 ## Phase E: ground truth from a person (rec 2)
 
-- [ ] **S27. Ratings store.** Append-only `perception_ratings` table (time, profile
+- [x] **S27. Ratings store.** Append-only `perception_ratings` table (time, profile
   fingerprint, A/B slot, rating, free note) and a POST/GET API. Never updated in place.
-- [ ] **S28. Blind A/B swap job.** A daytime job that switches between two profiles at random
+  Built: one row per rated pair, with both fingerprints in the order they were live and the start and
+  end of each stretch, which is what ties a rating to the page loads recorded in it. Triggers refuse
+  UPDATE and DELETE. Differed: a rating is only written by a blind session, so there is no bare POST.
+- [x] **S28. Blind A/B swap job.** A daytime job that switches between two profiles at random
   through `firewall_write.py`, logging which was live, without showing which.
-- [ ] **S29. Rating UI.** A one-screen mobile page: "Did that feel better or worse than a
+  Built: `blind_ab.py`. Each pair runs both profiles once; each goes first equally often, in shuffled
+  order. The person sets the pace. Nothing is written until they press Start, every switch takes at
+  least 15 s so its length gives nothing away, and 10 minutes without a press restores the settings.
+- [x] **S29. Rating UI.** A one-screen mobile page: "Did that feel better or worse than a
   minute ago?" with three taps. Writes to S27.
-- [ ] **S30. Calibration harness reads the table.** Point
+  Built: the Blind test page (`/blind`). The profiles are named only after the session ends. Differed:
+  no LAN token on the page; it is served like every other page that can start a firewall session.
+- [x] **S30. Calibration harness reads the table.** Point
   `calibration/smoothness_calibration.py` at `perception_ratings` instead of `ratings.json`.
+  Built: `calibration/blind_compare.py`, shown on the Blind test page and printed by the harness when
+  run with no argument. It asks 19 measures (11 of delivery, 4 from the extension's visual fill, plus
+  FCP, LCP, layout shift and blocking time) which stretch looks smoother and counts how often each
+  picked the side the person preferred, corrected for how many were tried. No leader is named under 20
+  comparable pairs. The crown is untouched. A load is placed by the browser's clock and a stretch by
+  the server's, so the two should agree to within a few seconds.
 - [x] **S31. Chrome extension skeleton.** An MV3 extension that records FCP, LCP and long tasks
   with `PerformanceObserver` on pages Josh visits. Local only, no upload yet.
   Built: `extension/`, for Microsoft Edge (Chrome MV3), loaded unpacked; no store. Records TTFB,

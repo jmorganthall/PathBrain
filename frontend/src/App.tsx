@@ -36,6 +36,7 @@ const Duels = lazy(() => import("./pages/Duels"));
 const Levers = lazy(() => import("./pages/Levers"));
 const Explore = lazy(() => import("./pages/Explore"));
 const Weather = lazy(() => import("./pages/Weather"));
+const BlindTest = lazy(() => import("./pages/BlindTest"));
 const Away = lazy(() => import("./pages/Away"));
 
 export default function App() {
@@ -61,6 +62,7 @@ export default function App() {
             <Route path="/explore" element={<Explore />} />
             <Route path="/weather" element={<Weather />} />
             <Route path="/baseline" element={<Baseline />} />
+            <Route path="/blind" element={<BlindTest />} />
             <Route path="/away" element={<Away />} />
             <Route path="/config" element={<Config />} />
             <Route path="/firewall" element={<Firewall />} />

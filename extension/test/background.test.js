@@ -51,9 +51,23 @@ function sandbox({ status = 200, granted = true } = {}) {
   return { chrome, lab: ctx.PathBrainLab, env, store, calls, send, settle, listeners, alarms, scripts, answer: (code) => { status = code; } };
 }
 
-const rec = (host, i) => ({ v: 1, host, recorded_at: new Date(i * 1000).toISOString(), nav_type: "navigate",
+const rec = (host, i) => ({ v: 2, host, recorded_at: new Date(i * 1000).toISOString(), nav_type: "navigate",
   ttfb_ms: 1, fcp_ms: 2, lcp_ms: 3, cls: 0, long_tasks: { count: 0, total_ms: 0, blocking_ms: 0, window_ms: 10000 },
-  hidden_before_paint: false });
+  hidden_before_paint: false, started_at: new Date(i * 1000 - 500).toISOString(), response_end_ms: 2, load_event_ms: 9,
+  resources: { items: [[5, 100]], dropped: 0 }, task_times: [], fill: null });
+
+test("only the first records waiting keep their full detail, so storage can't run out", async () => {
+  const s = sandbox();
+  s.store.sites = ["reddit.com"];
+  s.store.outbox = Array.from({ length: 499 }, (_, i) => rec("reddit.com", i));
+  s.send({ type: "pb-record", record: rec("reddit.com", 500) });
+  s.send({ type: "pb-record", record: rec("reddit.com", 501) });
+  await s.settle();
+  assert.ok(s.store.outbox[499].resources);
+  assert.equal("resources" in s.store.outbox[500], false);
+  assert.equal(s.store.outbox[500].lcp_ms, 3);
+  assert.equal("resources" in s.store.records[0], false, "the local list is always kept small");
+});
 
 test("records queue for upload; a 200 empties the outbox in batches", async () => {
   const s = sandbox({ status: 200 });

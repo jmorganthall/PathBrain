@@ -10,6 +10,10 @@ import type {
   BaselineConfig,
   BaselineTest,
   BenchmarkConfig,
+  BlindComparison,
+  BlindRating,
+  BlindSession,
+  BlindStarted,
   DevicesView,
   LabLoads,
   LabStatus,
@@ -256,6 +260,20 @@ export const api = {
   baselineTestStatus: () => request<BaselineTest>("/baseline/test"),
   baselineTestCancel: () =>
     request<{ cancelled: boolean; status: string | null }>("/baseline/test/cancel", { method: "POST" }),
+
+  // Blind A/B ratings: two profiles swapped in a hidden order while you browse.
+  blindStart: (body: { fingerprint_a: string; fingerprint_b: string; pairs: number }) =>
+    startingJob(request<BlindStarted>("/blind/sessions", { method: "POST", body: JSON.stringify(body) })),
+  blindSession: () => request<BlindSession>("/blind/session"),
+  blindNext: (step: number) =>
+    request<BlindSession>("/blind/session/next", { method: "POST", body: JSON.stringify({ step }) }),
+  blindRate: (step: number, rating: BlindRating, note: string) =>
+    request<BlindSession>("/blind/session/rate", {
+      method: "POST",
+      body: JSON.stringify({ step, rating, note: note || null }),
+    }),
+  blindStop: () => request<{ ok: boolean }>("/blind/session/stop", { method: "POST" }),
+  blindComparison: () => request<BlindComparison>("/blind/comparison"),
 
   // Duel ladder (head-to-head adjudication)
   duelConfig: () => request<DuelConfig>("/duel/config"),
