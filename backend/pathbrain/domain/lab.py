@@ -165,6 +165,7 @@ class LabTurn(BaseModel):
     run_id: int
     device: Optional[str] = None  # None means the PC's extension was given no name
     forced: bool = False
+    loads_per_site: int = 0  # how often its round loads each site
     page: int = 0  # pages loaded so far, as a forced round reports them
     pages: int = 0  # pages in the round. 0: not reported
     started: bool = False

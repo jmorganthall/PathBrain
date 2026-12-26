@@ -721,9 +721,9 @@ export const api = {
 
   // The test desktop (the lab extension)
   devices: () => request<DevicesView>("/devices"),
-  forceTest: (device: string | null) =>
+  forceTest: (device: string | null, minutes: number | null = null) =>
     startingJob(
-      request<{ test: ForcedTest } & QueuePlacement>("/devices/force", { method: "POST", body: JSON.stringify({ device }) }),
+      request<{ test: ForcedTest } & QueuePlacement>("/devices/force", { method: "POST", body: JSON.stringify({ device, minutes }) }),
     ),
   forceTestStop: () => request<ForcedTest | null>("/devices/force/stop", { method: "POST" }),
   labStatus: () => request<LabStatus>("/lab/status"),

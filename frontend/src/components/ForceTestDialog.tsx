@@ -12,10 +12,12 @@ import Typography from "@mui/material/Typography";
 import { api } from "../api/client";
 import type { QueueStatus } from "../api/types";
 
-export default function ForceTestDialog({ name, seconds, onCancel, onConfirm }: {
+export default function ForceTestDialog({ name, seconds, action = "Force test now", onCancel, onConfirm }: {
   name: string;
   /** About how long the test takes. */
   seconds: number;
+  /** The confirm button. */
+  action?: string;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -35,6 +37,7 @@ export default function ForceTestDialog({ name, seconds, onCancel, onConfirm }: 
           <li>A browser window opens in front of what they're doing and loads pages for about {minutes} {minutes === 1 ? "minute" : "minutes"}.</li>
           <li>Using the PC during the test spoils the results. Pages that get covered, clicked or scrolled don't count.</li>
           <li>Firewall settings don't change. It measures the ones in use now.</li>
+          <li>Results show on this page but don't pick a winner.</li>
           <li>To stop it, press Stop here or close the window on {name}.</li>
         </Box>
         {waits && (
@@ -46,7 +49,7 @@ export default function ForceTestDialog({ name, seconds, onCancel, onConfirm }: 
       </DialogContent>
       <DialogActions>
         <Button onClick={onCancel}>Cancel</Button>
-        <Button variant="contained" color="warning" onClick={onConfirm}>Force test now</Button>
+        <Button variant="contained" color="warning" onClick={onConfirm}>{action}</Button>
       </DialogActions>
     </Dialog>
   );
