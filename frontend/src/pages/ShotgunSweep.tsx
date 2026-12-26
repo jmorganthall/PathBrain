@@ -25,6 +25,7 @@ import StopIcon from "@mui/icons-material/Stop";
 
 import { api } from "../api/client";
 import PageHeader from "../components/PageHeader";
+import { useFrozen } from "../hooks/useFrozen";
 import { useQueuedAction } from "../hooks/useQueuedAction";
 import type {
   Sweep,
@@ -132,6 +133,7 @@ function VsTypical({ r }: { r: SweepResult }) {
 }
 
 export default function ShotgunSweep() {
+  const { frozen } = useFrozen();
   const [mtu, setMtu] = useState(1500);
   // The sweepable fields (from the registry) and a range per field, keyed by field key.
   // Both are populated from /sweep/fields, so marking a field sweepable in the backend
@@ -281,7 +283,7 @@ export default function ShotgunSweep() {
               variant="contained"
               startIcon={<PlayArrowIcon />}
               onClick={handleStart}
-              disabled={busy || !preview || preview.total_variants === 0 || variantsOverCap}
+              disabled={frozen("sweep") || busy || !preview || preview.total_variants === 0 || variantsOverCap}
             >
               {busy ? "Starting…" : "Start sweep"}
             </Button>
@@ -427,7 +429,7 @@ export default function ShotgunSweep() {
               {sweep.results.length > 0 && !running && (
                 <Tooltip title="Apply the top-ranked variant's swept field values to the firewall.">
                   <span>
-                    <Button size="small" variant="outlined" onClick={handleApplyBest} disabled={sweep.dry_run}>
+                    <Button size="small" variant="outlined" onClick={handleApplyBest} disabled={frozen("sweep") || sweep.dry_run}>
                       Apply winner
                     </Button>
                   </span>

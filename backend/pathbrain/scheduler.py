@@ -239,13 +239,13 @@ def _maybe_run_baseline() -> bool:
     behavior, which fired at UTC wall-clock unless TZ was wired into the container — the
     "why did my baseline run at 8pm?" bug).
     """
-    from . import baseline_test
+    from . import baseline_test, frozen
     from .timezones import schedule_zone
 
     if baseline_test.active():
         return False
     cfg = _baseline_config()
-    if not cfg.get("enabled"):
+    if not cfg.get("enabled") or frozen.is_frozen("baseline_test"):
         return False
     now = datetime.now(schedule_zone(cfg))  # wall-clock in the schedule's own zone
     today = now.date().isoformat()

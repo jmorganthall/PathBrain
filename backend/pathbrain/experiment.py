@@ -26,6 +26,7 @@ from statistics import median
 
 from sqlalchemy import select
 
+from . import frozen
 from .firewall_write import apply_changes
 from .config_store import get_config
 from .database import session_scope
@@ -287,7 +288,7 @@ def step() -> bool:
                 .order_by(Experiment.id.desc())
             ).first()
 
-            if not cfg.get("enabled"):
+            if frozen.is_frozen("experiment") or not cfg.get("enabled"):
                 if active:
                     _abort(session, active, cfg)
                     return True

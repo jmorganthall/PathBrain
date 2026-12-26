@@ -8,6 +8,7 @@ import CircularProgress from "@mui/material/CircularProgress";
 import Alert from "@mui/material/Alert";
 import Snackbar from "@mui/material/Snackbar";
 import Tooltip from "@mui/material/Tooltip";
+import Collapse from "@mui/material/Collapse";
 import Divider from "@mui/material/Divider";
 import Drawer from "@mui/material/Drawer";
 import IconButton from "@mui/material/IconButton";
@@ -21,7 +22,11 @@ import Toolbar from "@mui/material/Toolbar";
 import Typography from "@mui/material/Typography";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useTheme } from "@mui/material/styles";
+import visuallyHidden from "@mui/utils/visuallyHidden";
 
+import FrozenIcon from "@mui/icons-material/AcUnit";
+import ExpandLess from "@mui/icons-material/ExpandLess";
+import ExpandMore from "@mui/icons-material/ExpandMore";
 import MenuIcon from "@mui/icons-material/Menu";
 import HubIcon from "@mui/icons-material/Hub";
 import DashboardIcon from "@mui/icons-material/SpaceDashboard";
@@ -51,11 +56,13 @@ import SystemUpdateAltIcon from "@mui/icons-material/SystemUpdateAlt";
 import type { ReactNode } from "react";
 
 import ErrorBoundary from "./ErrorBoundary";
+import FrozenNotice from "./FrozenNotice";
 import FollowBest from "./FollowBest";
 import GlossaryButton from "./Glossary";
 import JobStatus from "./JobStatus";
 import { api, ApiError } from "../api/client";
-import type { VersionInfo } from "../api/types";
+import { useFrozen } from "../hooks/useFrozen";
+import type { FrozenKind, VersionInfo } from "../api/types";
 
 const DRAWER_WIDTH = 240;
 // How long to wait for the new build to answer before calling the update a no-show. A pull +
@@ -331,6 +338,8 @@ interface NavItem {
   icon: ReactNode;
   /** One line a first-time visitor can read before clicking. Shown as the hover title. */
   what: string;
+  /** On a frozen page: the tools it runs. Absent when it only shows data. */
+  kinds?: FrozenKind[];
 }
 
 interface NavGroup {
@@ -353,30 +362,20 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: "Results",
     items: [
-      { label: "Best profile", to: "/overall", icon: <OverallIcon />, what: "The one ranking that combines every measurement with the head-to-head duels, and how sure it is." },
       { label: "Profile standings", to: "/settings", icon: <InsightsIcon />, what: "Every firewall settings profile ranked by its measured score, with a scatter to compare them on any metric." },
       { label: "Run history", to: "/history", icon: <HistoryIcon />, what: "Every benchmark run, newest first, with its score and the profile it measured." },
-      { label: "Trends", to: "/trends", icon: <TrendsIcon />, what: "What is normal for each metric by day of week and hour of day." },
-      { label: "Compare runs", to: "/compare", icon: <CompareIcon />, what: "Two or more runs side by side, metric by metric." },
-      { label: "Weather", to: "/weather", icon: <WeatherIcon />, what: "How much network conditions outside the shaper's control move the scores." },
     ],
   },
   {
     title: "Find a better profile",
     items: [
       { label: "Duels", to: "/duels", icon: <SportsMmaIcon />, what: "Profiles measured head to head under the same conditions; the champion, the standings, and tonight's matches." },
-      { label: "Lever duels", to: "/levers", icon: <EqualizerIcon />, what: "What moving one setting at a time does, measured in paired rounds." },
-      { label: "Explore", to: "/explore", icon: <ExploreIcon />, what: "Untested settings worth measuring next, and whether past suggestions were right." },
-      { label: "Shotgun sweep", to: "/sweep", icon: <ScatterPlotIcon />, what: "Try a grid of values for a setting in one go, then restore your settings." },
-      { label: "Experiments", to: "/experiments", icon: <ScienceIcon />, what: "The scheduled single-setting sweep that runs in a nightly window." },
-      { label: "AI suggestions", to: "/ai", icon: <AutoAwesomeIcon />, what: "Ask a language model to propose profiles from the measured data." },
     ],
   },
   {
     title: "Other tests",
     items: [
       { label: "Blind test", to: "/blind", icon: <VisibilityOffIcon />, what: "Browse on two profiles without knowing which is which, say which felt better, and see which measure agrees with you." },
-      { label: "No-shaper baseline", to: "/baseline", icon: <PowerOffIcon />, what: "Measure the link with SQM turned off, to see what the shaper is buying." },
       { label: "Away test", to: "/away", icon: <FlightTakeoffIcon />, what: "Run a test from any phone or laptop and compare it with home." },
     ],
   },
@@ -393,6 +392,21 @@ const NAV_GROUPS: NavGroup[] = [
   },
 ];
 
+// Pages that overlap the head-to-head duels. They stay readable, folded away at the bottom of
+// the menu with a line through the name, and each one says at the top that it is frozen.
+const FROZEN_PAGES: NavItem[] = [
+  { label: "Best profile", to: "/overall", icon: <OverallIcon />, what: "The one ranking that combines every measurement with the head-to-head duels, and how sure it is." },
+  { label: "Trends", to: "/trends", icon: <TrendsIcon />, what: "What is normal for each metric by day of week and hour of day." },
+  { label: "Compare runs", to: "/compare", icon: <CompareIcon />, what: "Two or more runs side by side, metric by metric." },
+  { label: "Weather", to: "/weather", icon: <WeatherIcon />, what: "How much network conditions outside the shaper's control move the scores." },
+  { label: "Lever duels", to: "/levers", icon: <EqualizerIcon />, what: "What moving one setting at a time does, measured in paired rounds." },
+  { label: "Explore", to: "/explore", kinds: ["explore"], icon: <ExploreIcon />, what: "Untested settings worth measuring next, and whether past suggestions were right." },
+  { label: "Shotgun sweep", to: "/sweep", kinds: ["sweep"], icon: <ScatterPlotIcon />, what: "Try a grid of values for a setting in one go, then restore your settings." },
+  { label: "Experiments", to: "/experiments", kinds: ["experiment"], icon: <ScienceIcon />, what: "The scheduled single-setting sweep that runs in a nightly window." },
+  { label: "AI suggestions", to: "/ai", icon: <AutoAwesomeIcon />, what: "Ask a language model to propose profiles from the measured data." },
+  { label: "No-shaper baseline", to: "/baseline", kinds: ["baseline_test"], icon: <PowerOffIcon />, what: "Measure the link with SQM turned off, to see what the shaper is buying." },
+];
+
 export default function Layout({ children }: { children: ReactNode }) {
   const theme = useTheme();
   const isDesktop = useMediaQuery(theme.breakpoints.up("md"));
@@ -401,6 +415,40 @@ export default function Layout({ children }: { children: ReactNode }) {
 
   const isActive = (to: string) =>
     to === "/" ? location.pathname === "/" : location.pathname.startsWith(to);
+
+  const { frozen } = useFrozen();
+  // A page that runs tools is live again once all of them are switched back on.
+  const pageFrozen = (item: NavItem) => !item.kinds || item.kinds.some(frozen);
+  const [frozenExpanded, setFrozenExpanded] = useState(true);
+  const frozenPage = FROZEN_PAGES.find((item) => isActive(item.to));
+  const frozenOpen = frozenExpanded || frozenPage != null; // the page you are on is always listed
+  const renderItem = (item: NavItem, struck = false) => (
+    // describeChild: without it the hover text replaces the page's name for screen readers.
+    <Tooltip key={item.to} title={item.what} describeChild placement="right" enterDelay={600} arrow>
+      <ListItemButton
+        component={RouterLink}
+        to={item.to}
+        selected={isActive(item.to)}
+        onClick={() => setMobileOpen(false)}
+        sx={{ borderRadius: 2, mb: 0.5, py: 0.6 }}
+      >
+        <ListItemIcon sx={{ minWidth: 36, opacity: struck ? 0.5 : 1 }}>{item.icon}</ListItemIcon>
+        <ListItemText
+          primary={
+            struck ? (
+              <>
+                <s>{item.label}</s>
+                <Box component="span" sx={visuallyHidden}> (frozen)</Box>
+              </>
+            ) : (
+              item.label
+            )
+          }
+          primaryTypographyProps={{ fontSize: 14, color: struck ? "text.secondary" : undefined }}
+        />
+      </ListItemButton>
+    </Tooltip>
+  );
 
   const drawerContent = (
     <Box>
@@ -423,23 +471,26 @@ export default function Layout({ children }: { children: ReactNode }) {
               </ListSubheader>
             )}
             <List disablePadding>
-              {group.items.map((item) => (
-                <Tooltip key={item.to} title={item.what} placement="right" enterDelay={600} arrow>
-                  <ListItemButton
-                    component={RouterLink}
-                    to={item.to}
-                    selected={isActive(item.to)}
-                    onClick={() => setMobileOpen(false)}
-                    sx={{ borderRadius: 2, mb: 0.5, py: 0.6 }}
-                  >
-                    <ListItemIcon sx={{ minWidth: 36 }}>{item.icon}</ListItemIcon>
-                    <ListItemText primary={item.label} primaryTypographyProps={{ fontSize: 14 }} />
-                  </ListItemButton>
-                </Tooltip>
-              ))}
+              {group.items.map((item) => renderItem(item))}
             </List>
           </Box>
         ))}
+        <Box component="li" sx={{ listStyle: "none", mt: 1 }}>
+          <ListItemButton
+            onClick={() => setFrozenExpanded((v) => !v)}
+            aria-expanded={frozenOpen}
+            sx={{ borderRadius: 2, py: 0.6, color: "text.secondary" }}
+          >
+            <ListItemIcon sx={{ minWidth: 36 }}>
+              <FrozenIcon />
+            </ListItemIcon>
+            <ListItemText primary={`Frozen (${FROZEN_PAGES.filter(pageFrozen).length})`} primaryTypographyProps={{ fontSize: 14 }} />
+            {frozenOpen ? <ExpandLess fontSize="small" /> : <ExpandMore fontSize="small" />}
+          </ListItemButton>
+          <Collapse in={frozenOpen} unmountOnExit>
+            <List disablePadding>{FROZEN_PAGES.map((item) => renderItem(item, pageFrozen(item)))}</List>
+          </Collapse>
+        </Box>
       </List>
     </Box>
   );
@@ -541,6 +592,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         }}
       >
         <Toolbar />
+        {frozenPage && <FrozenNotice kinds={frozenPage.kinds} />}
         {children}
         <VersionFooter />
       </Box>

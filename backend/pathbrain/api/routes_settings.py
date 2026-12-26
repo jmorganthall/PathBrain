@@ -26,7 +26,7 @@ from .. import ranking as ranking_mod
 from .. import why as why_mod
 from ..config_store import get_config, save_config
 from ..database import get_session
-from .. import job_queue
+from .. import frozen, job_queue
 from ..logging_config import get_logger
 from ..methodology import (
     latest_score,
@@ -2248,7 +2248,7 @@ def apply_settings(
     }
 
 
-@router.post("/settings/test-profile")
+@router.post("/settings/test-profile", dependencies=[Depends(frozen.guard("profile_test"))])
 def test_profile(
     body: dict = Body(...),
     session: Session = Depends(get_session),
@@ -2492,7 +2492,7 @@ def start_settings_test(
     }
 
 
-@router.post("/settings/test-settings")
+@router.post("/settings/test-settings", dependencies=[Depends(frozen.guard("profile_test"))])
 def test_settings(payload: TestSettings, session: Session = Depends(get_session)) -> dict:
     """Apply an *arbitrary* set of shaper settings (e.g. an AI suggestion) onto the live profile —
     overriding only writable fields — then benchmark it and restore the baseline (a normal profile
@@ -2584,7 +2584,7 @@ def _contending_challengers(session: Session) -> tuple[str | None, list[str]]:
     return best_fp, [p["fingerprint"] for p, _ in contenders]
 
 
-@router.post("/settings/race")
+@router.post("/settings/race", dependencies=[Depends(frozen.guard("race"))])
 def start_race(body: dict = Body(...), session: Session = Depends(get_session)) -> dict:
     """Start a challenger race: adaptively measure the profiles we can't currently trust
     against the winner — profiles with no current-methodology data, under-minimum profiles
@@ -2666,7 +2666,7 @@ def refresh_preview(
     return refresh_mod.preview(session, iterations, top=top, rank_by=rank_by, fingerprints=fps)
 
 
-@router.post("/settings/refresh")
+@router.post("/settings/refresh", dependencies=[Depends(frozen.guard("refresh"))])
 def start_refresh(body: dict = Body(...), session: Session = Depends(get_session)) -> dict:
     """Start a 'Re-run profiles' batch: apply each stored profile, run ``iterations``
     benchmarks on it, and restore the baseline at the end (see ``refresh.py``).

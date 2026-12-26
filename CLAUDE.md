@@ -138,6 +138,9 @@ docker compose up --build   # -> http://localhost:8000
   pipeline; return the standard placement block, register a starter in
   `job_queue.register_engines`, and drive it from the frontend with `useQueuedAction`
   (`test_universal_queue_contract.py`, `test_queue_durability.py`).
+- **Frozen tools start nothing:** sweep, experiment, race, profile test, refresh, baseline test and
+  Explore are gated by `frozen.py` (`frozen.refuse` in the engine, `frozen.guard` on the route; 423).
+  Do not route around it (`test_frozen.py`).
 - **Config:** runtime config is DB-backed via `/api/config` (`config_store.py`); infra config
   (DB URL, OPNsense creds) is env-only (`config.py`).
 - **Timestamps are stored UTC**; the frontend parses them with `parseApiDate`

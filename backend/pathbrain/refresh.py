@@ -27,7 +27,7 @@ from statistics import median
 
 from sqlalchemy import func, select
 
-from . import coordinator
+from . import coordinator, frozen
 from .database import session_scope
 from .logging_config import get_logger
 from .methodology import latest_score
@@ -464,6 +464,7 @@ def start(
     profiles. ``iterations`` is clamped to ``1..MAX_ITERATIONS``. The baseline is
     snapshotted inside the driver (under the lock) so it reflects the true pre-refresh
     state."""
+    frozen.refuse("refresh")
     if active():
         raise RuntimeError("A profile refresh is already running.")
     iters = max(1, min(MAX_ITERATIONS, int(iterations)))

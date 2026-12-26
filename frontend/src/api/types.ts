@@ -1242,7 +1242,28 @@ export interface BrowserClient {
   http3: boolean;
 }
 
+// The tools that overlap the head-to-head duels (`pathbrain.frozen`).
+export type FrozenKind =
+  | "sweep"
+  | "experiment"
+  | "race"
+  | "profile_test"
+  | "refresh"
+  | "baseline_test"
+  | "explore";
+
+export interface FrozenTool {
+  kind: FrozenKind;
+  label: string;
+  why: string;
+  frozen: boolean;
+  /** Another tool this one cannot run without. */
+  needs: FrozenKind | null;
+}
+
 export interface BenchmarkConfig {
+  /** One switch per overlapping tool; true = frozen. */
+  frozen_tools: Record<string, boolean>;
   icmp: { targets: string[]; count: number; interval_s: number; timeout_s: number };
   dns: { providers: DnsProvider[]; hostnames: string[]; timeout_s: number };
   tcp: { targets: HostPort[]; timeout_s: number };

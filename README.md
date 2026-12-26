@@ -44,8 +44,8 @@ settings are actually best?* — into an empirical, measured answer.
 - **Running OPNsense SQM?** You also get settings-vs-responsiveness correlation and
   **closed-loop tuning**: propose a candidate, apply it, benchmark it, adjudicate it
   head-to-head against the incumbent under shared weather, and — once you arm it — keep
-  the firewall on whichever profile the verdict you chose says is best. Every session
-  snapshots first and restores afterwards; only the crown follower writes to keep.
+  the firewall on the profile that wins those duels. Every session snapshots first and
+  restores afterwards; only Auto-apply writes to keep.
 
 > The provider layer is pluggable (pfSense / Linux `tc` can follow), with OPNsense
 > traffic shaping as the first-class integration.
@@ -99,11 +99,10 @@ weighted average pins a profile's median Overall to ~±1 and the field separates
 per-metric percentile columns stay for display, so the raw ranking is still legible
 beside the graded verdict.
 
-The crowned **"best"** profile is the confident profile (≥ `min_iterations` total) with
-the **highest Overall** — a deterministic argmax, no hysteresis. A photo finish is
-*labelled*, not smoothed: a lead must clear both an absolute floor and `crown_tie_sigma`
-× the pooled **standard error of the medians**, so collecting runs can break a tie
-instead of freezing it.
+Overall ranks profiles on the Profile standings page, and it is what each duel round is
+scored on. It does not pick the crown: the duels do (next section). A photo finish in the
+standings is *labelled*, not smoothed: a lead must clear both an absolute floor and
+`crown_tie_sigma` × the pooled **standard error of the medians**.
 
 Design choices:
 
@@ -136,49 +135,67 @@ the UI** (`POST /api/methodologies/reanchor` forks the current version with a ti
 declared once in a single **`shaper_fields` registry** so identity/writable/sweepable
 can't drift apart.
 
-### Two verdicts, deliberately allowed to disagree
+### Who decides the best profile: the duels
 
-The pooled crown above is an **observational** statistic: it averages runs taken at
-different times under conditions nobody held equal. That is the right way to rank a
-whole field cheaply, and the wrong way to settle a close question — so PathBrain runs a
-second, **controlled** verdict beside it and shows both.
+One place decides the crown, the **Verdict** (`GET /api/verdict`), and Auto-apply and every
+page read it. There is no crowning policy to choose; the policies that used to sit here were
+deleted in November 2026.
 
-The **duel ladder** fights profiles head to head in *rounds*: two legs back to back,
-counterbalanced (the lead alternates every round), each leg medianing several
-iterations. Adjacency is the whole instrument — weather hits both legs of a round and
-cancels inside the margin — and it isn't merely assumed: every leg is stamped with its
-measured weather severity and the round records the **shift** between them. Bouts are
-decided by a one-sided Wilcoxon signed-rank test on the paired margins with a
-simulation-fitted peek penalty, plus "if it wins back to back at a length that isn't
-luck, it wins". The standings rank on a **Bradley–Terry** fit over the whole ledger, so
-beating a strong profile counts for more than beating an unmeasured one and profiles
-that never met are comparable through shared opponents — ordered by the fitted rating
-(whoever wins the duel wins the duel), with the *conservative floor* (rating − 1 SE)
-beside it as the "Proven" column for anyone asking what a record has demonstrated. The **belt** is
-separate and lineal: you take it by beating whoever holds it.
+The Verdict follows the **duel ladder**, which fights profiles head to head in *rounds*: two
+legs back to back, counterbalanced (the lead alternates every round), each leg medianing
+several iterations. Adjacency is the whole instrument: both legs share their conditions, and
+every leg is stamped with its measured weather severity so the shift between them is on
+record. Bouts are decided by a one-sided Wilcoxon signed-rank test on the paired margins with
+a simulation-fitted peek penalty, plus "if it wins back to back at a length that isn't luck,
+it wins". The standings rank on a **Bradley–Terry** fit over the whole ledger.
 
-Duel *runs* flow into the pooled record like any others; duel *verdicts* live beside it
-and never enter the pooled score. The two naming different profiles is not a bug to
-reconcile but the most informative thing on screen — and it is no longer a choice to
-make by hand. The **Overall** page fits both records **together** as measurements of one
-quantity: each profile's pooled median is an anchor trusted to its own error bar plus a
-*measured* slack (how far pooled medians sit from the truth beyond their bars, read off
-the pairs where the ring and the pooled record measured the same gap), and every ring
-round is a paired, weather-free difference trusted to the ring's own measured noise. The
-result is one ranking with an honest error bar for every profile: a profile the ring
-never fought sits exactly where its pooled record puts it, and one the ring has fought is
-pulled toward what it did head to head in proportion to the rounds. At zero slack it is
-the old pooled crown; at infinite slack it is the old duel champion; the measured value
-sits wherever the evidence puts it, and nothing lets anyone set it by hand. The ring is
-then pointed at what that ranking cannot yet decide: the fused #1 defends, and the
-profiles the fit cannot separate from it are seated first, so every night's rounds land
-exactly where the Overall is undecided. Which verdict governs what gets written to the
-firewall is a single first-class setting — the **crowning policy** — and the fused
-ranking is its default, with the two corners kept selectable for comparison.
+- **The ring's champion holds the crown**, under the current methodology's crown rule.
+- **Two things can pass it to the next profile in the ring's standings.** "SQM off" may not
+  hold the crown unless the methodology allows it, and a profile clearly slower than the speed
+  budget (on FCP or LCP, compared back to back) may not either.
+- **With no fresh decided match, the crown stays where it is.** Only a fresh install that has
+  never had a crown uses the pooled standings, and it says so.
+- **The desktop lab can decide instead** (`lab.decides_crown`, off by default). A wired desktop
+  loads real pages while each profile is live, and first paint, largest paint and smoothness
+  are judged separately in back-to-back pairs. The current crown defends; ties and trade-offs
+  leave it where it is.
+
+The **pooled** standings (every run a profile ever produced) and the **fused** ranking (pooled
+and duel evidence fitted together) are shown as evidence and never followed. They are
+observational: they average runs taken at different times under conditions nobody held equal.
+The fused fit still helps choose who the duels race next.
+
+### Frozen tools
+
+Seven tools measured profiles some other way than head to head, so they ship **frozen**: they
+start no new session by hand, on a schedule, from the queue, or from another tool. Past
+results stay readable, no stored data is touched, and a session interrupted before the freeze
+is still restored at startup.
+
+| Tool | `frozen_tools` key |
+| --- | --- |
+| Shotgun sweep (and its "Apply winner") | `sweep` |
+| Experiments | `experiment` |
+| Challenger race | `race` |
+| Profile test | `profile_test` |
+| Profile refresh (including the one a methodology publish used to queue) | `refresh` |
+| No-shaper baseline (including its nightly schedule) | `baseline_test` |
+| Explore (including its share of each duel window) | `explore`, and needs `profile_test` |
+
+Turn one back on under **Frozen tools** on the Configuration page, or with `PUT /api/config`
+`{"frozen_tools": {"sweep": false}}`. A frozen start answers `423` with the reason.
+
+Ten pages moved to a **Frozen** group at the bottom of the menu, each with a line through its
+name: Best profile, Trends, Compare runs, Weather, Lever duels, Explore, Shotgun sweep,
+Experiments, AI suggestions and No-shaper baseline. The duels still race SQM off on their own
+schedule (`duel.sqm_off_every_nights`), using its stored runs. While Explore and profile tests are frozen, a new profile
+enters the field by setting it on the firewall and running **Test what's on the firewall now**.
 
 ---
 
 ## Status — what works today ✅
+
+Items marked 🧊 are [frozen](#frozen-tools): the code works and can be switched back on.
 
 - 🔌 **Plugin benchmark engine** — seven registered benchmarks (**pure sensors** that
   store raw observations only, so every metric can be re-derived from history without
@@ -208,12 +225,12 @@ ranking is its default, with the two corners kept selectable for comparison.
   band**: "wins above the weather", plus a **weather-beater** flag (delivered average
   outcomes where the field delivered below-average — race it) and a **crown-suspect** alert
   when the residual ranking's #1 isn't the raw crown. Strictly flag-and-steer — a suspect
-  triggers a head-to-head race, never a re-rank. The **Weather** page adds the empirical
+  is a prompt to look closer, never a re-rank. The **Weather** page adds the empirical
   gate: covariate × crown-metric correlations (pooled *and* within-profile) beside a
   **variance decomposition** answering "how much of the noise is measurable weather?" —
   read as a ceiling on what any adjustment could remove, whose complement is why the duel
   is paired.
-- 🎯 **Shotgun Sweep** — an on-demand grid sweep over the registry's sweepable shaper
+- 🎯 🧊 **Shotgun Sweep** — an on-demand grid sweep over the registry's sweepable shaper
   fields (quantum × target today): applies each variant for real, benchmarks it, ranks
   by Overall + "vs typical", and **restores the baseline** at the end (and on startup if
   interrupted). Marking another field sweepable surfaces it end to end — engine *and* UI
@@ -249,8 +266,7 @@ ranking is its default, with the two corners kept selectable for comparison.
   distribution and a **significant-change** banner. Every profile gets a memorable **call
   sign** ("Speedy Sloth", not `q1514 t5ms`) derived deterministically from its fingerprint,
   because 150 profiles differing in one number are unreadable and an unnarratable duel is an
-  unread one. The **crowned "best"** is the confident profile with the highest **Overall** —
-  so "best" is genuinely *starts fast, loads fast, **and** spends least time stalled*.
+  unread one. The crown marked here is the **Verdict**'s, decided by the duels.
   The quadrant is **dynamic** (plot any two numeric fields we collect; the crowned profile is
   ringed; a **Shade** picker encodes a third field as dot **opacity**), it **warns when an
   axis is saturated** (every profile already past the methodology's `best` threshold, so the
@@ -279,7 +295,7 @@ ranking is its default, with the two corners kept selectable for comparison.
   rather than stranding it. While a session runs, the board puts every profile in the ring —
   belt included — **on one scale** with a sentence per seat saying where it stands and whether
   that's called yet, rather than a column of p-values. Runs nightly, continuously, or on
-  demand — and never writes a winner to the firewall.
+  demand. Its champion holds the crown, and Auto-apply is what writes that to the firewall.
 - 🎚️ **Lever duels** — a bout between two profiles differing in four settings is four questions
   asked at once with one answer. A lever session pins a **campaign base** and fights it against
   **single-lever variants of itself**, generated inside the range that lever has already run on
@@ -289,7 +305,7 @@ ranking is its default, with the two corners kept selectable for comparison.
   *open*, and each sits beside its **mechanism prediction** for an unsaturated link, so a lever
   predicted inert that the ring finds moving the Overall is flagged a **surprise**: the model of
   the link is wrong, which is the row worth reading.
-- 🧭 **Explore the space** — the one engine that asks what we *haven't* tried. Per-lever response
+- 🧭 🧊 **Explore the space** — the one engine that asks what we *haven't* tried. Per-lever response
   curves (marginal *and* reference-conditioned, so confounding is modelled rather than ignored),
   **matched pairs** (profiles differing in exactly one lever — a controlled experiment already
   sitting in the observational record), **local optima** under one-lever moves (several basins
@@ -307,12 +323,11 @@ ranking is its default, with the two corners kept selectable for comparison.
   class gets a **measured** track record on your link — do matched pairs really predict better
   than confounded curves? — which then feeds back: the band a bet is ranked on is the *wider*
   of the model's stated band and that class's actual miss.
-- 👑 **Follow best** — a single **crowning policy** decides which verdict governs what gets
-  written to the firewall (the fused Overall ranking by default; the pooled crown or the
-  duel's champion alone, for comparison), and one component does the writing. Crown *tracking* is always on regardless, so the **churn ledger** — how often
-  the best profile changes, median reign, changes/day — accrues before you ever arm following.
-  That's the number that says whether auto-following would thrash. It refuses to auto-apply
-  "SQM off" and any profile the live firewall can't actually be driven to.
+- 👑 **Auto-apply** — keeps the firewall on the Verdict's crown once you arm it (off by
+  default), and is the only component that writes a crown. Crown *tracking* is always on
+  regardless, so the **churn ledger** (how often the best profile changes, median reign,
+  changes/day) accrues before you arm it. It refuses any profile the live firewall can't
+  actually be driven to, and leaves "SQM off" to you.
 - 🔬 **Why it wins** — the crown says *which* profile is best and by how much; a 3-point lead
   could be three points of network stall on every page or a 30 ms LCP edge on one site, and one
   number reads the same for both. This splits any two profiles' gap three ways: by **crown leg**
@@ -320,7 +335,7 @@ ranking is its default, with the two corners kept selectable for comparison.
   (request wait is the server answering sooner; response is bytes through the queue; render is the
   machine, not the shaper), and **per site** (everywhere, or one page?). Each delta carries a noise
   bar, and the verdict is one paragraph with its numbers in it.
-- 🚦 **Baseline test (SQM off)** — measure the *unshaped* link to see what the shaper is actually
+- 🚦 🧊 **Baseline test (SQM off)** — measure the *unshaped* link to see what the shaper is actually
   buying: snapshot each pipe's state, disable shaping everywhere, settle, benchmark, then restore
   — always, in a `finally`. On demand or on a nightly schedule. All SQM-off runs collapse into one
   canonical profile, since the shaper params don't apply when a pipe is off.
@@ -364,9 +379,9 @@ ranking is its default, with the two corners kept selectable for comparison.
 - 🧾 **Data Dump** — one consolidated JSON export of the last *N* runs, including each
   plugin's **raw observations** per iteration (the per-run view omits raw); view, copy,
   or download (`GET /api/history/dump`).
-- 🧪 **Experiment engine** — within a configurable **window**, sweep one shaper
+- 🧪 🧊 **Experiment engine** — within a configurable **window**, sweep one shaper
   parameter across candidates, benchmark each, and **restore the pre-window
-  baseline** at close (or auto-promote a clear winner). **Disarmed + dry-run by
+  baseline** at close (a clear winner can be nominated for the duels). **Disarmed + dry-run by
   default.** Firewall writes go only through `provider.apply()` (experiment, Shotgun
   Sweep, config write-test, profile test, sweep apply-best) — each reversible and
   snapshot/restore, and serialized by the coordination lock above.
@@ -417,12 +432,12 @@ ranking is its default, with the two corners kept selectable for comparison.
   meaningless "+6%".
 - 📊 **Web dashboard** — React + MUI, dark mode, every route code-split so opening one page
   doesn't parse all of them. **Dashboard** (a status strip of KPI tiles, the 24h Overall gauge,
-  the profile the firewall is on now, running jobs, and the three verdicts side by side),
+  the profile the firewall is on now, running jobs, and the Verdict),
   **History**, **Trends**, **Weather**, **Compare**, **Settings Impact** (the paginated
   profiles table + dynamic quadrant + heirs card), **Dueling Champions**, **Lever duels**,
   **Explore**, **Baseline (SQM off)**, **Away test**, **Experiments**, **Shotgun Sweep**,
   **Config**, **Methodology**, **Plugins**, **Data Dump**, **AI**, plus Profile Detail and Run
-  Detail — and a global **jobs** dropdown and **Follow best** switch in the top bar. The pages
+  Detail — and a global **jobs** dropdown and **Auto-apply** switch in the top bar. The pages
   are read on a phone, so control rows wrap and wide tables become stacked lists rather than
   hiding the answer behind a sideways scroll.
 - 🤖 **AI suggestions (optional)** — hands an LLM (via OpenRouter) a profile-centric export of
@@ -579,7 +594,7 @@ PATHBRAIN_OPNSENSE_VERIFY_TLS=false
 > Each snapshots the baseline and restores it — always, including on startup after an
 > interrupted session — and the experiment engine is disarmed + dry-run by default. The
 > only deliberately one-way writes are the supervised "Apply this profile" and, once you
-> arm it, **Follow best**: being on the crown *is* the intended steady state, so there's
+> arm it, **Auto-apply**: being on the crown *is* the intended steady state, so there's
 > nothing to restore.
 
 ### Runtime (DB-backed, edit on the Config page or `PUT /api/config`)
@@ -614,8 +629,11 @@ run needs no setup:
   rather than hand-editing `p1`/`alpha`/`min_pairs`/`max_pairs`, since "when is someone the
   winner?" is one question that had been spread across six interacting fields nobody could
   reason about together.
-- **`crown_follow`** — `enabled` (arm the firewall write), `policy` (pooled or duel),
-  `ranking`, `interval_minutes` (the backstop full check).
+- **`frozen_tools`** — one switch per [frozen tool](#frozen-tools); `true` means it may not
+  start a session.
+- **`crown_follow`** — `enabled` (arm Auto-apply's firewall write), `ranking` (display order of
+  the standings), `interval_minutes` (the backstop full check). A stored `policy` is ignored.
+- **`lab`** — the desktop lab: `enabled`, `sites`, and `decides_crown` (off by default).
 - **`baseline_test`** — the nightly SQM-off test: `enabled`, `hour`, `minute`, `iterations`,
   `settle_seconds`.
 - **`portable`** — the Away test's recipe, `min_home_runs`, `home_ip`/`home_ipv6_prefix`
@@ -668,15 +686,17 @@ Grouped by area; this is the useful subset, not the full surface.
 | --- | --- |
 | `GET /api/settings/profiles` | Per-profile scores, crown metrics, heirs, ties, weather, outliers |
 | `GET /api/settings/impact` | Significance of the latest settings change |
-| `GET /api/settings/crowns` | Both verdicts side by side (pooled crown + duel champion) |
-| `GET /api/settings/crown-follow` · `POST` · `…/sync` | Crowning policy + churn ledger / arm following / check now |
+| `GET /api/verdict` | The crown, who decided it and why, and its history |
+| `GET /api/settings/crowns` | The Verdict with the other judges beside it as evidence |
+| `GET /api/settings/crown-follow` · `POST` · `…/sync` | Auto-apply state + churn ledger / arm it / check now |
 | `GET /api/settings/profiles/{fp}/why` | Where a win lives: by crown leg, navigation phase and site |
 | `PUT /api/settings/profiles/{fp}/name` | Rename a profile's call sign |
 | `GET /api/settings/weather-sensitivity` | Covariate × crown-metric correlations + the variance decomposition |
 | `GET /api/trends/heatmap` / `…/relative` | Day-of-week × hour-of-day baselines / "vs typical" |
 | `GET /api/settings/export/optimizer` | Profile-centric export + the server-computed settings→outcome map |
 
-**Sessions that touch the firewall** (all queue; all snapshot and restore)
+**Sessions that touch the firewall** (all queue; all snapshot and restore; the sweep, experiment, race,
+profile-test, refresh and baseline starts answer `423` while [frozen](#frozen-tools))
 
 | Method & path | Description |
 | --- | --- |
@@ -729,6 +749,7 @@ Grouped by area; this is the useful subset, not the full surface.
 | Method & path | Description |
 | --- | --- |
 | `GET /api/config` / `PUT` / `POST …/reset` | Read / update / reset runtime benchmark config |
+| `GET /api/config/frozen` | The frozen tools and why each is frozen |
 | `GET /api/config/provider` · `POST …/discover` · `GET …/snapshots` | Provider health / discover + snapshot / stored snapshots |
 | `GET /api/jobs` | Active + recently-finished jobs (powers the status dropdown) |
 | `GET /api/health` · `GET /api/health/pipeline` | Liveness / lock owner, stall, queue, probes, processes, pressure, pool |
@@ -810,8 +831,10 @@ backend/pathbrain/
   explore.py         The exploration landscape: curves, pairs, basins, candidates, bets
   explore_tracker.py The recommendation ledger — was the data right?
   why.py             Where a win lives (crown leg × navigation phase × site)
-  crowning.py        The first-class crowning policy + the field's primary ordering
-  crown_follower.py  "Follow best": the one component that writes the crown to the firewall
+  verdict.py         The one answer to "which profile is best" that every reader asks
+  crowning.py        How the duels decide the crown, and the other judges as evidence
+  frozen.py          Which overlapping tools may not start a session
+  crown_follower.py  Auto-apply: the one component that writes the crown to the firewall
   warm_agreement.py  Should the crown read the repeat visit? (read-only)
 
   — sessions that write the firewall —
@@ -876,8 +899,7 @@ docker-compose*.yml  Build (.yml) and pull-from-GHCR (.ghcr.yml) deploys
       versioned methodology layer; byte-arrival smoothness metrics lead the score. The
       headline split into **Responsiveness / Smoothness / Speed** with a first-class,
       persisted **Overall**; `regrade` re-scores history from raw with no re-collection.
-- [x] **Crown intelligence + a unified field model:** the crown is the confident profile with
-      the highest Overall; **"Heirs to the crown"** surfaces reachable contenders that could
+- [x] **Crown intelligence + a unified field model:** **"Heirs to the crown"** surfaces reachable contenders that could
       dethrone it; saturation and outlier checks with one-click re-anchor / re-run; and every
       shaper field is declared once in a **`shaper_fields` registry** the settings layer,
       providers, sweep, experiment and UI all derive from.
@@ -890,8 +912,8 @@ docker-compose*.yml  Build (.yml) and pull-from-GHCR (.ghcr.yml) deploys
       reversible config write-test. *Requires OPNsense write access.*
 - [x] **Interleaved paired adjudication (the duel ladder):** counterbalanced back-to-back
       rounds so weather cancels inside the margin, adjudicated on the paired margins with a
-      peek-corrected signed-rank test, ranked by a Bradley–Terry fit, with a lineal belt and
-      a first-class **crowning policy** deciding which verdict governs the firewall.
+      peek-corrected signed-rank test, ranked by a Bradley–Terry fit, with a lineal belt.
+      Since November 2026 the ring alone decides the crown.
 - [x] **Magnitude-aware crown (`speed-smoothness-v15`) + methodology-only measurement (v16):**
       a weighted Overall over FCP · LCP · network-stall-all that actually separates a field
       packed into a few milliseconds, and runs that measure only what the rubric requires.
