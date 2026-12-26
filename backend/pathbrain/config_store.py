@@ -328,6 +328,8 @@ DEFAULT_CONFIG: dict = {
         "sites": ["wikipedia.org", "news.google.com", "reddit.com", "youtube.com", "slickdeals.net"],
         "loads_per_site": 3,
         "max_window_minutes": 30,
+        # The device name of the only PC that may measure; null lets any ready PC (`desktop`).
+        "device": None,
         # When true, the lab's back-to-back matches decide the crown Auto-apply follows
         # (`verdict._lab`); until one is won, the current profile is held.
         "decides_crown": False,

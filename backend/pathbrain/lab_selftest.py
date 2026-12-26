@@ -82,13 +82,15 @@ _DESKTOP = {
 class _Reading:
     """One run as one instrument saw it. ``sites`` holds each metric's value per site
     (``{metric: {site: value}}``; the NAS has one value over all its pages, under ""), and
-    two runs are only ever compared site by site (:func:`_gap`). ``values`` is one number per
+    two runs are only ever compared site by site (:func:`_gap`). A desktop's site is named with
+    the PC that loaded it, so one PC is never compared with another. ``values`` is one number per
     metric for ranking profiles (:func:`_level`)."""
 
-    __slots__ = ("run_id", "fp", "at", "sites", "values")
+    __slots__ = ("run_id", "fp", "at", "sites", "device", "values")
 
-    def __init__(self, run_id: int, fp: str, at: datetime, sites: dict[str, dict[str, float]]):
-        self.run_id, self.fp, self.at, self.sites = run_id, fp, at, sites
+    def __init__(self, run_id: int, fp: str, at: datetime, sites: dict[str, dict[str, float]],
+                 device: str | None = None):
+        self.run_id, self.fp, self.at, self.sites, self.device = run_id, fp, at, sites, device
         self.values: dict[str, float] = {}
 
 
@@ -143,7 +145,8 @@ def _nas_readings(session: Session, since: datetime, version: str,
 def _desktop_readings(session: Session, days: int, now: datetime) -> list[_Reading]:
     return _level([
         _Reading(w.window_id, w.fingerprint, w.started_at,
-                 {m: {site: got[m] for site, got in w.sites.items() if m in got} for m in _DESKTOP})
+                 {m: {f"{w.device or ''}|{site}": got[m] for site, got in w.sites.items() if m in got}
+                  for m in _DESKTOP}, w.device)
         for w in lab.window_readings(session, None, days=days, now=now)
         if w.condition == lab.CROWN_CONDITION
     ])
@@ -163,18 +166,20 @@ def _close(x: _Reading, y: _Reading) -> bool:
 
 
 def _same_profile_gaps(readings: list[_Reading], metric: str) -> list[float]:
-    """|gap| between each run and the same profile's next run, when that came soon after."""
-    last: dict[str, _Reading] = {}
+    """|gap| between each run and the same profile's next run on the same machine, when that
+    came soon after."""
+    last: dict[tuple[str, str | None], _Reading] = {}
     out: list[float] = []
     for r in readings:
         if metric not in r.values:
             continue
-        prev = last[r.fp] if r.fp in last else None
+        key = (r.fp, r.device)
+        prev = last[key] if key in last else None
         if prev is not None and _close(prev, r):
             gap = _gap(r, prev, metric)
             if gap is not None:
                 out.append(abs(gap))
-        last[r.fp] = r
+        last[key] = r
     return out
 
 

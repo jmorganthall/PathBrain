@@ -732,6 +732,7 @@ Grouped by area; this is the useful subset, not the full surface.
 | `GET /api/config/provider` · `POST …/discover` · `GET …/snapshots` | Provider health / discover + snapshot / stored snapshots |
 | `GET /api/jobs` | Active + recently-finished jobs (powers the status dropdown) |
 | `GET /api/health` · `GET /api/health/pipeline` | Liveness / lock owner, stall, queue, probes, processes, pressure, pool |
+| `GET /api/devices` | Every machine that can run tests (the server and each PC with the extension), its state, last check-in and what it measures |
 | `GET /api/monitoring` · `GET /api/plugins` · `GET /api/metrics` | Scheduler status / registered plugins / the metric catalog |
 | `GET /api/version` · `POST …/refresh` | Build commit + "newer build available" (cached; force a re-check) |
 | `POST /api/update/trigger` · `GET …/log` · `POST …/test` | Self-update via Watchtower / the attempt ledger / probe reachability |

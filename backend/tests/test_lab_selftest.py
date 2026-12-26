@@ -216,6 +216,21 @@ def test_desktop_rounds_are_compared_site_by_site():
     assert max(levels) - min(levels) <= 1.0
 
 
+def test_two_pcs_are_never_compared_with_each_other():
+    with session_scope() as s:
+        for i in range(48):
+            start = NOW - timedelta(days=1) + timedelta(minutes=5 * i)
+            rid = _run(s, "st-pcs", start, lab_on=True)
+            s.commit()
+            slow = i % 2  # the laptop is 300 ms slower than the desktop
+            lab.store_batch(s, LabBatch(window_id=rid, device="laptop" if slow else "desktop", records=[
+                _rec(start + timedelta(minutes=1), fcp=300 + 300 * slow + (i // 2) % 2)]))
+            s.query(LabSample).filter_by(run_id=rid).update({"received_at": start})
+        s.commit()
+        m = _by(lab_selftest.report(s, days=5, now=NOW), "desktop")["first_paint"]
+    assert m.pairs == 46 and m.same_profile_gap_p95 == 1.0
+
+
 def test_the_report_is_readable_and_prints(client):
     assert client.get("/api/lab/self-test?days=3").status_code == 200
     assert client.get("/api/lab/self-test?a=only").status_code == 422
