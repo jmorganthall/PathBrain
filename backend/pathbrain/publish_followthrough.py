@@ -36,7 +36,7 @@ from __future__ import annotations
 
 from sqlalchemy import func, select
 
-from . import job_queue
+from . import frozen, job_queue
 from .config_store import get_config
 from .database import session_scope
 from .logging_config import get_logger
@@ -169,6 +169,10 @@ def queue_prior_winners(
         return {**plan, "submitted": False}
     if dry_run:
         return {**plan, "submitted": False, "dry_run": True}
+    if frozen.is_frozen("refresh"):
+        # The ring still seeds the empty field from the prior version's order
+        # (`refresh.seed_field_from_prior`), so the duels collect the first data instead.
+        return {**plan, "submitted": False, "reason": frozen.reason("refresh")}
     if _refresh_in_flight():
         return {**plan, "submitted": False, "reason": "a profile refresh is already queued or running"}
     label = (

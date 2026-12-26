@@ -8,6 +8,7 @@ requires-python = ">=3.10"
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-q"
+markers = ["shipped_freeze: run with the overlapping tools frozen, as shipped (see tests/conftest.py)"]
 
 [tool.setuptools.packages.find]
 include = ["pathbrain*"]

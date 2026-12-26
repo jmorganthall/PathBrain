@@ -5,6 +5,8 @@ from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .. import frozen
+from ..domain.frozen import FrozenList
 from ..firewall_write import apply_changes
 from ..config_store import default_rubric, get_config, reset_config, save_config
 from ..database import get_session
@@ -31,6 +33,13 @@ def update_config(
     """Update (merge) benchmark configuration."""
     new_config = payload.model_dump(exclude_unset=True)
     return save_config(session, new_config)
+
+
+@router.api_route("/config/frozen", methods=["GET"], response_model=FrozenList)
+def frozen_tools(session: Session = Depends(get_session)) -> FrozenList:
+    """The tools that overlap the duels, and whether each may start a session. Change one
+    with ``PUT /api/config`` ``{"frozen_tools": {"<kind>": false}}``."""
+    return frozen.listing(get_config(session))
 
 
 @router.post("/config/reset")

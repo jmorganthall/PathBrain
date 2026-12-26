@@ -22,6 +22,7 @@ import ScheduleIcon from "@mui/icons-material/Schedule";
 import PowerOffIcon from "@mui/icons-material/PowerSettingsNew";
 
 import { api } from "../api/client";
+import { useFrozen } from "../hooks/useFrozen";
 import { useQueuedAction } from "../hooks/useQueuedAction";
 import type { BaselineConfig, BaselineTest } from "../api/types";
 import PageHeader from "../components/PageHeader";
@@ -76,6 +77,7 @@ function NumField({
 }
 
 export default function Baseline() {
+  const { frozen } = useFrozen();
   const [cfg, setCfg] = useState<BaselineConfig | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
@@ -333,7 +335,7 @@ export default function Baseline() {
                 color="primary"
                 startIcon={<PlayArrowIcon />}
                 onClick={runNow}
-                disabled={active || busy}
+                disabled={frozen("baseline_test") || active || busy}
               >
                 Run baseline now
               </Button>

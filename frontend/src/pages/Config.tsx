@@ -40,6 +40,8 @@ import type {
   TestApplyResult,
 } from "../api/types";
 import Loading from "../components/Loading";
+import FrozenNotice from "../components/FrozenNotice";
+import FrozenToolsCard from "../components/FrozenToolsCard";
 import PageHeader from "../components/PageHeader";
 import JsonViewer from "../components/JsonViewer";
 import StringListEditor from "../components/config/StringListEditor";
@@ -375,6 +377,10 @@ export default function Config() {
         </Alert>
       )}
 
+      <FrozenToolsCard
+        onChanged={(frozen_tools) => setDraft((p) => (p ? { ...p, frozen_tools } : p))}
+      />
+
       {/* General */}
       <Card sx={{ mb: 2 }}>
         <CardContent>
@@ -477,6 +483,7 @@ export default function Config() {
           <Typography variant="h6" gutterBottom>
             Experiment Engine
           </Typography>
+          <FrozenNotice kinds={["experiment"]} />
           <Alert severity="warning" sx={{ mb: 2 }}>
             When <b>armed</b> and not in dry-run, PathBrain will change your firewall's traffic shaper
             during the window. The pre-window config is always restored when the window closes; with

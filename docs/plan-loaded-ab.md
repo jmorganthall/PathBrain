@@ -71,10 +71,12 @@ profile timeline.
   load, the lab, the field recorder.
 - **Switch off (settings):** SQM-off seat, Explore share and prospect seat, portable test
   on every leg.
-- **Freeze, then cut after a clean month:** sweep, experiments, baseline test, challenger
-  race, profile test and refresh (each writes the firewall outside the ring), the
-  hypothesis engine, the weather index, composite scores, belief layer, 16 of 22 pages.
-  Once the lab has a month of data, the NAS browser test can go too.
+- **Frozen (December 2026, `frozen.py`), then cut after a clean month:** sweep, experiments,
+  baseline test, challenger race, profile test, refresh and Explore start no new sessions; 11 of
+  22 pages moved to the Frozen menu group. The duels still import from the race, refresh, profile
+  test, fused ranking and weather modules, so cutting those needs that code moved first.
+- **Still to freeze or cut:** the hypothesis engine, composite scores, the belief layer. Once the
+  lab has a month of data, the NAS browser test can go too.
 
 ## Switch-over (needs a yes; each affects the live setup)
 

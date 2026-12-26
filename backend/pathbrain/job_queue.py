@@ -59,7 +59,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from . import coordinator
+from . import coordinator, frozen
 from .logging_config import get_logger
 
 log = get_logger("job_queue")
@@ -343,7 +343,8 @@ def submit(
     callers) and queues in memory only.
     """
     global _seq
-    # Nothing is refused here any more. A profile-switching session used to be turned away
+    frozen.refuse(kind)
+    # Nothing else is refused here any more. A profile-switching session used to be turned away
     # while the guard was hands-off — correct while that state existed, and it no longer
     # does, so submitting a job is once again unconditional: it starts now or it queues.
     if start is None:
@@ -472,6 +473,12 @@ def restore(*, now: datetime | None = None) -> dict:
                     f"Not resumed — queued {age_h:.0f} h ago, before a restart; older than the "
                     f"{RESUME_WINDOW_HOURS:g} h resume window."
                 )
+                row.finished_at = now
+                expired += 1
+                continue
+            if frozen.is_frozen(row.kind):
+                row.state = "expired"
+                row.error = "Not resumed — " + frozen.reason(row.kind)
                 row.finished_at = now
                 expired += 1
                 continue

@@ -39,6 +39,7 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 
 import { api } from "../api/client";
+import { useFrozen } from "../hooks/useFrozen";
 import { describePlacement, useQueuedAction } from "../hooks/useQueuedAction";
 import type {
   ChallengerRace,
@@ -63,6 +64,7 @@ import EmptyState from "../components/EmptyState";
 import ProfileQuadrant from "../components/ProfileQuadrant";
 import ApplyConfirmDialog, { type ApplyConfirm } from "../components/ApplyConfirmDialog";
 import { Blurb, FoldCard, HelpTip } from "../components/Explain";
+import FrozenNotice from "../components/FrozenNotice";
 import PageHeader from "../components/PageHeader";
 import InsightsIcon from "@mui/icons-material/Insights";
 import PublishIcon from "@mui/icons-material/Publish";
@@ -619,6 +621,7 @@ function HeirsCard({
 }
 
 export default function Settings() {
+  const { frozen } = useFrozen();
   const navigate = useNavigate();
   const [profiles, setProfiles] = useState<SettingsProfile[] | null>(null);
   const [bestDiff, setBestDiff] = useState<ProfileDiff | null>(null);
@@ -1331,7 +1334,7 @@ export default function Settings() {
                   variant="contained"
                   startIcon={<ScienceIcon />}
                   onClick={() => setRaceOpen(true)}
-                  disabled={raceRunning || testRunning || refreshRunning || applying}
+                  disabled={frozen("race") || raceRunning || testRunning || refreshRunning || applying}
                 >
                   Race challengers
                 </Button>
@@ -1340,6 +1343,8 @@ export default function Settings() {
           </Tooltip>
         }
       />
+
+      <FrozenNotice kinds={["race", "refresh", "profile_test"]} />
 
       {error && (
         <Alert
@@ -1501,7 +1506,7 @@ export default function Settings() {
               size="small"
               color="inherit"
               onClick={() => setRaceOpen(true)}
-              disabled={raceRunning || testRunning || refreshRunning || applying}
+              disabled={frozen("race") || raceRunning || testRunning || refreshRunning || applying}
             >
               Race challengers
             </Button>
@@ -1525,7 +1530,7 @@ export default function Settings() {
               size="small"
               color="inherit"
               onClick={() => setRaceOpen(true)}
-              disabled={raceRunning || testRunning || refreshRunning || applying}
+              disabled={frozen("race") || raceRunning || testRunning || refreshRunning || applying}
             >
               Race challengers
             </Button>
@@ -1549,7 +1554,7 @@ export default function Settings() {
               size="small"
               color="inherit"
               onClick={() => setRaceOpen(true)}
-              disabled={raceRunning || testRunning || refreshRunning || applying}
+              disabled={frozen("race") || raceRunning || testRunning || refreshRunning || applying}
             >
               Race challengers
             </Button>
@@ -1595,7 +1600,7 @@ export default function Settings() {
                       variant="outlined"
                       startIcon={<ScienceIcon />}
                       onClick={() => setRefreshOpen(true)}
-                      disabled={raceRunning || testRunning || refreshRunning || applying}
+                      disabled={frozen("refresh") || raceRunning || testRunning || refreshRunning || applying}
                     >
                       Re-run profiles ({diag.distinct_profiles})
                     </Button>
@@ -1663,7 +1668,7 @@ export default function Settings() {
                       variant="outlined"
                       startIcon={<ScienceIcon />}
                       onClick={() => setRefreshOpen(true)}
-                      disabled={raceRunning || testRunning || refreshRunning || applying}
+                      disabled={frozen("refresh") || raceRunning || testRunning || refreshRunning || applying}
                     >
                       Re-run profiles
                     </Button>
@@ -1786,7 +1791,7 @@ export default function Settings() {
                       variant="outlined"
                       color="secondary"
                       startIcon={<ScienceIcon />}
-                      disabled={refreshRunning || testRunning || applying}
+                      disabled={frozen("refresh") || refreshRunning || testRunning || applying}
                       onClick={() => {
                         setRefreshTop(-1);
                         setRefreshOpen(true);
@@ -2314,7 +2319,7 @@ export default function Settings() {
                                     )
                                   }
                                   onClick={() => handleTestClick(p)}
-                                  disabled={testPreviewFp != null || testRunning || applying}
+                                  disabled={frozen("profile_test") || testPreviewFp != null || testRunning || applying}
                                 >
                                   Test
                                 </Button>
@@ -2515,7 +2520,7 @@ export default function Settings() {
                               testPreviewFp === sp.fingerprint ? <CircularProgress size={14} /> : <ScienceIcon />
                             }
                             onClick={() => handleTestClick(sp)}
-                            disabled={testPreviewFp != null || testRunning || applying}
+                            disabled={frozen("profile_test") || testPreviewFp != null || testRunning || applying}
                           >
                             Test
                           </Button>
@@ -2548,7 +2553,7 @@ export default function Settings() {
         <HeirsCard
           heirs={heirs}
           onRace={() => setRaceOpen(true)}
-          raceDisabled={raceRunning || testRunning || refreshRunning || applying}
+          raceDisabled={frozen("race") || raceRunning || testRunning || refreshRunning || applying}
         />
       )}
 

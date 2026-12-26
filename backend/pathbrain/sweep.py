@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import select
 
-from . import coordinator
+from . import coordinator, frozen
 from .config_store import get_config
 from .database import session_scope
 from .duel import _run_overall
@@ -254,6 +254,7 @@ def start(spec: dict, iterations: int, dwell_s: float, dry_run: bool, pipe_uuid:
     Raises ``RuntimeError`` if a sweep is already running, ``ValueError`` for an
     invalid spec, or propagates provider discovery errors.
     """
+    frozen.refuse("sweep")
     if active():
         raise RuntimeError("A sweep is already running.")
     variants = generate_variants(spec)

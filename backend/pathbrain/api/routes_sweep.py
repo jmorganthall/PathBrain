@@ -10,7 +10,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import job_queue
+from .. import frozen, job_queue
 from .. import sweep as sweep_mod
 from ..config_store import get_config
 from ..database import get_session
@@ -158,7 +158,7 @@ def sweep_preview(body: dict = Body(...), session: Session = Depends(get_session
     }
 
 
-@router.post("/sweep")
+@router.post("/sweep", dependencies=[Depends(frozen.guard("sweep"))])
 def start_sweep(
     body: dict = Body(...),
     tz_offset: int = Query(0),
@@ -209,7 +209,7 @@ def cancel_sweep(sweep_id: int) -> dict:
     return {"cancelling": sweep_mod.cancel(sweep_id)}
 
 
-@router.post("/sweep/{sweep_id}/apply-best")
+@router.post("/sweep/{sweep_id}/apply-best", dependencies=[Depends(frozen.guard("sweep"))])
 def apply_best(sweep_id: int, session: Session = Depends(get_session)) -> dict:
     """Apply the highest-SOPS variant's swept fields to the firewall."""
     from ..shaper_fields import SWEEPABLE_FIELDS

@@ -39,6 +39,7 @@ import Link from "@mui/material/Link";
 import TextField from "@mui/material/TextField";
 
 import { api } from "../api/client";
+import { useFrozen } from "../hooks/useFrozen";
 import { describePlacement } from "../hooks/useQueuedAction";
 import type {
   ApplyProfileResult,
@@ -148,6 +149,7 @@ export default function ProfileDetail() {
   const [boutsShown, setBoutsShown] = useState(8);
 
   // "Test this profile": apply it, benchmark it, restore the previous settings.
+  const { frozen } = useFrozen();
   const [testMenu, setTestMenu] = useState<HTMLElement | null>(null);
   const [starting, setStarting] = useState(false);
   const [activeTest, setActiveTest] = useState<ProfileTest | null>(null);
@@ -458,10 +460,10 @@ export default function ProfileDetail() {
             applying it is the commitment — so the test leads and the apply sits beside it. */}
         <Stack direction="row" spacing={1} alignItems="center">
           <Tooltip
-            title={`Apply this profile, benchmark ${QUICK_ITERATIONS} iteration(s), then restore your current settings. Queues behind any other firewall operation; the arrow has the longer lengths.`}
+            title={frozen("profile_test") ? "Profile tests are frozen. Turn them back on under Frozen tools in Configuration." : `Apply this profile, benchmark ${QUICK_ITERATIONS} iteration(s), then restore your current settings. Queues behind any other firewall operation; the arrow has the longer lengths.`}
           >
             <span>
-              <ButtonGroup variant="contained" disabled={starting || testRunning}>
+              <ButtonGroup variant="contained" disabled={frozen("profile_test") || starting || testRunning}>
                 <Button
                   startIcon={testRunning ? <CircularProgress size={16} /> : <BoltIcon />}
                   onClick={() => void startTest(QUICK_ITERATIONS)}

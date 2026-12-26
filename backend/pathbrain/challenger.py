@@ -36,7 +36,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
-from . import coordinator
+from . import coordinator, frozen
 from .config_store import get_config
 from .database import session_scope
 from .logging_config import get_logger
@@ -249,6 +249,7 @@ def start(time_budget_s: int, auto_promote: bool = False) -> int:
     Raises ``RuntimeError`` if a race is already running. The baseline is snapshotted
     inside the driver (under the lock) so it reflects the true pre-race state.
     """
+    frozen.refuse("race")
     if active():
         raise RuntimeError("A challenger race is already running.")
     time_budget_s = max(int(time_budget_s), 30)
