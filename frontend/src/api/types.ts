@@ -726,7 +726,14 @@ export interface VersionInfo {
   git_sha: string | null;
   git_sha_short: string | null;
   update_check: boolean;
+  // The registry's :latest is not the running build, so there is something to pull.
   update_available: boolean;
+  // Merged, but the image is still being built: nothing to pull yet.
+  build_pending: boolean;
+  // What an update would cut off right now, in words. Empty when it is safe.
+  update_busy: string[];
+  update_waiting_since: string | null;
+  update_wait_error: string | null;
   latest_sha: string | null;
   latest_sha_short: string | null;
   compare_url: string | null;
@@ -741,8 +748,11 @@ export interface VersionInfo {
   error: string | null;
 }
 
+export type UpdateMode = "now" | "when_idle" | "force";
+
 export interface UpdateTriggerResult {
   triggered: boolean;
+  waiting?: boolean;
   detail?: string;
   attempt_id?: number | null;
 }
@@ -771,6 +781,26 @@ export interface UpdateLog {
   attempts: UpdateAttempt[];
   running_sha: string | null;
   verify_after_seconds: number;
+}
+
+export interface BuildChange {
+  sha: string;
+  title: string;
+  pr: number | null;
+  url: string;
+}
+
+export interface BuildChanges {
+  from_sha: string | null;
+  to_sha: string | null;
+  changes: BuildChange[];
+  error: string | null;
+}
+
+// Lines the repository's compose file has and the one this container was started from doesn't.
+export interface DeploymentReport {
+  checked: boolean;
+  missing: { key: string; where: string; line: string; why: string }[];
 }
 
 export interface UpdateConfig {

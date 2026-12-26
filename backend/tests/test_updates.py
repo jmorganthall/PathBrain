@@ -1,14 +1,42 @@
 """Tests for the version / update-awareness check (best-effort, cached)."""
 from __future__ import annotations
 
+import json
+import re
+import threading
+import time
 import urllib.error
+from pathlib import Path
 
-from pathbrain import updates
+import pytest
+
+from pathbrain import coordinator, deploy_check, job_queue, jobs, update_gate, updates
 from pathbrain.config import get_settings
 
 
 def _reset_cache():
     updates._cache.update({"at": 0.0, "latest_sha": None, "error": None})
+    updates._image_cache.clear()
+    updates._changes_cache.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_registry(monkeypatch):
+    """No test reaches the registry; one that wants an answer from it patches its own."""
+
+    def offline(image, tags):
+        raise OSError("registry unreachable")
+
+    monkeypatch.setattr(updates, "_tag_digests", offline)
+    _reset_cache()
+    yield
+    update_gate._reset_for_tests()
+    # The holder thread lets go on its own; the next test must not meet it.
+    for _ in range(200):
+        if coordinator.owner() != "update":
+            break
+        time.sleep(0.01)
+    get_settings.cache_clear()
 
 
 def test_update_available_when_sha_differs(monkeypatch):
@@ -181,7 +209,7 @@ def test_trigger_update_success_sends_bearer_token(monkeypatch):
     monkeypatch.setattr(updates.urllib.request, "urlopen", fake_urlopen)
     out = updates.trigger_update()
     assert out["triggered"] is True
-    assert seen["url"] == "http://192.168.2.6:8998/v1/update"  # no double slash
+    assert seen["url"] == "http://192.168.2.6:8998/v1/update?image=ghcr.io/jmorganthall/pathbrain"  # no double slash
     assert seen["method"] == "POST"
     assert seen["auth"] == "Bearer s3cr3t"
     get_settings.cache_clear()
@@ -346,7 +374,7 @@ def test_every_attempt_is_recorded_with_the_build_it_ran_on(monkeypatch):
     assert row["outcome"] == "accepted"
     assert row["http_status"] == 200
     assert row["token_sent"] is True
-    assert row["url"] == "http://192.168.2.6:8998/v1/update"
+    assert row["url"] == "http://192.168.2.6:8998/v1/update?image=ghcr.io/jmorganthall/pathbrain"
     # The build at press time is the whole basis of the later verdict.
     assert row["git_sha_before"] == "a" * 40
     assert row["verdict"] == "pending"  # "accepted" is not "it worked"
@@ -479,3 +507,200 @@ def test_an_unconfigured_press_is_still_recorded(monkeypatch):
     row = _attempts()[0]
     assert row["outcome"] == "not_configured" and row["verdict"] == "failed"
     get_settings.cache_clear()
+
+
+# ── a merge is not an image ──────────────────────────────────────────────────
+
+RUNNING, MERGED, BETWEEN = "a" * 40, "b" * 40, "c" * 40
+
+
+def _registry(monkeypatch, latest: str, published: set[str]):
+    """A registry holding ``sha-…`` tags for ``published``, with ``:latest`` on one of them."""
+    calls = []
+
+    def digests(image, tags):
+        calls.append(tags)
+        by_tag = {f"sha-{s[:7]}": f"sha256:{s}" for s in published} | {"latest": f"sha256:{latest}"}
+        return [by_tag.get(t) for t in tags]
+
+    monkeypatch.setattr(updates, "_tag_digests", digests)
+    monkeypatch.setattr(updates, "_fetch_latest_sha", lambda repo, branch: MERGED)
+    monkeypatch.setenv("PATHBRAIN_GIT_SHA", RUNNING)
+    get_settings.cache_clear()
+    return calls
+
+
+def test_a_merge_without_its_image_is_pending_not_available(monkeypatch):
+    # Pressing Update now here used to pull the old image and report "no change".
+    _registry(monkeypatch, latest=RUNNING, published={RUNNING})
+    info = updates.version_info()
+    assert info["build_pending"] is True and info["update_available"] is False
+
+
+def test_the_update_appears_once_the_image_is_published(monkeypatch):
+    _registry(monkeypatch, latest=RUNNING, published={RUNNING})
+    updates.version_info()
+    _registry(monkeypatch, latest=MERGED, published={RUNNING, MERGED})
+    monkeypatch.setattr(updates, "_PENDING_TTL_S", 0.0)  # the short re-ask, not the five-minute one
+    info = updates.version_info()
+    assert info["update_available"] is True and info["build_pending"] is False
+
+
+def test_an_older_image_still_counts_while_a_newer_one_builds(monkeypatch):
+    _registry(monkeypatch, latest=BETWEEN, published={RUNNING, BETWEEN})
+    info = updates.version_info()
+    assert info["update_available"] is True and info["build_pending"] is True
+
+
+def test_the_registry_is_not_asked_on_every_poll(monkeypatch):
+    calls = _registry(monkeypatch, latest=MERGED, published={RUNNING, MERGED})
+    updates.version_info()
+    updates.version_info()
+    assert len(calls) == 1
+
+
+def test_changes_are_listed_newest_first_with_their_pull_request(monkeypatch):
+    _registry(monkeypatch, latest=MERGED, published={RUNNING, MERGED})
+    body = json.dumps({"commits": [
+        {"sha": BETWEEN, "commit": {"message": "Older change (#7)\n\nbody"}},
+        {"sha": MERGED, "commit": {"message": "Straight to main"}},
+    ]}).encode()
+    monkeypatch.setattr(updates.urllib.request, "urlopen", lambda req, timeout=0: _FakeResp(body=body))
+    out = updates.changes()
+    assert [(c.title, c.pr) for c in out.changes] == [("Straight to main", None), ("Older change", 7)]
+    assert out.changes[1].url.endswith("/pull/7")
+
+
+def test_changes_refuse_anything_that_is_not_a_commit(monkeypatch):
+    monkeypatch.setenv("PATHBRAIN_GIT_SHA", RUNNING)
+    get_settings.cache_clear()
+    monkeypatch.setattr(updates, "_fetch_compare", lambda *a: pytest.fail("asked GitHub"))
+    assert updates.changes("../../x").error
+
+
+# ── an update never lands on a measurement unasked ───────────────────────────
+
+
+@pytest.fixture()
+def pressed(monkeypatch):
+    """Watchtower configured, its call recorded instead of made, and a free pipeline."""
+    monkeypatch.setenv("WATCHTOWER_URL", "http://192.168.2.6:8998")
+    get_settings.cache_clear()
+    calls = []
+
+    def trigger():
+        calls.append(coordinator.owner())
+        return {"triggered": True}
+
+    monkeypatch.setattr(updates, "trigger_update", trigger)
+    monkeypatch.setattr(update_gate, "POLL_S", 0.01)
+    job_queue.register_engines()
+    return calls
+
+
+def _soon(condition) -> bool:
+    for _ in range(300):
+        if condition():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_an_idle_update_keeps_the_pipeline_until_it_is_replaced(pressed):
+    assert update_gate.request("now").triggered is True
+    assert pressed == ["update"]
+    assert coordinator.owner() == "update"  # nothing starts in the seconds before the restart
+
+
+def test_a_press_does_not_wait_for_the_update_that_replaces_it(pressed, monkeypatch):
+    # Watchtower answers only once it has stopped this container, and an open request keeps this
+    # container from stopping: every update used to end in a kill ten seconds later.
+    done = threading.Event()
+    monkeypatch.setattr(update_gate, "ANSWER_S", 0.05)
+    monkeypatch.setattr(updates, "trigger_update", lambda: {"triggered": done.wait(5)})
+    try:
+        assert update_gate.request("now").triggered is True
+        assert not done.is_set()
+    finally:
+        done.set()
+
+
+def test_a_busy_update_is_refused_and_names_what_is_running(client, pressed):
+    with coordinator.hold("duel#1"):
+        r = client.post("/api/update/trigger")
+        assert client.get("/api/version").json()["update_busy"] == ["a duel session"]
+    assert r.status_code == 409 and "a duel session" in r.json()["detail"]
+    assert pressed == []
+
+
+def test_a_waiting_update_runs_once_when_the_session_ends(client, pressed):
+    with coordinator.hold("duel#1"):
+        assert client.post("/api/update/trigger?mode=when_idle").json()["waiting"] is True
+        client.post("/api/update/trigger?mode=when_idle")  # a second press is the same wait
+        time.sleep(0.05)
+        assert pressed == []
+    assert _soon(lambda: pressed)
+    time.sleep(0.05)
+    assert pressed == ["update"]
+    assert update_gate.status().update_waiting_since is None
+
+
+def test_a_duel_that_steps_aside_is_not_over(pressed, monkeypatch):
+    # Between rounds a duel lets go of the lock for whoever queued. An update must not take
+    # that turn, nor count as a queued session and cause one.
+    from pathbrain import duel
+
+    running = {"on": True}
+    monkeypatch.setattr(duel, "active", lambda: running["on"])
+    job_queue.register("duel", duel.active)
+    assert update_gate.request("when_idle").waiting is True
+    time.sleep(0.05)
+    assert pressed == [] and coordinator.waiting() == 0
+    running["on"] = False
+    assert _soon(lambda: pressed)
+
+
+def test_a_waiting_update_can_be_called_off(client, pressed):
+    with coordinator.hold("run#1"):
+        client.post("/api/update/trigger?mode=when_idle")
+        assert client.delete("/api/update/waiting").json() == {"cancelled": True}
+    time.sleep(0.05)
+    assert pressed == []
+
+
+def test_a_score_pass_counts_as_busy(pressed, monkeypatch):
+    monkeypatch.setattr(jobs, "list_jobs", lambda: [{"label": "Re-grade history", "status": "running"}])
+    assert "Re-grade history" in update_gate.request("now").error
+    assert pressed == []
+
+
+def test_force_goes_ahead_anyway(pressed):
+    with coordinator.hold("duel#1"):
+        assert update_gate.request("force").triggered is True
+    assert pressed == ["duel#1"]
+
+
+# ── the compose file on the host ─────────────────────────────────────────────
+
+
+def test_every_optional_compose_variable_is_one_the_check_knows():
+    """A variable added to the shipped compose file reaches no existing install by itself, so
+    it is either reported when missing or listed here as one no install runs without."""
+    compose = (Path(__file__).parents[2] / "docker-compose.ghcr.yml").read_text()
+    offered = set(re.findall(r'^\s+([A-Z_]+): "\$\{', compose, flags=re.M))
+    always_set = {"PATHBRAIN_CONFIG_PROVIDER", "PATHBRAIN_OPNSENSE_URL", "PATHBRAIN_OPNSENSE_API_KEY",
+                  "PATHBRAIN_OPNSENSE_API_SECRET", "PATHBRAIN_OPNSENSE_VERIFY_TLS"}
+    assert offered - always_set == {i.key for i in deploy_check.ITEMS if i.where == "environment"}
+    for item in deploy_check.ITEMS:
+        assert item.line in compose
+
+
+def test_missing_compose_lines_are_reported_without_values(monkeypatch):
+    monkeypatch.setattr(deploy_check, "_in_container", lambda: True)
+    monkeypatch.setenv("WATCHTOWER_TOKEN", "s3cr3t")
+    monkeypatch.delenv("TZ", raising=False)
+    get_settings.cache_clear()
+    out = deploy_check.report()
+    missing = {m.key for m in out.missing}
+    assert "TZ" in missing and "WATCHTOWER_TOKEN" not in missing
+    assert "s3cr3t" not in str(out)
