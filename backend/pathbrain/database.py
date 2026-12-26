@@ -302,22 +302,33 @@ def _backfill_duel_judged_under(conn) -> int:
     return done
 
 
+def _append_only(eng, table: str) -> bool:
+    """Triggers that refuse UPDATE and DELETE on ``table``, so a raw row is never rewritten or
+    dropped after it arrives. Idempotent. Returns whether the table was there."""
+    from sqlalchemy import text
+
+    with eng.begin() as conn:
+        if not list(conn.execute(text(f"PRAGMA table_info({table})"))):
+            return False  # create_all has not made it (non-model engine); nothing to do
+        for when in ("UPDATE", "DELETE"):
+            conn.execute(text(
+                f"CREATE TRIGGER IF NOT EXISTS trg_{table}_no_{when.lower()} "
+                f"BEFORE {when} ON {table} BEGIN "
+                f"SELECT RAISE(ABORT, '{table} is append-only'); END"
+            ))
+    return True
+
+
+def _migrate_perception_ratings(eng) -> bool:
+    """S27: make ``perception_ratings`` append-only (the table comes from ``create_all``)."""
+    return _append_only(eng, "perception_ratings")
+
+
 def _migrate_field_records(eng) -> bool:
     """S32: make ``field_records`` append-only. The table itself is new and comes from
     ``create_all``; this adds triggers that refuse UPDATE and DELETE, so a raw record is never
     rewritten or dropped after it arrives. Idempotent. Returns whether the table was there."""
-    from sqlalchemy import text
-
-    with eng.begin() as conn:
-        if not list(conn.execute(text("PRAGMA table_info(field_records)"))):
-            return False  # create_all has not made it (non-model engine); nothing to do
-        for when in ("UPDATE", "DELETE"):
-            conn.execute(text(
-                f"CREATE TRIGGER IF NOT EXISTS trg_field_records_no_{when.lower()} "
-                f"BEFORE {when} ON field_records BEGIN "
-                "SELECT RAISE(ABORT, 'field_records is append-only'); END"
-            ))
-    return True
+    return _append_only(eng, "field_records")
 
 
 def _migrate(eng=None) -> None:
@@ -429,6 +440,7 @@ def _migrate(eng=None) -> None:
     _migrate_scores_unique(eng)
     _migrate_instrument_health(eng)
     _migrate_field_records(eng)
+    _migrate_perception_ratings(eng)
     with eng.begin() as conn:
         for table, columns in new_columns.items():
             existing = {row[1] for row in conn.execute(text(f"PRAGMA table_info({table})"))}

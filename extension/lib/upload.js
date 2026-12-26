@@ -18,6 +18,8 @@
   const UPLOAD_TIMEOUT_MS = 15000;
   /** Outbox records kept while PathBrain is unreachable; the oldest go first past this. */
   const MAX_OUTBOX = 5000;
+  /** Of those, how many are kept with their full detail; past this a record waits without it. */
+  const MAX_FULL = 500;
   const INGEST_PATH = "/api/field/records";
 
   /**
@@ -99,7 +101,7 @@
   }
 
   const api = {
-    BATCH_SIZE, UPLOAD_EVERY_MIN, UPLOAD_TIMEOUT_MS, MAX_OUTBOX, INGEST_PATH,
+    BATCH_SIZE, UPLOAD_EVERY_MIN, UPLOAD_TIMEOUT_MS, MAX_OUTBOX, MAX_FULL, INGEST_PATH,
     normalizeServer, ingestUrl, originPattern, configured, takeBatch, afterAccepted, enqueue,
     classify, requestInit,
   };
