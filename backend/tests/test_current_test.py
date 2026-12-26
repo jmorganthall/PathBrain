@@ -46,7 +46,27 @@ def _fake_chunk(delay: float = 0.03, ok=lambda n: True):
     return chunk
 
 
+def test_a_short_test_does_one_pass_at_a_time_and_counts_from_the_pcs_start(monkeypatch):
+    """Five passes on the NAS first would leave the PC hardly a turn in 5 minutes."""
+    from pathbrain import desktop
+
+    starts = []
+
+    def chunk(label, notes, iterations, **_kw):
+        starts.append((time.monotonic(), iterations))
+        time.sleep(0.5)  # the NAS's pass
+        if len(starts) == 1:
+            monkeypatch.setattr(desktop, "_began", time.monotonic())
+        return len(starts), True, iterations
+
+    monkeypatch.setattr(ct_mod, "run_chunk", chunk)
+    _wait_finish(ct_mod.start(minutes=1 / 60))
+    assert {n for _t, n in starts} == {1}
+    assert len(starts) == 3, "one second from the PC's start, not from the press"
+
+
 def test_current_test_collects_chunks_until_deadline(monkeypatch):
+    monkeypatch.setattr(ct_mod, "SHORT_S", 0)
     # ~0.25s per chunk so a ~2s window collects several (duration is whole seconds).
     monkeypatch.setattr(ct_mod, "run_chunk", _fake_chunk(delay=0.25))
 

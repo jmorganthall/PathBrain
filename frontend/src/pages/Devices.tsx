@@ -20,7 +20,7 @@ import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import StorageIcon from "@mui/icons-material/Storage";
 
 import { api } from "../api/client";
-import type { DevicesView, ForcedTest, TestDevice } from "../api/types";
+import type { DevicesView, ForcedTest, TestDevice, TestPlan } from "../api/types";
 import ForceTestDialog from "../components/ForceTestDialog";
 import ExtensionDownload from "../components/ExtensionDownload";
 import LabArrivalsCard from "../components/LabArrivalsCard";
@@ -32,7 +32,6 @@ import { fmtDateTime } from "../utils/format";
 const POLL_MS = 10_000;
 /** While a forced test runs, so its progress keeps up. */
 const FAST_POLL_MS = 1_500;
-const MINUTES = [15, 30, 60, 120];
 /** The select's value for "no PC chosen"; a device name can't be empty. */
 const ANY = "";
 
@@ -48,6 +47,9 @@ const STATES: Record<TestDevice["state"], { label: string; color: "success" | "i
 const nameOf = (d: TestDevice) => d.name ?? "Unnamed PC";
 const count = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
 
+const lasts = (m: number) => `${m} minute${m === 1 ? "" : "s"}`;
+const titled = (t: ForcedTest) => (t.minutes === null ? "Forced test" : t.minutes === 1 ? "Quick check" : `${t.minutes} minute test`);
+
 const forcing = (t: ForcedTest | null | undefined) => !!t && ["queued", "starting", "measuring"].includes(t.state);
 
 /** Force test now on one PC: the button, then its progress with Stop, then the result. */
@@ -58,7 +60,7 @@ function ForceTest({ device, view, onForce, onStop }: DeviceCardProps) {
     return (
       <Box sx={{ mt: 1.5, maxWidth: 480 }} role="status">
         <Typography variant="body2">
-          {test.state === "measuring" && test.pages ? `Forced test: page ${Math.max(1, test.page)} of ${test.pages}.` : `Forced test: ${test.message}`}
+          {test.state === "measuring" && test.pages ? `${titled(test)}: ${test.minutes === null ? "" : `round ${test.round}, `}page ${Math.max(1, test.page)} of ${test.pages}.` : `${titled(test)}: ${test.message}`}
         </Typography>
         <Stack direction="row" spacing={2} alignItems="center">
           <LinearProgress sx={{ flex: 1 }} variant={test.pages ? "determinate" : "indeterminate"}
@@ -78,11 +80,11 @@ function ForceTest({ device, view, onForce, onStop }: DeviceCardProps) {
         {device.cannot_force && <Typography variant="body2" color="text.secondary">{device.cannot_force}</Typography>}
       </Stack>
       {test && (test.state === "failed" || test.state === "stopped") && (
-        <Alert severity={test.state === "failed" ? "error" : "info"} sx={{ mt: 1 }}>Forced test: {test.message}</Alert>
+        <Alert severity={test.state === "failed" ? "error" : "info"} sx={{ mt: 1 }}>{titled(test)}: {test.message}</Alert>
       )}
       {result && (
         <Box sx={{ mt: 1.5 }}>
-          <Typography variant="body2">Forced test, {fmtDateTime(result.at)}: {result.note}</Typography>
+          <Typography variant="body2">{result.title}, {fmtDateTime(result.at)}: {result.note}</Typography>
           <Box component="ul" sx={{ m: 0, pl: 2.5, typography: "body2" }}>
             {result.sites.map((s) => (
               <li key={s.site}>
@@ -91,7 +93,7 @@ function ForceTest({ device, view, onForce, onStop }: DeviceCardProps) {
             ))}
           </Box>
           <Typography variant="caption" color="text.secondary">
-            Someone may have been using the PC, so this isn't used in rankings or head-to-heads.
+            This isn't used in rankings or head-to-heads.
           </Typography>
         </Box>
       )}
@@ -197,23 +199,13 @@ function DeviceCard(props: DeviceCardProps) {
   );
 }
 
-/** Who will measure if a test starts now, in one sentence. */
-function whoMeasures(view: DevicesView): string {
-  const pcs = view.devices.filter((d) => d.kind === "pc");
-  const next = pcs.find((d) => d.joins_next_test);
-  if (next) return `A test now runs on the NAS, then on ${nameOf(next)}.`;
-  const later = pcs.find((d) => d.state === "in_use" && (view.chosen === null || view.chosen === d.name));
-  if (view.pc_testing_on && later) return `A test now runs on the NAS. ${nameOf(later)} joins once nobody has used it for 5 minutes.`;
-  return "A test now runs on the NAS only.";
-}
-
 export default function Devices() {
   const [view, setView] = useState<DevicesView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [minutes, setMinutes] = useState(30);
   const [saving, setSaving] = useState(false);
-  const [asking, setAsking] = useState<TestDevice | null>(null);
+  const [asking, setAsking] = useState<{ device: string | null; minutes: number | null } | null>(null);
   const queue = useQueuedAction(setToast);
 
   const refresh = useCallback(async () => {
@@ -244,15 +236,25 @@ export default function Devices() {
     }
   };
 
+  const plan: TestPlan | undefined = view?.plans.find((p) => p.minutes === minutes);
+
   const start = async () => {
+    if (plan?.start === "confirm") {
+      setAsking({ device: plan.device, minutes });
+      return;
+    }
+    if (plan?.start === "quick") {
+      await force(plan.device, minutes);
+      return;
+    }
     await queue.submit({ label: `Test current profile · ${minutes} min`, run: () => api.currentTestStart(minutes) });
     await refresh();
   };
 
-  const force = async (device: TestDevice) => {
+  const force = async (device: string | null, length: number | null) => {
     setAsking(null);
     // The warning already said whether something else is running, so there is no second confirm.
-    await queue.submit({ label: `Forced test on ${nameOf(device)}`, run: () => api.forceTest(device.name), alwaysQueue: true });
+    await queue.submit({ label: `${length === null ? "Forced" : lasts(length)} test on ${device ?? "the unnamed PC"}`, run: () => api.forceTest(device, length), alwaysQueue: true });
     await refresh();
   };
 
@@ -290,15 +292,18 @@ export default function Devices() {
               <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
                 <TextField select size="small" label="Test for" value={minutes} sx={{ minWidth: 120 }}
                   onChange={(e) => setMinutes(Number(e.target.value))}>
-                  {MINUTES.map((m) => (
-                    <MenuItem key={m} value={m}>{m} minutes</MenuItem>
+                  {view.plans.map((p) => (
+                    <MenuItem key={p.minutes} value={p.minutes}>{lasts(p.minutes)}</MenuItem>
                   ))}
                 </TextField>
-                <Button variant="contained" startIcon={<PlayArrowIcon />} disabled={queue.busy} onClick={() => void start()}>
+                <Button variant="contained" startIcon={<PlayArrowIcon />} disabled={queue.busy || busy || plan?.start === "unavailable"} onClick={() => void start()}>
                   Start a test
                 </Button>
               </Stack>
-              <Typography variant="body2" sx={{ mt: 1 }}>{whoMeasures(view)}</Typography>
+              <Typography variant="body2" sx={{ mt: 1 }}>
+                {plan?.what}
+                {plan?.loads ? ` About ${plan.loads.toLocaleString()} page loads on the PC.` : ""}
+              </Typography>
               <Typography variant="body2" color="text.secondary">
                 It measures the settings the firewall has now and doesn't change them.
               </Typography>
@@ -307,7 +312,7 @@ export default function Devices() {
           <LabArrivalsCard />
           <Stack spacing={2} sx={{ mb: 3 }}>
             {view.devices.map((d) => (
-              <DeviceCard key={`${d.kind}:${d.name ?? ""}`} device={d} view={view} onForce={setAsking} onStop={() => void stopForced()} />
+              <DeviceCard key={`${d.kind}:${d.name ?? ""}`} device={d} view={view} onForce={(pc) => setAsking({ device: pc.name, minutes: null })} onStop={() => void stopForced()} />
             ))}
           </Stack>
           <SectionLabel>Testing on PCs</SectionLabel>
@@ -354,7 +359,9 @@ export default function Devices() {
       <Snackbar open={!!toast} autoHideDuration={6000} onClose={() => setToast(null)} message={toast ?? ""} />
       {queue.dialog}
       {asking && view && (
-        <ForceTestDialog name={nameOf(asking)} seconds={view.forced_seconds} onCancel={() => setAsking(null)} onConfirm={() => void force(asking)} />
+        <ForceTestDialog name={asking.device ?? "the unnamed PC"} seconds={asking.minutes === null ? view.forced_seconds : asking.minutes * 60}
+          action={asking.minutes === null ? undefined : `Start the ${asking.minutes} minute test`}
+          onCancel={() => setAsking(null)} onConfirm={() => void force(asking.device, asking.minutes)} />
       )}
     </Box>
   );

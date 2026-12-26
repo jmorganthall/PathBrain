@@ -97,7 +97,7 @@ def current_window(session: Session, config: dict, *, device: str | None = None,
     if not fp:
         return LabWindow(open=False, reason="profile_unknown")
     return LabWindow(open=True, window_id=run.id, fingerprint=fp,
-                     sites=list(cfg.sites), loads_per_site=cfg.loads_per_site,
+                     sites=list(cfg.sites), loads_per_site=turn.loads_per_site or cfg.loads_per_site,
                      reason="run_in_progress", forced=turn.forced)
 
 
@@ -129,7 +129,7 @@ def why_not_counted(rec: LabRecord, run: Run, fingerprint: str | None) -> str | 
     recorded inside it, and the page was visible while it painted. Being slow is never a
     reason: a slow load is a result."""
     if run.status == RunStatus.FORCED:
-        return "a forced test: someone may have been using the PC"
+        return "a forced test or quick check: not used to pick a winner"
     if run.status != RunStatus.COMPLETE or not fingerprint:
         return "its test did not complete"
     at = _parse(rec.recorded_at)
