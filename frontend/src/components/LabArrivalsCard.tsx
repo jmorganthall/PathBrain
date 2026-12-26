@@ -197,7 +197,7 @@ export default function LabArrivalsCard({ onChanged }: { onChanged?: (version: s
         {failed && <Alert severity="warning" sx={{ mt: 1 }}>PathBrain isn&apos;t answering, so this may be old. Still trying.</Alert>}
         {round && round.loads < round.expected && (
           <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-            The last round sent {round.loads} of {round.expected} loads. The extension doesn&apos;t send a page that was hidden, drew too slowly or didn&apos;t finish loading.
+            {round.loads} of {round.expected} loads in the last round counted. The list says why for each one left out. Extensions before 0.8.0 don&apos;t send those.
           </Typography>
         )}
         {arrivals.length === 0 ? (
