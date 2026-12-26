@@ -53,5 +53,7 @@ EXPOSE 8000
 # Single worker, deliberately: the scheduler, the coordinator lock and the probe worker
 # all assume one process. `scheduler.is_leader` guards against a second worker, but the
 # right number of schedulers is one and the right place to get it is here.
+# A page or download still open must not hold up a stop: Docker kills the process after ten
+# seconds, and a kill skips the clean shutdown.
 ENTRYPOINT ["/usr/bin/tini", "--"]
-CMD ["uvicorn", "pathbrain.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "pathbrain.main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "5"]

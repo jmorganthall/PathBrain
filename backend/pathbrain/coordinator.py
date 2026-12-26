@@ -194,6 +194,7 @@ _OWNER_NAMES: tuple[tuple[str, str], ...] = (
     ("sweep", "a shotgun sweep"),
     ("duel", "a duel session"),
     ("run", "a benchmark run"),
+    ("update", "a PathBrain update"),
 )
 
 

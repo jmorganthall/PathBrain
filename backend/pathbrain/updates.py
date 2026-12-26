@@ -1,19 +1,24 @@
-"""Version awareness: is a newer build available to pull?
+"""Version awareness: is a newer build available to pull, and what is in it?
 
 The image is stamped with the git commit it was built from (``PATHBRAIN_GIT_SHA``,
 fed ``github.sha`` by CI). When ``update_check`` is enabled we do a **cached,
-best-effort** comparison of that commit against the latest commit on the repo's
-default branch via the public GitHub API — and since CI publishes ``:latest`` on every
-push to that branch, "the branch moved past my build" ≈ "a newer image is available to
-pull". The check never raises: any failure (offline, rate-limited, blocked by the
-network policy) just leaves ``update_available`` false with an ``error`` note.
+best-effort** comparison of that commit against what the registry's ``:latest`` holds.
+A merge is not an image: the build takes a minute or two, and an update asked for in
+between pulls the old image and changes nothing. So the branch says a build is coming
+(``build_pending``) and only the registry says it can be pulled (``update_available``).
+CI tags every image ``sha-<commit>`` as well as ``latest``, so "which commit is latest?"
+is "which commit's tag has the same digest?". If the registry can't be read, the branch
+alone decides, as it always did. The check never raises: any failure (offline,
+rate-limited, blocked) just leaves ``update_available`` false with an ``error`` note.
 """
 from __future__ import annotations
 
 import json
+import re
 import socket
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
@@ -21,15 +26,22 @@ from . import __version__
 from sqlalchemy import select
 
 from .config import get_settings
+from .domain.update import BuildChange, BuildChanges, PublishedImage
 from .logging_config import get_logger
 
 log = get_logger("updates")
 
 # Cache the upstream lookup so the frontend can poll freely without hammering GitHub.
-_CACHE_TTL_S = 3600.0
+# Five minutes is a dozen calls an hour, well inside GitHub's 60 for anonymous callers.
+_CACHE_TTL_S = 300.0
+#: While a merged commit has no image yet, the registry is asked this often instead.
+_PENDING_TTL_S = 20.0
 # ``at`` is monotonic (for the TTL); ``checked_at`` is wall-clock ISO (for the "checked 2:15 PM"
 # readout), so the UI can show exactly *when* it last looked and the answer isn't a black box.
 _cache: dict = {"at": 0.0, "latest_sha": None, "error": None, "checked_at": None}
+#: The last answer from the registry, and when: ``{(image, head, running): (monotonic, answer)}``.
+_image_cache: dict[tuple[str, str, str], tuple[float, PublishedImage]] = {}
+_changes_cache: dict[tuple[str, str], list[BuildChange]] = {}
 
 
 def _utcnow_iso() -> str:
@@ -65,6 +77,115 @@ def _latest_sha_cached(repo: str, branch: str, *, force: bool = False) -> tuple[
         return _cache["latest_sha"], err  # serve a stale sha if we have one
 
 
+def _tag_digests(image: str, tags: list[str]) -> list[str | None]:
+    """Digest of each tag of ``image`` (``ghcr.io/owner/name``), in order; None for a tag that does not
+    exist. Anonymous and header-only: nothing is pulled. Raises on any other failure."""
+    host, _, name = image.partition("/")
+    scope = urllib.parse.urlencode({"scope": f"repository:{name}:pull", "service": host})
+    agent = {"User-Agent": "PathBrain-update-check"}
+    with urllib.request.urlopen(  # noqa: S310 — https registry URL from env config
+        urllib.request.Request(f"https://{host}/token?{scope}", headers=agent), timeout=5
+    ) as resp:
+        token = json.load(resp)["token"]
+    accept = "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, " \
+             "application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json"
+    out: list[str | None] = []
+    for tag in tags:
+        req = urllib.request.Request(
+            f"https://{host}/v2/{name}/manifests/{tag}",
+            method="HEAD",
+            headers={**agent, "Authorization": f"Bearer {token}", "Accept": accept},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:  # noqa: S310
+                out.append(resp.headers["docker-content-digest"])
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404:
+                raise
+            out.append(None)
+    return out
+
+
+def _published(image: str, head: str, running: str, *, force: bool = False) -> PublishedImage:
+    """What ``image:latest`` holds; cached, never raises.
+
+    ``sha`` is None when ``:latest`` is neither the branch head nor the running build (a
+    second merge while the first was building) — still a newer image, just an unnamed one."""
+    key = (image, head, running)
+    if key in _image_cache and not force:
+        at, known = _image_cache[key]
+        if time.monotonic() - at < (_CACHE_TTL_S if known.sha == head else _PENDING_TTL_S):
+            return known
+    try:
+        latest, of_head, of_running = _tag_digests(image, ["latest", f"sha-{head[:7]}", f"sha-{running[:7]}"])
+        if not latest:
+            raise RuntimeError("the registry has no :latest tag")
+        found = PublishedImage(
+            sha=head if of_head == latest else running if of_running == latest else None,
+            current=(of_running == latest) if of_running else None,
+        )
+    except Exception as exc:  # noqa: BLE001 — best-effort; the branch comparison still stands
+        found = PublishedImage(error=f"{type(exc).__name__}: {exc}")
+        log.info("Image check failed: %s", found.error)
+    _image_cache.clear()  # only the current question is worth keeping
+    _image_cache[key] = (time.monotonic(), found)
+    return found
+
+
+def _fetch_compare(repo: str, base: str, head: str) -> list[BuildChange]:
+    """The commits in ``base..head``, newest first (public GitHub API). Raises on failure."""
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{repo}/compare/{base}...{head}",
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "PathBrain-update-check"},
+    )
+    with urllib.request.urlopen(req, timeout=8) as resp:  # noqa: S310 — fixed https GitHub URL
+        return [_as_change(repo, c) for c in reversed(json.load(resp)["commits"])]
+
+
+_SHA_RE = re.compile(r"[0-9a-f]{7,40}")
+
+
+def _as_change(repo: str, commit: dict) -> BuildChange:
+    sha = str(commit["sha"])
+    title = str(commit["commit"]["message"]).split("\n", 1)[0].strip()
+    pr = re.search(r"\s*\(#(\d+)\)$", title)
+    path = f"pull/{pr.group(1)}" if pr else f"commit/{sha}"
+    return BuildChange(
+        sha=sha[:7],
+        title=title[: pr.start()] if pr else title,
+        pr=int(pr.group(1)) if pr else None,
+        url=f"https://github.com/{repo}/{path}",
+    )
+
+
+def changes(since: str | None = None) -> BuildChanges:
+    """What is in the build waiting to be pulled, or, with ``since``, what the running build
+    added over that one. One line per merged change, newest first. Never raises."""
+    settings = get_settings()
+    running = (settings.git_sha or "").strip()
+    if since:
+        base, head = since.strip().lower(), running
+    else:
+        info = version_info()
+        base, head = running, (info["latest_sha"] or "") if info["update_available"] else running
+    if not (_SHA_RE.fullmatch(base) and _SHA_RE.fullmatch(head)):
+        return BuildChanges(error="This build does not know which commit it came from.")
+    out = BuildChanges(from_sha=base[:7], to_sha=head[:7])
+    if head.startswith(base) or not settings.update_check:
+        return out
+    if (base, head) not in _changes_cache:
+        try:
+            rows = _fetch_compare(settings.update_repo, base, head)
+        except Exception as exc:  # noqa: BLE001 — best-effort
+            out.error = f"Could not read the list from GitHub ({type(exc).__name__}: {exc})."
+            return out
+        if len(_changes_cache) > 20:
+            _changes_cache.clear()
+        _changes_cache[(base, head)] = rows
+    out.changes = _changes_cache[(base, head)]
+    return out
+
+
 def version_info(*, force: bool = False) -> dict:
     """Current build identity + (best-effort) whether a newer build is available. ``force``
     re-checks upstream immediately instead of serving the 1-hour cache (the "Check now" path)."""
@@ -76,6 +197,8 @@ def version_info(*, force: bool = False) -> dict:
         "git_sha_short": git_sha[:7] or None,
         "update_check": settings.update_check,
         "update_available": False,
+        # A commit is merged but its image is not published yet: nothing to pull for a minute or two.
+        "build_pending": False,
         "latest_sha": None,
         "latest_sha_short": None,
         "compare_url": None,
@@ -96,13 +219,21 @@ def version_info(*, force: bool = False) -> dict:
     latest, err = _latest_sha_cached(settings.update_repo, settings.update_branch, force=force)
     info["checked_at"] = _cache.get("checked_at")
     info["error"] = err
-    if latest:
-        info["latest_sha"] = latest
-        info["latest_sha_short"] = latest[:7]
-        # Only claim an update when we know our own build SHA and it differs.
-        if git_sha and latest != git_sha and not latest.startswith(git_sha):
-            info["update_available"] = True
-            info["compare_url"] = f"https://github.com/{settings.update_repo}/compare/{git_sha}...{latest}"
+    if not latest:
+        return info
+    info["latest_sha"] = latest
+    info["latest_sha_short"] = latest[:7]
+    # Only claim an update when we know our own build SHA and it differs.
+    if not git_sha:
+        return info
+    behind = not latest.startswith(git_sha)
+    image = _published(settings.update_image, latest, git_sha, force=force) if behind else None
+    if image is not None and image.error is None:
+        info["build_pending"] = image.sha != latest
+        behind = image.sha != git_sha and image.current is not True
+    if behind:
+        info["update_available"] = True
+        info["compare_url"] = f"https://github.com/{settings.update_repo}/compare/{git_sha}...{latest}"
     return info
 
 
@@ -264,8 +395,8 @@ def verify_pending_updates() -> int:
                         f"Watchtower accepted the request, but the build is still "
                         f"{(running or 'unknown')[:7]} after "
                         f"{int((now - created).total_seconds() // 60)} minutes. The usual causes: this "
-                        "container isn't in Watchtower's scope (check its --scope / label filter and "
-                        "that it's watching this container), the image was already current, or "
+                        "container isn't in Watchtower's scope (check its --scope / label filter, and "
+                        f"that the compose file uses {get_settings().update_image}), the image was already current, or "
                         "Watchtower can't reach the registry."
                     )
                     log.warning(
@@ -324,8 +455,9 @@ def update_log(limit: int = 10) -> dict:
 def trigger_update() -> dict:
     """Ask Watchtower to pull the newer image and recreate this container (one-click update).
 
-    POSTs to ``{watchtower_url}/v1/update`` with the configured ``Bearer`` token — Watchtower's
-    HTTP API. Returns ``{"triggered": bool, "detail"/"error": str, "attempt_id": int|None}``; never
+    POSTs to ``{watchtower_url}/v1/update?image=…`` with the configured ``Bearer`` token —
+    Watchtower's HTTP API. Naming the image matters twice: without it Watchtower updates every
+    container it watches, and drops the request if a scheduled scan is already running. Returns ``{"triggered": bool, "detail"/"error": str, "attempt_id": int|None}``; never
     raises. Because a *successful* update recreates PathBrain's own container, Watchtower often
     severs the response mid-flight — a dropped/reset/timed-out connection is therefore reported as
     **triggered**, while a refused connection (Watchtower not listening) or an auth error (bad
@@ -357,7 +489,7 @@ def trigger_update() -> dict:
         )
         return {"triggered": False, "error": "Watchtower is not configured (set WATCHTOWER_URL)."}
 
-    url = f"{base}/v1/update"
+    url = f"{base}/v1/update?{urllib.parse.urlencode({'image': settings.update_image}, safe='/')}"
     headers = {"User-Agent": "PathBrain-self-update"}
     if token:
         headers["Authorization"] = f"Bearer {token}"

@@ -18,6 +18,7 @@ from . import __version__, field_ingest
 from .api import api_router
 from .config import get_settings
 from .database import init_db
+from .domain.update import BuildChanges, CancelResult, DeploymentReport, PressResult, UpdateMode
 from .logging_config import configure_logging, get_logger
 
 settings = get_settings()
@@ -263,18 +264,37 @@ def pipeline_health() -> dict:
 @app.get("/api/version")
 def version() -> dict:
     """Build identity + a cached, best-effort check for a newer build to pull."""
+    from . import update_gate
     from .updates import version_info
 
-    return version_info()
+    return {**version_info(), **update_gate.status().model_dump()}
 
 
 @app.post("/api/version/refresh")
 def version_refresh() -> dict:
     """Re-check upstream *now*, bypassing the 1-hour cache — the "Check now" button. Returns the
     same shape as /api/version so the UI can swap the result in directly."""
+    from . import update_gate
     from .updates import version_info
 
-    return version_info(force=True)
+    return {**version_info(force=True), **update_gate.status().model_dump()}
+
+
+@app.get("/api/update/changes")
+def update_changes(since: str | None = None) -> BuildChanges:
+    """The merged changes in the build waiting to be pulled, or what this build added over
+    ``since``. Best-effort: an ``error`` note rather than a failure."""
+    from .updates import changes
+
+    return changes(since)
+
+
+@app.get("/api/update/deployment")
+def update_deployment() -> DeploymentReport:
+    """What this container's compose file is missing against the repository's copy."""
+    from .deploy_check import report
+
+    return report()
 
 
 @app.get("/api/update/config")
@@ -308,24 +328,33 @@ def update_log(limit: int = 10) -> dict:
 
 
 @app.post("/api/update/trigger")
-def trigger_update():
+def trigger_update(mode: UpdateMode = "now") -> PressResult:
     """One-click self-update: ask Watchtower to pull the newer image and recreate this container.
 
-    Returns ``{"triggered": true, "detail": ...}`` on success (the container will restart shortly),
-    or ``409`` when Watchtower isn't configured / a ``502`` when it's unreachable or rejects the
-    token. A successful update may sever this very response as the container is recreated — the
-    frontend treats a dropped connection on this call as "update in progress"."""
+    ``now`` updates if nothing is being measured and answers ``409`` naming what is otherwise;
+    ``when_idle`` waits for it to finish, then updates (``{"waiting": true}``); ``force``
+    interrupts it. ``409`` also when Watchtower isn't configured, ``502`` when it's unreachable
+    or rejects the token. A successful update may sever this very response as the container is
+    recreated — the frontend treats a dropped connection on this call as "update in progress"."""
     from fastapi import HTTPException
 
-    from .updates import trigger_update as _trigger
+    from . import update_gate
 
-    result = _trigger()
-    if result.get("triggered"):
+    result = update_gate.request(mode)
+    if result.triggered or result.waiting:
         return result
-    error = result.get("error") or "Update could not be triggered."
-    # Not configured → 409 (nothing to call); reachable-but-failed → 502 (upstream problem).
-    status = 409 if "not configured" in error else 502
+    error = result.error or "Update could not be triggered."
+    # Nothing to call, or busy → 409; reachable-but-failed → 502 (upstream problem).
+    status = 409 if result.busy or "not configured" in error else 502
     raise HTTPException(status_code=status, detail=error)
+
+
+@app.delete("/api/update/waiting")
+def cancel_waiting_update() -> CancelResult:
+    """Call off an update that is waiting for the current session to finish."""
+    from . import update_gate
+
+    return CancelResult(cancelled=update_gate.cancel())
 
 
 # -- Browser-engine artifacts (screenshots, HAR) --------------------------
@@ -352,7 +381,8 @@ def _mount_frontend() -> None:
         candidate = os.path.join(dist, full_path)
         if full_path and os.path.isfile(candidate):
             return FileResponse(candidate)
-        return FileResponse(index_file)
+        # Always revalidated: a cached index names script files the next build no longer has.
+        return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
 
     log.info("Serving frontend from %s", dist)
 

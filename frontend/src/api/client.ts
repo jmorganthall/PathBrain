@@ -73,7 +73,10 @@ import type {
   RaceStart,
   SettingsImpact,
   VersionInfo,
+  UpdateMode,
   UpdateTriggerResult,
+  BuildChanges,
+  DeploymentReport,
   UpdateConfig,
   UpdateConnectionTest,
   UpdateLog,
@@ -644,7 +647,13 @@ export const api = {
   refreshVersion: () => request<VersionInfo>("/version/refresh", { method: "POST" }),
 
   // One-click self-update: ask Watchtower to pull the newer image and recreate this container.
-  triggerUpdate: () => request<UpdateTriggerResult>("/update/trigger", { method: "POST" }),
+  triggerUpdate: (mode: UpdateMode) =>
+    request<UpdateTriggerResult>(`/update/trigger?mode=${mode}`, { method: "POST" }),
+  cancelWaitingUpdate: () => request<{ cancelled: boolean }>("/update/waiting", { method: "DELETE" }),
+  // Merged changes in the build waiting to be pulled, or (since) what this build added.
+  buildChanges: (since?: string) =>
+    request<BuildChanges>(`/update/changes${since ? `?since=${encodeURIComponent(since)}` : ""}`),
+  updateDeployment: () => request<DeploymentReport>("/update/deployment"),
   // Watchtower integration: config state (no network) + a reachability test (no update triggered).
   selfUpdateConfig: () => request<UpdateConfig>("/update/config"),
   testUpdateConnection: () =>
