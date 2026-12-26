@@ -22,6 +22,7 @@ import type {
   UpdateConnectionTest,
   UpdateLog,
 } from "../api/types";
+import ExtensionDownload from "../components/ExtensionDownload";
 import Loading from "../components/Loading";
 import PageHeader from "../components/PageHeader";
 import { fmtDateTime } from "../utils/format";
@@ -254,6 +255,44 @@ function WatchtowerIntegration() {
   );
 }
 
+// The browser extension, for people who look for it here rather than on the dashboard's Test PC card.
+function BrowserExtension() {
+  // undefined until PathBrain answers; null when this install doesn't include the extension
+  const [version, setVersion] = useState<string | null | undefined>(undefined);
+
+  useEffect(() => {
+    api
+      .labStatus()
+      .then((s) => setVersion(s.extension_version))
+      .catch(() => {});
+  }, []);
+
+  return (
+    <Card>
+      <CardContent>
+        <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
+          <ExtensionIcon color="primary" fontSize="small" />
+          <Typography variant="subtitle1" sx={{ fontWeight: 600, flexGrow: 1 }}>
+            Browser extension
+          </Typography>
+          {version && <Chip size="small" variant="outlined" label={version} />}
+        </Stack>
+        <Typography variant="body2" color="text.secondary">
+          Makes a PC PathBrain's test machine: it loads real pages in Edge or Chrome and sends back how fast they
+          appeared.
+        </Typography>
+        {version === null ? (
+          <Alert severity="info" sx={{ mt: 1.5 }}>
+            This install doesn't include the extension.
+          </Alert>
+        ) : (
+          <ExtensionDownload />
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function Plugins() {
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
   const [loading, setLoading] = useState(true);
@@ -277,7 +316,7 @@ export default function Plugins() {
     <Box>
       <PageHeader
         title="Plugins"
-        lead="The measurement modules every benchmark run collects (read-only), and the self-update integration."
+        lead="The measurement modules every benchmark run collects (read-only), the browser extension, and the self-update integration."
         compact
       />
 
@@ -322,6 +361,7 @@ export default function Plugins() {
           gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr", lg: "repeat(3, 1fr)" },
         }}
       >
+        <BrowserExtension />
         {/* Two columns wide: the card carries the update ledger, whose per-attempt detail
             (why nothing changed, which build it went from and to) is unreadable in a third. */}
         <Box sx={{ gridColumn: { sm: "span 2" } }}>

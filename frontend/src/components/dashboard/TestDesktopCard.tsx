@@ -1,22 +1,18 @@
 // The test desktop: is the PC that measures pages connected, and is it measuring?
 import { useCallback, useEffect, useState } from "react";
 import Alert from "@mui/material/Alert";
-import Box from "@mui/material/Box";
-import Button from "@mui/material/Button";
 import Card from "@mui/material/Card";
 import CardContent from "@mui/material/CardContent";
-import Collapse from "@mui/material/Collapse";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import Stack from "@mui/material/Stack";
 import Switch from "@mui/material/Switch";
 import Typography from "@mui/material/Typography";
 
-import DownloadIcon from "@mui/icons-material/Download";
-
 import { api } from "../../api/client";
 import type { LabStatus } from "../../api/types";
 import { fmtDateTime } from "../../utils/format";
 import { HelpTip } from "../Explain";
+import ExtensionDownload from "../ExtensionDownload";
 
 const POLL_MS = 10_000;
 
@@ -34,7 +30,6 @@ export default function TestDesktopCard() {
   const [status, setStatus] = useState<LabStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [steps, setSteps] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -106,37 +101,7 @@ export default function TestDesktopCard() {
             in the same folder, then press Reload on edge://extensions.
           </Alert>
         )}
-        {shipped && (
-          <>
-            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1.5 }}>
-              <Button size="small" variant="outlined" startIcon={<DownloadIcon />} href={api.labExtensionUrl()} download>
-                Download the extension
-              </Button>
-              <Button size="small" onClick={() => setSteps((s) => !s)} aria-expanded={steps}>
-                {steps ? "Hide setup steps" : "Setup steps"}
-              </Button>
-            </Stack>
-            <Collapse in={steps} unmountOnExit>
-              <Box component="ol" sx={{ pl: 3, my: 1, typography: "body2", maxWidth: 720, "& li": { mb: 0.5 } }}>
-                <li>On the PC, unzip the download somewhere it can stay.</li>
-                <li>
-                  Double-click <code>start-lab-browser.cmd</code>. It opens a separate Edge used only for testing.
-                </li>
-                <li>
-                  In that Edge, open <code>edge://extensions</code>, turn on Developer mode, choose Load unpacked and
-                  pick the <code>pathbrain-extension</code> folder.
-                </li>
-                <li>
-                  Click the extension's toolbar icon, then Settings. PathBrain's address is filled in; enter the token
-                  set as <code>PATHBRAIN_FIELD_INGEST_TOKEN</code> on the server and save.
-                </li>
-                <li>Turn on Lab mode, save, and press Test it now.</li>
-                <li>Press Test while locked, then lock the PC for 4 minutes, to check it can measure while locked.</li>
-                <li>Turn on Measure on the PC above. To measure right away, press Run now in the extension.</li>
-              </Box>
-            </Collapse>
-          </>
-        )}
+        {shipped && <ExtensionDownload />}
         {status?.clock_skewed && (
           <Alert severity="warning" sx={{ mt: 1 }}>
             The PC's clock is {Math.abs(seen?.clock_skew_s ?? 0)} s off the server's, so some page loads may not count.
