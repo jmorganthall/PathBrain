@@ -61,6 +61,7 @@ import { Link as RouterLink } from "react-router-dom";
 import { api } from "../api/client";
 import { useQueuedAction } from "../hooks/useQueuedAction";
 import { Blurb, FoldCard, HelpTip } from "../components/Explain";
+import LabArrivalsCard from "../components/LabArrivalsCard";
 import LabLoadsCard from "../components/LabLoadsCard";
 import PageHeader from "../components/PageHeader";
 import type { Theme } from "@mui/material/styles";
@@ -1765,6 +1766,7 @@ export default function Duels() {
     }
   }, [health]);
   const [standingsError, setStandingsError] = useState<string | null>(null);
+  const [pcLoads, setPcLoads] = useState("");
   const [askDuration, setAskDuration] = useState(false);
   const [dialogMinutes, setDialogMinutes] = useState(120);
   const [card, setCard] = useState<DuelCard | null>(null);
@@ -3328,7 +3330,8 @@ export default function Duels() {
         </FoldCard>
       )}
 
-      <LabLoadsCard />
+      <LabArrivalsCard onChanged={setPcLoads} />
+      <LabLoadsCard version={pcLoads} />
 
       {/* ── The card: who fights whom, in order ──────────────────────────────────── */}
       <FoldCard

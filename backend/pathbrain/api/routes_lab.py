@@ -11,13 +11,13 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
-from .. import desktop, extension_package, forced_test, lab, lab_loads, run_now
+from .. import desktop, extension_package, forced_test, lab, lab_arrivals, lab_loads, run_now
 from ..config import get_settings
 from ..config_store import get_config
 from ..database import get_session
 from ..domain.devices import ForcedTest
-from ..domain.lab import (HeadToHead, LabBatch, LabLoads, LabRule, LabRunNow, LabStatus, LabStored, LabSummary, LabWindow,
-                          Matchups)
+from ..domain.lab import (HeadToHead, LabArrivals, LabBatch, LabLoads, LabRule, LabRunNow, LabStatus, LabStored,
+                          LabSummary, LabWindow, Matchups)
 from .routes_field import _token_ok
 
 router = APIRouter()
@@ -93,6 +93,13 @@ def lab_status(session: Session = Depends(get_session)) -> LabStatus:
     """Is the test desktop connected, in use, ready or measuring?"""
     return desktop.status(lab.lab_config(get_config(session)),
                           token_set=bool(get_settings().field_ingest_token.get_secret_value()))
+
+
+@router.api_route("/lab/arrivals", methods=["GET"], response_model=LabArrivals)
+def lab_latest(limit: int = Query(45, ge=1, le=200), session: Session = Depends(get_session)) -> LabArrivals:
+    """The newest page loads from the PC and what it is doing. The page asks every few seconds."""
+    return lab_arrivals.latest(session, token_set=bool(get_settings().field_ingest_token.get_secret_value()),
+                               limit=limit)
 
 
 @router.api_route("/lab/summary", methods=["GET"], response_model=LabSummary)

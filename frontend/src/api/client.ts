@@ -16,6 +16,7 @@ import type {
   BlindStarted,
   DevicesView,
   ForcedTest,
+  LabArrivals,
   LabLoads,
   QueuePlacement,
   LabStatus,
@@ -59,6 +60,9 @@ import type {
   DuelWeatherDistance,
   DuelStandings,
   CrownsOut,
+  ResultsRunning,
+  ResultsSource,
+  ResultsTable,
   VerdictOut,
   AiConfig,
   AiModel,
@@ -75,7 +79,10 @@ import type {
   RaceStart,
   SettingsImpact,
   VersionInfo,
+  UpdateMode,
   UpdateTriggerResult,
+  BuildChanges,
+  DeploymentReport,
   UpdateConfig,
   UpdateConnectionTest,
   UpdateLog,
@@ -646,7 +653,13 @@ export const api = {
   refreshVersion: () => request<VersionInfo>("/version/refresh", { method: "POST" }),
 
   // One-click self-update: ask Watchtower to pull the newer image and recreate this container.
-  triggerUpdate: () => request<UpdateTriggerResult>("/update/trigger", { method: "POST" }),
+  triggerUpdate: (mode: UpdateMode) =>
+    request<UpdateTriggerResult>(`/update/trigger?mode=${mode}`, { method: "POST" }),
+  cancelWaitingUpdate: () => request<{ cancelled: boolean }>("/update/waiting", { method: "DELETE" }),
+  // Merged changes in the build waiting to be pulled, or (since) what this build added.
+  buildChanges: (since?: string) =>
+    request<BuildChanges>(`/update/changes${since ? `?since=${encodeURIComponent(since)}` : ""}`),
+  updateDeployment: () => request<DeploymentReport>("/update/deployment"),
   // Watchtower integration: config state (no network) + a reachability test (no update triggered).
   selfUpdateConfig: () => request<UpdateConfig>("/update/config"),
   testUpdateConnection: () =>
@@ -701,6 +714,11 @@ export const api = {
   // The self-update ledger: every attempt and whether the build actually changed.
   updateLog: (limit = 10) => request<UpdateLog>(`/update/log?limit=${limit}`),
 
+  // The Profiles table's page-load columns: one row per profile, opening to its sites
+  resultsTable: (source: ResultsSource | null) =>
+    request<ResultsTable>(`/results-table${source ? `?source=${source}` : ""}`),
+  resultsRunning: () => request<ResultsRunning | null>("/results-table/running"),
+
   // The test desktop (the lab extension)
   devices: () => request<DevicesView>("/devices"),
   forceTest: (device: string | null) =>
@@ -709,6 +727,7 @@ export const api = {
     ),
   forceTestStop: () => request<ForcedTest | null>("/devices/force/stop", { method: "POST" }),
   labStatus: () => request<LabStatus>("/lab/status"),
+  labArrivals: () => request<LabArrivals>("/lab/arrivals"),
   labLoads: (days: number, metric: string | null) =>
     request<LabLoads>(`/lab/loads?days=${days}${metric ? `&metric=${encodeURIComponent(metric)}` : ""}`),
   labExtensionUrl: () => `${BASE}/lab/extension.zip`,

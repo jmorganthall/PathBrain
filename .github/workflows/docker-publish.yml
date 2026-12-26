@@ -12,6 +12,12 @@ on:
     branches: ["main"]
   workflow_dispatch:
 
+# Only the newest commit of a branch or pull request is worth building. On main it also keeps
+# :latest honest: two merges seconds apart built side by side, and whichever finished last won.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
