@@ -35,9 +35,10 @@
   /**
    * Open the test tab; resolves to its id. ``onTab`` hears the id first, so a round cut off
    * part-way can still close it. With no window open there is nothing to put a tab in, so one is
-   * opened, not focused; it closes with its only tab.
+   * opened, not focused; it closes with its only tab. ``inspect`` false leaves it an ordinary
+   * background tab, which only the lock test wants, to compare.
    */
-  async function open(chrome, onTab) {
+  async function open(chrome, onTab, { inspect = true } = {}) {
     const home = await openWindow(chrome);
     const tab = home ? await chrome.tabs.create({ windowId: home.id, url: "about:blank", active: false })
       : (await chrome.windows.create({ url: "about:blank", focused: false })).tabs[0];
@@ -48,6 +49,7 @@
       : { tabIds: [tab.id], createProperties: { windowId: tab.windowId } });
     // Open, because the browser stops tabs in a collapsed group.
     await chrome.tabGroups.update(groupId, { title: GROUP, color: "cyan", collapsed: false });
+    if (!inspect) return tab.id;
     const target = { tabId: tab.id };
     await chrome.debugger.attach(target, "1.3");
     await chrome.debugger.sendCommand(target, "Emulation.setFocusEmulationEnabled", { enabled: true });
