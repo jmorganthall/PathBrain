@@ -1914,7 +1914,7 @@ export default function Settings() {
                   <>Columns marked {loads.source === "desktop" ? "PC" : "NAS"} are page loads on {sourceName(loads)} over the last {loads.days} days.</>
                 )}{" "}
                 Every other column, the rank and the scores come from the NAS.
-                {loads.unread_tests > 0 && ` ${loads.unread_tests.toLocaleString()} earlier tests are still being read in, so these columns will fill in.`}
+                {loads.unread_tests > 0 && ` ${loads.unread_tests.toLocaleString()} earlier tests are not in these columns yet. They are read in while nothing is being tested.`}
               </Typography>
             )}
             {loadsFailed && (

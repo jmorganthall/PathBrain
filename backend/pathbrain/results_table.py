@@ -49,8 +49,8 @@ MEASURES: tuple[Measure, ...] = get_args(Measure)
 #: table asks about every profile and measure at once.
 CLEAR_SIGMA = 3.0
 MIN_TESTS = 8
-#: Seconds one page view may spend reading old runs in. While something is being measured it
-#: reads at most one, because a busy NAS moves its own browser's timings.
+#: Seconds one page view may spend reading old runs in. It reads none while a session holds
+#: the line, because a busy NAS moves its own browser's timings.
 READ_IN_SECONDS = 1.5
 
 _reading_in = threading.Lock()
@@ -86,7 +86,7 @@ def site_loads(raw, smoothness_key: str | None) -> SiteLoads:
 
 def read_in(session: Session, run_ids: list[int]) -> Mapping[int, SiteLoads]:
     """The per-site loads of these runs (newest first) that are read in, reading more from
-    raw for as long as `READ_IN_SECONDS` allows."""
+    raw for as long as `READ_IN_SECONDS` allows and nothing is being measured."""
     key = _smoothness_key()
     have: dict[int, SiteLoads] = {}
     for i in range(0, len(run_ids), 500):
@@ -94,16 +94,16 @@ def read_in(session: Session, run_ids: list[int]) -> Mapping[int, SiteLoads]:
                                .where(RunSiteLoads.run_id.in_(run_ids[i:i + 500])))
         have.update({rid: loads for rid, loads in rows if loads.smoothness_key == key})
     missing = [r for r in run_ids if r not in have]
-    if not missing or not _reading_in.acquire(blocking=False):
+    if not missing or coordinator.busy() or not _reading_in.acquire(blocking=False):
         return have
     try:
         until = monotonic() + READ_IN_SECONDS
-        for rid in missing[:1] if coordinator.busy() else missing:
+        for rid in missing:
             raw = session.scalar(select(BenchmarkResult.raw).where(
                 BenchmarkResult.run_id == rid, BenchmarkResult.plugin == "browser").limit(1))
             have[rid] = site_loads(raw, key)
             session.merge(RunSiteLoads(run_id=rid, loads=have[rid]))
-            if monotonic() > until:
+            if monotonic() > until or coordinator.busy():
                 break
         session.commit()
     finally:

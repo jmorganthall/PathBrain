@@ -53,9 +53,13 @@ export function useLiveResults(source: ResultsSource | null, onLanded: (run: Res
 
   const unread = table?.unread_tests ?? 0;
   const idle = running == null;
+  const unreadBefore = useRef(0);
   useEffect(() => {
+    // Nothing is read in while a session is measuring, so ask seldom when the last ask got nowhere.
+    const stuck = unread === unreadBefore.current;
+    unreadBefore.current = unread;
     if (!unread || !idle) return;
-    const id = window.setTimeout(() => void reload(), 1_000);
+    const id = window.setTimeout(() => void reload(), stuck ? 60_000 : 1_000);
     return () => window.clearTimeout(id);
   }, [table, unread, idle, reload]);
 

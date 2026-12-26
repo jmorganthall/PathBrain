@@ -121,7 +121,7 @@ def test_the_desktop_table_and_the_test_in_progress(client, _clean):
     assert body["running"] == now
 
 
-def test_a_runs_raw_is_read_in_once_and_slowly_while_measuring(client, _clean, monkeypatch):
+def test_a_runs_raw_is_read_in_once_and_never_while_measuring(client, _clean, monkeypatch):
     raw = {"iterations": [{"urls": {"https://www.reddit.com/": {
         "nav": {"startTime": 0, "responseStart": 50, "loadEventEnd": 900},
         "paint": {"fcp": 210, "lcp": 430}}}}] * 2}
@@ -133,7 +133,7 @@ def test_a_runs_raw_is_read_in_once_and_slowly_while_measuring(client, _clean, m
             ids.append(run.id)
     monkeypatch.setattr(coordinator, "busy", lambda: True)
     with session_scope() as s:
-        assert len(results_table.read_in(s, ids)) == 1
+        assert results_table.read_in(s, ids) == {}
     monkeypatch.setattr(coordinator, "busy", lambda: False)
     with session_scope() as s:
         got = results_table.read_in(s, ids)
