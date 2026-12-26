@@ -101,3 +101,13 @@ profile timeline.
 3. Turn on `lab`; leave `background_load` off (its windows never decide the crown); set the
    ring to one challenger.
 4. Run a week, read the lab summary, then build the weekly verdict and start cutting.
+
+## Slow loads and bad sites
+
+`GET /api/lab/loads` (and the card on the Duels page) shows every stored load per site and
+profile, with the spread, the outliers and what was left out.
+
+`lab.rule` says how a match is won. `typical` (the default) judges each site's median.
+`typical_and_slow` also judges the slowest first and largest paint of each site in a round, and
+refuses a win to a profile that is clearly worse on any one site. Either can be tried on past
+testing without changing the crown: `GET /api/lab/matchups?rule=typical_and_slow`.
