@@ -220,7 +220,7 @@ def test_sqm_off_still_reaches_the_ring_from_its_stored_runs():
         run_id = run.id
         session.add(Score(run_id=run_id, methodology_version=meth.version, is_at_measure=False,
                           comparability="exact", subscores={m: 80.0 for m in overall_metrics(meth.definition)[0]},
-                          axis_scores={}, weights_used={}, metric_values={}))
+                          axis_scores={"smoothness": 80.0, "overall": 80.0}, weights_used={}, metric_values={}))
     try:
         with session_scope() as session:
             field = duel._seeded_field(session, compute_profiles(session, include_weather=False))
