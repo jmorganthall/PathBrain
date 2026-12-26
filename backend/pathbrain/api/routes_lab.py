@@ -11,11 +11,11 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
-from .. import desktop, extension_package, lab, run_now
+from .. import desktop, extension_package, lab, lab_loads, run_now
 from ..config import get_settings
 from ..config_store import get_config
 from ..database import get_session
-from ..domain.lab import (HeadToHead, LabBatch, LabRunNow, LabStatus, LabStored, LabSummary, LabWindow,
+from ..domain.lab import (HeadToHead, LabBatch, LabLoads, LabRule, LabRunNow, LabStatus, LabStored, LabSummary, LabWindow,
                           Matchups)
 from .routes_field import _token_ok
 
@@ -91,26 +91,40 @@ def lab_summary(days: int = 7, session: Session = Depends(get_session)) -> LabSu
     return lab.summary(session, days=max(1, min(days, 90)))
 
 
+@router.api_route("/lab/loads", methods=["GET"], response_model=LabLoads)
+def lab_every_load(metric: str = "largest_paint", days: int = 7, condition: str = "ordinary",
+                   fingerprint: list[str] | None = Query(default=None),
+                   session: Session = Depends(get_session)) -> LabLoads:
+    """Every stored page load per site and profile, with the median, range, middle half and
+    outliers, and what was left out and why. ``fingerprint`` (repeatable) limits the profiles."""
+    try:
+        return lab_loads.every_load(session, metric, days=max(1, min(days, 90)),
+                                    condition=_condition(condition), fingerprints=fingerprint)
+    except lab_loads.MetricRefused as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.api_route("/lab/head-to-head", methods=["GET"], response_model=HeadToHead)
 def lab_head_to_head(a: str, b: str, days: int = 7, condition: str = "ordinary",
-                     smoothness: str | None = None,
+                     smoothness: str | None = None, rule: LabRule | None = None,
                      session: Session = Depends(get_session)) -> HeadToHead:
     """Profile a against profile b over their back-to-back windows: who is clearly better on
     each metric, by how much and on which sites. ``condition`` is "ordinary" or a load
     condition ("load:<id>"); ``smoothness`` tries another smoothness measure ("none" leaves it
-    out). Judged from raw each time, so either one re-judges all past testing."""
+    out); ``rule`` tries another way of winning (`domain.lab.LabRule`). Judged from raw each
+    time, so any of them re-judges all past testing."""
     try:
         return lab.head_to_head(session, a, b, days=max(1, min(days, 90)),
-                                condition=_condition(condition), smoothness=smoothness)
+                                condition=_condition(condition), smoothness=smoothness, rule=rule)
     except lab.SmoothnessRefused as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.api_route("/lab/matchups", methods=["GET"], response_model=Matchups)
-def lab_matchups(days: int = 7, condition: str = "ordinary",
+def lab_matchups(days: int = 7, condition: str = "ordinary", rule: LabRule | None = None,
                  session: Session = Depends(get_session)) -> Matchups:
     """Every two profiles that met back to back, each judged as in head-to-head."""
-    return lab.matchups(session, days=max(1, min(days, 90)), condition=_condition(condition))
+    return lab.matchups(session, days=max(1, min(days, 90)), condition=_condition(condition), rule=rule)
 
 
 def _condition(asked: str) -> str | None:

@@ -10,6 +10,7 @@ import type {
   BaselineTest,
   BenchmarkConfig,
   DevicesView,
+  LabLoads,
   LabStatus,
   BrowserClient,
   ConfigSnapshot,
@@ -682,6 +683,8 @@ export const api = {
   // The test desktop (the lab extension)
   devices: () => request<DevicesView>("/devices"),
   labStatus: () => request<LabStatus>("/lab/status"),
+  labLoads: (days: number, metric: string | null) =>
+    request<LabLoads>(`/lab/loads?days=${days}${metric ? `&metric=${encodeURIComponent(metric)}` : ""}`),
   labExtensionUrl: () => `${BASE}/lab/extension.zip`,
 
   // Config

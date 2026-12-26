@@ -326,7 +326,7 @@ DEFAULT_CONFIG: dict = {
     "lab": {
         "enabled": False,
         "sites": ["wikipedia.org", "news.google.com", "reddit.com", "youtube.com", "slickdeals.net"],
-        "loads_per_site": 2,
+        "loads_per_site": 3,
         "max_window_minutes": 30,
         # The device name of the only PC that may measure; null lets any ready PC (`desktop`).
         "device": None,
@@ -336,6 +336,9 @@ DEFAULT_CONFIG: dict = {
         "verdict_days": 7,
         # What stands in for smoothness (`domain.lab.SmoothnessMetric`); null judges paints only.
         "smoothness_metric": "layout_shift",
+        # How a match is won (`domain.lab.LabRule`): "typical", or "typical_and_slow" to judge
+        # the slowest loads too and refuse a win to a profile clearly worse on any site.
+        "rule": "typical",
     },
     "baseline_test": {
         "enabled": False,
