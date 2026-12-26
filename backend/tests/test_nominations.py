@@ -86,3 +86,26 @@ def test_the_ring_seats_a_nominee_as_a_live_threat(monkeypatch):
     assert "nominated for the ring" in seat["outclassed"]["why"]
     fps = [c["fingerprint"] for c in order]
     assert fps.index("outclassed") < fps.index("hopeful")
+
+
+def test_a_nominee_leads_the_other_live_threats(monkeypatch):
+    """SQM off is nominated on a schedule and has a modest pooled ceiling. Thin profiles with
+    higher ceilings share its tier and never run out, so unless a nomination leads the tier
+    it is nominated every night and seated on none."""
+    monkeypatch.setattr(duel, "_open_nominations", lambda: [
+        OpenNomination(fingerprint="nominee", source="schedule", reason="the regular SQM off check",
+                       made=datetime.now(timezone.utc))
+    ])
+    field = {
+        "best_fingerprint": "belt",
+        "profiles": [
+            {"fingerprint": fp, "label": fp, "overall": ov, "optimistic": opt, "confident": True,
+             "settings": []}
+            for fp, ov, opt in (("belt", 38.0, 38.5), ("thin", 34.0, 48.0), ("nominee", 37.0, 38.2))
+        ],
+    }
+    order = duel.contender_order(field, {"belt": {"rating": 1600.0, "rating_se": 20.0}}, "belt")
+    tiers = {c["fingerprint"]: c["tier"] for c in order}
+    assert tiers["thin"] == tiers["nominee"] == duel.LIVE_THREAT_TIER
+    assert order[0]["fingerprint"] == "nominee"
+    assert "nominated for the ring" in order[0]["why"]
