@@ -13,7 +13,7 @@ const DIR = path.join(__dirname, "..");
 
 function sandbox({ status = 200, granted = true } = {}) {
   const alarms = {};
-  const env = { idle: "active", badge: "", json: {}, pages: [], reloads: 0 };
+  const env = { idle: "active", badge: "", json: {}, pages: [], reloads: 0, session: {} };
   const scripts = new Set();
   const store = {};
   const listeners = {};
@@ -29,7 +29,8 @@ function sandbox({ status = 200, granted = true } = {}) {
   const chrome = {
     idle: { queryState: async () => env.idle, setDetectionInterval() {}, onStateChanged: on("idle") },
     runtime: { id: "me", getManifest: () => ({ version: "0" }), onMessage: on("message"), onInstalled: on("installed"), onStartup: on("startup"), openOptionsPage() {}, reload: () => { env.reloads += 1; } },
-    storage: { local: { get, set: async (o) => Object.assign(store, JSON.parse(JSON.stringify(o))), remove: async () => {} }, onChanged: on("changed") },
+    storage: { local: { get, set: async (o) => Object.assign(store, JSON.parse(JSON.stringify(o))), remove: async () => {} },
+      session: { get: async (q) => Object.assign({}, q, env.session), set: async (o) => { Object.assign(env.session, o); } }, onChanged: on("changed") },
     permissions: { contains: async () => granted, onAdded: on("padded"), onRemoved: on("premoved") },
     scripting: {
       unregisterContentScripts: async ({ ids }) => { await tick(); for (const i of ids) if (!scripts.delete(i)) throw new Error("no such id"); },
@@ -37,6 +38,8 @@ function sandbox({ status = 200, granted = true } = {}) {
     },
     alarms: { get: async (n) => alarms[n], create: (n, o) => { alarms[n] = o; }, onAlarm: on("alarm") },
     tabs: { onRemoved: on("tabgone") },
+    power: { requestKeepAwake: (level) => { env.awake = level; }, releaseKeepAwake: () => { env.awake = null; } },
+    debugger: { onEvent: on("inspected") },
     action: { setBadgeText: async ({ text }) => { env.badge = text; } },
   };
   // The next ask, 5 s away, must not keep the test process alive.
@@ -197,11 +200,18 @@ function withPages(s, page) {
   const c = s.chrome;
   let at = null;
   c.windows = { create: async (o) => { s.env.opened = o; return { id: 1, tabs: [{ id: 5 }] }; }, remove: async () => { s.env.closed = true; } };
+  const did = s.env.did = [];
+  const note = (name, answer) => async (...args) => { did.push([name, ...args]); return answer; };
+  c.windows.getLastFocused = async () => ({ id: 1 });
+  c.tabGroups = { query: async () => [], update: note("group look") };
+  Object.assign(c.debugger, { attach: note("attach"), detach: note("detach"), sendCommand: note("command") });
   c.tabs = {
+    create: note("tab", { id: 5, windowId: 1 }), group: note("group", 9), ungroup: note("ungroup"), remove: note("remove"),
     onRemoved: c.tabs.onRemoved,
     onUpdated: { addListener: (fn) => { c.done = fn; }, removeListener() {} },
     sendMessage: async () => 17,
     update: async (_id, { url }) => {
+      if (!url) return; // muting it
       if (at) s.listeners.message(Object.assign({ type: "pb-record" }, page(at)), { id: "me", tab: { id: 5 } });
       at = url.startsWith("https") ? new URL(url).hostname : null;
       setTimeout(() => c.done(5, { status: "complete" }), 1);
@@ -233,9 +243,16 @@ test("the lock test measures just after the lock and again later, and never asks
   s.lab.LOCK_SECOND_PASS_MS = 50;
   withPages(s, (host) => ({ record: rec(host, 1), hidden: false, frame_ms: 17 }));
   s.send({ type: "pb-lock-test" });
-  await until(() => s.store.lab_lock_test && s.store.lab_lock_test.lines.length === 2);
-  assert.match(s.store.lab_lock_test.lines[0], /^Just locked: 3 of 3 pages timed\. A frame every 17 ms/);
-  assert.match(s.store.lab_lock_test.lines[1], /^Locked for a while: 3 of 3/);
+  await until(() => s.store.lab_lock_test && s.store.lab_lock_test.lines.length === 6);
+  const lines = s.store.lab_lock_test.lines;
+  assert.match(lines[0], /^Just locked, window of its own \(today's way\): 3 of 3 pages timed\. reddit\.com FCP 2 ms/);
+  assert.match(lines[1], /^Just locked, plain background tab: 3 of 3 pages timed\. reddit\.com FCP 2 ms, LCP 3 ms/);
+  assert.match(lines[2], /^Just locked, background tab with developer tools: 3 of 3/);
+  assert.match(lines[3], /^Locked for a while, window/);
+  assert.equal(s.env.did.filter(([what]) => what === "attach").length, 2, "developer tools only in their own part");
+  assert.ok(s.env.did.filter(([what]) => what === "tab").every(([, o]) => o.active === false), "never the tab in front");
+  await s.settle();
+  assert.equal(s.env.awake, null);
   assert.equal(s.calls.length, 0);
 });
 
@@ -369,4 +386,33 @@ test("without access to its folder it asks its owner instead", async () => {
   assert.equal(s.store.update_status.state, "waiting");
   assert.equal(s.installs, 0);
   assert.ok(s.calls.some((c) => c.url.includes("/api/lab/ping") || c.url.endsWith("/api/lab/machine")), "it still does its other work");
+});
+
+test("the lock test says why a load is missing, and one way failing doesn't stop the others", async () => {
+  const L = require("../lib/lab.js");
+  const load = (o, more) => ({ site: "a.com", slept: false, got: Object.assign({ record: rec("a.com", 1), hidden: false, frame_ms: 17 }, o), ...more });
+  assert.equal(L.whyMissing(load({})), null);
+  assert.match(L.whyMissing(load({ hidden: true })), /hidden/);
+  assert.match(L.whyMissing(load({ frame_ms: 100 })), /every 100 ms/);
+  assert.match(L.whyMissing(load({ frame_ms: null })), /wasn't being drawn/);
+  assert.match(L.whyMissing(load({}, { slept: true })), /slept/);
+  assert.match(L.whyMissing({ site: "a.com", slept: false, got: null }), /never arrived/);
+
+  const s = sandbox();
+  s.env.idle = "locked";
+  s.lab.LOCK_SECOND_PASS_MS = 50;
+  withPages(s, (host) => ({ record: rec(host, 1), hidden: true, frame_ms: 17 }));
+  s.chrome.debugger.attach = async () => { throw new Error("Cannot attach."); };
+  s.store.upload = { server: "http://pb.lan:8000", token: "t" };
+  s.store.lab = { enabled: true, device: "PC" };
+  s.env.json = { open: false, lock_test: true }; // pressed on the Devices page
+  s.listeners.alarm({ name: "pathbrain-lab" });
+  const sent = () => s.calls.filter((c) => c.url.endsWith("/api/lab/lock-test")).map((c) => JSON.parse(c.init.body));
+  await until(() => sent().some((b) => b.done));
+  const { device, lines } = sent().find((b) => b.done);
+  assert.equal(device, "PC");
+  assert.match(lines[1], /0 of 3 pages timed\. Missing: reddit\.com \(the browser treated the page as hidden\)/);
+  assert.match(lines[2], /developer tools: failed\. Cannot attach/);
+  assert.match(lines[3], /^Locked for a while/);
+  assert.equal(s.calls.filter((c) => /samples/.test(c.url)).length, 0, "nothing counts as a measurement");
 });

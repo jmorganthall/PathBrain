@@ -99,7 +99,7 @@ profile timeline.
    unpacked and pick the folder. A script can't be relied on for this step. In the
    extension's options set the PathBrain address and token, turn on Lab mode, name the
    device, and press Test it now.
-   Then press Test while locked, lock the PC and leave it for 4 minutes. It loads the sites
+   Then press Test while locked, lock the PC and leave it for 6 minutes. It loads the sites
    just after the lock and again later, normally with the display off, without touching
    PathBrain or the firewall. Both lines should show all pages timed, about 17 ms a frame at 60 Hz, and paint
    times close to Test it now's.

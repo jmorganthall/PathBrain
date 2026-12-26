@@ -53,7 +53,7 @@ export default function ExtensionDownload() {
             Finish and choose Allow on every visit. New versions then install themselves.
           </li>
           <li>Turn on Lab mode, save, and press Test it now.</li>
-          <li>Press Test while locked, then lock the PC for 4 minutes, to check it can measure while locked.</li>
+          <li>Press Test while locked, then lock the PC for 6 minutes, to check it can measure while locked.</li>
           <li>Turn on Measure on the PC, on the dashboard's Test PC card. To measure right away, press Run now in the extension.</li>
         </Box>
       </Collapse>

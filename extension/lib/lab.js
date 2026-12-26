@@ -37,7 +37,7 @@
   const MAX_FRAME_MS = 50;
   /** The lock test: how long to wait for the lock, and when its second pass starts, by which
    *  time Windows has usually turned the display off. */
-  const LOCK_WAIT_MS = 60000;
+  const LOCK_WAIT_MS = 120000;
   const LOCK_SECOND_PASS_MS = 150000;
 
   /** The ask, carrying what PathBrain shows about this computer. No token in the address. */
@@ -131,6 +131,31 @@
     return null;
   }
 
+  /** A one-second timer this late means the computer slept in between. */
+  const SLEEP_GAP_MS = 10000;
+  const LOCK_TEST_PATH = "/api/lab/lock-test";
+
+  /** Why one load of the lock test has no usable timing, in words, or null when it has. */
+  function whyMissing({ got, slept }) {
+    if (slept) return "the computer slept during it";
+    if (!got) return "the page never arrived";
+    if (got.hidden || got.record.hidden_before_paint) return "the browser treated the page as hidden";
+    if (typeof got.frame_ms !== "number") return "the page wasn't being drawn";
+    if (got.frame_ms > MAX_FRAME_MS) return `drawn only every ${Math.round(got.frame_ms)} ms`;
+    if (got.record.fcp_ms === null || got.record.lcp_ms === null) return "no paint recorded";
+    return null;
+  }
+
+  /** One line of the lock test: how many of one way's loads were timed, and why the others weren't. */
+  function waySummary(name, loads) {
+    const missing = loads.map((l) => [l.site, whyMissing(l)]).filter(([, why]) => why);
+    const good = loads.filter((l) => !whyMissing(l));
+    const out = [`${name}: ${good.length} of ${loads.length} pages timed.`];
+    if (missing.length) out.push("Missing: " + missing.map(([site, why]) => `${site} (${why})`).join(", ") + ".");
+    if (good.length) out.push(good.map(({ site, got: { record: r } }) => `${site} FCP ${Math.round(r.fcp_ms)} ms, LCP ${Math.round(r.lcp_ms)} ms`).join("; ") + ".");
+    return out.join(" ");
+  }
+
   /** The upload body for one round. ``device`` is trimmed and capped; empty becomes null. */
   function batchBody(windowId, device, records) {
     const name = typeof device === "string" ? device.trim().slice(0, 64) : "";
@@ -152,7 +177,7 @@
   }
 
   const api = { WINDOW_PATH, SAMPLES_PATH, ASK_EVERY_MIN, IDLE_SECONDS, PAGE_TIMEOUT_MS, SETTLE_MS, MAX_LOADS, RUN_NOW_PATH, AWAY_SECONDS, RUN_NOW_ASK_MS, FORCED_ASK_MS, FORCE_STOP_PATH, LOAD_PATH,
-    MAX_FRAME_MS, LOCK_WAIT_MS, LOCK_SECOND_PASS_MS, presence, usable, passSummary, setupProblem,
+    MAX_FRAME_MS, SLEEP_GAP_MS, LOCK_TEST_PATH, whyMissing, waySummary, LOCK_WAIT_MS, LOCK_SECOND_PASS_MS, presence, usable, passSummary, setupProblem,
     windowUrl, samplesUrl, roundPlan, shouldRun, roundSettled, batchBody, authInit };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.PathBrainLab = api;

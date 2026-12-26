@@ -158,7 +158,7 @@ window and posts the records with the run's id to `POST /api/lab/samples`. A rou
 PathBrain didn't answer for is kept and sent again. Lab records never go into the field outbox.
 **Test it now** on the options page loads up to five sites and shows their timings, without
 PathBrain. A load is dropped if its page was hidden at any point or the
-screen was drawing less often than every 50 ms. **Test while locked** checks that this computer can still
+screen was drawing less often than every 50 ms. **Test while locked** (also a button on PathBrain's Devices page) checks that this computer can still
 measure with its screen locked and its display off. `start-lab-browser.cmd` starts the separate profile, in Edge
 (or Chrome: `start-lab-browser.cmd chrome`). Setup steps and the occlusion flags Windows needs are in
 `docs/plan-loaded-ab.md`.

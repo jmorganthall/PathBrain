@@ -44,6 +44,16 @@ class MachineReportJSON(TypeDecorator):
         return MachineReport.model_validate(value)
 
 
+class LockTest(BaseModel):
+    """What Test while locked found on one PC, in words (`lock_test`)."""
+
+    model_config = ConfigDict(extra="forbid")
+    device: Optional[str] = Field(default=None, max_length=64)  # None: the extension has no name set
+    at: datetime
+    lines: list[str] = Field(max_length=40)
+    done: bool = False
+
+
 class PcRank(BaseModel):
     """Where a PC stands among those that have reported, and what that rests on."""
 
@@ -74,6 +84,8 @@ class TestDevice(BaseModel):
     updates: Optional[SelfUpdate] = None  # None means the server, not heard from, or too old to say
     #: None: Force test now works on it. Otherwise why not, in words.
     cannot_force: Optional[str] = None
+    can_lock_test: bool = False  # connected, with an extension that knows how (0.7.4 and later)
+    lock_test: Optional[LockTest] = None  # None means not run since PathBrain started
     last_forced: Optional[ForcedResult] = None  # None means it never finished a forced test
     link: Optional[PcLink] = None  # as set by a person. None means the server, or not set
     rank: Optional[PcRank] = None  # None means the server, or it hasn't reported its specs yet

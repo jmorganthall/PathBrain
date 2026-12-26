@@ -8,11 +8,14 @@
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0UWB690x1NvBi67CeFzeqR1T9p1uck0je87y6aH2mbNmfaOmjJ0G1yMpzx5iFdD3T8a5D/aMMialK8AWdZpbc52f5HW/Gl+gSzzQ5PzOeHGZ6RUpZBcnJEu06YyCJupKS2qkDq4g3KnrO4g1iyGkFTOMB8TF+qc8iw5tnxasUesecvbq+7TPaKDtXLbruSACIh3KDpMFgL/SfYANz6O72SfFoyPtbrqhAVsfvvHXRQv0ge7VKFg2+kxjoe2XXfvqkA26ISMNTS3RZUyr7KdQwwNyJGvnoAamNCkgacUfe0XE3xVhj5QfQkjRmLIflKdlBpzYYi4DzRfLvVwyNXHRBQIDAQAB",
   "permissions": [
     "alarms",
+    "debugger",
     "idle",
+    "power",
     "scripting",
     "storage",
     "system.cpu",
-    "system.memory"
+    "system.memory",
+    "tabGroups"
   ],
   "host_permissions": [
     "*://facebook.com/*",
