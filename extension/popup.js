@@ -4,8 +4,21 @@
   const $ = (id) => document.getElementById(id);
   const many = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
+  let forced = false;
+
   async function render() {
-    const { lab_run, lab_status } = await chrome.storage.local.get({ lab_run: null, lab_status: null });
+    const { lab_run, lab_status, lab_forced } = await chrome.storage.local.get({ lab_run: null, lab_status: null, lab_forced: null });
+    forced = !!(lab_forced && lab_forced.on);
+    $("about").hidden = forced;
+    if (forced) {
+      $("title").textContent = "Testing now";
+      $("count").textContent = `Page ${Math.max(1, lab_forced.page)} of ${lab_forced.pages}.`;
+      $("message").textContent = "Started with Force test now in PathBrain. Leave the test window in front until it closes.";
+      $("go").textContent = "Stop";
+      $("go").className = "stop";
+      $("go").disabled = false;
+      return;
+    }
     const run = lab_run || { on: false, rounds: 0, pages: 0, message: "" };
     $("title").textContent = run.on ? "Running" : "Run now";
     $("count").textContent = run.on || run.rounds ? `${many(run.rounds, "round")} collected, ${many(run.pages, "page")}.` : "";
@@ -19,7 +32,7 @@
     const stopping = $("go").textContent === "Stop";
     $("go").disabled = true;
     $("message").textContent = stopping ? "Stopping…" : "Asking PathBrain…";
-    chrome.runtime.sendMessage({ type: stopping ? "pb-run-stop" : "pb-run-now" });
+    chrome.runtime.sendMessage({ type: forced ? "pb-force-stop" : stopping ? "pb-run-stop" : "pb-run-now" });
   });
   $("settings").addEventListener("click", (e) => { e.preventDefault(); chrome.runtime.openOptionsPage(); });
   chrome.storage.onChanged.addListener((changes, area) => { if (area === "local") render(); });

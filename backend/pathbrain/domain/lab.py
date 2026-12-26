@@ -124,6 +124,9 @@ class LabRecord(BaseModel):
     hidden_before_paint: bool = False
     #: Empty: nothing wrong with it (or an extension from before 0.8.0, which sent none).
     flags: list[LoadFlag] = Field(default_factory=list, max_length=20)
+    #: How it was measured: a background tab kept drawing by the browser's inspect tools. None
+    #: means a window of its own (extensions before 0.8.0). The two are never paired.
+    way: Optional[Literal["tab"]] = None
     # Record version 2. None means the record is older, or was trimmed while it waited.
     started_at: Optional[str] = None
     response_end_ms: Optional[float] = None
@@ -147,6 +150,8 @@ class LabWindow(BaseModel):
     sites: list[str] = Field(default_factory=list)
     loads_per_site: int = 0
     reason: str = ""
+    #: A person pressed Force test now for this PC: measure at once, even while it is in use.
+    forced: bool = False
     #: Only for a desktop in Run now: is there still a session for it to measure?
     run_now: Optional[Literal["running", "queued", "ended"]] = None
 
@@ -159,6 +164,7 @@ class LabCheckIn(BaseModel):
     idle: Optional[str] = None  # chrome.idle: active, idle or locked; or run_now. None: an old extension
     version: Optional[str] = None
     clock_skew_s: Optional[float] = None  # desktop clock minus the NAS's. None: not sent
+    can_force: bool = False  # does its extension know forced tests (0.7.1 and later)?
 
 
 class LabRunNow(BaseModel):
@@ -178,6 +184,9 @@ class LabTurn(BaseModel):
 
     run_id: int
     device: Optional[str] = None  # None means the PC's extension was given no name
+    forced: bool = False
+    page: int = 0  # pages loaded so far, as a forced round reports them
+    pages: int = 0  # pages in the round. 0: not reported
     started: bool = False
     done: bool = False
     abandoned: bool = False
@@ -258,6 +267,7 @@ class WindowReading(BaseModel):
     condition: Optional[str] = None  # None means an ordinary (unloaded) link
     started_at: datetime
     device: Optional[str] = None  # the PC that measured it. None means it had no name
+    way: Optional[Literal["tab"]] = None  # `LabRecord.way`, the same for a whole round
     sites: dict[str, dict[str, float]] = Field(default_factory=dict)
     #: Per site, `SLOW_PAINTS`. A site loaded once has none: one load has no slow side.
     slowest: dict[str, dict[str, float]] = Field(default_factory=dict)
@@ -274,6 +284,40 @@ class LabLoad(BaseModel):
     at: datetime
     value: float
     outlier: bool = False  # far from this profile's other loads of the site; it still counts
+
+
+class LabArrival(BaseModel):
+    """One page load as the PC sent it, newest first in `LabArrivals`."""
+
+    id: int
+    at: datetime
+    device: Optional[str] = None  # None means the PC's extension was given no name
+    run_id: int
+    site: str
+    fingerprint: Optional[str] = None  # None means the test never read the firewall
+    profile: Optional[str] = None
+    sqm_off: bool = False
+    first_paint: Optional[float] = None  # None means the page never reported it
+    largest_paint: Optional[float] = None
+    smoothness: Optional[float] = None
+    #: ``waiting``: its test is still running, so whether it counts isn't known yet.
+    state: Literal["counted", "waiting", "left_out"]
+    reason: Optional[str] = None  # why it was left out
+    under_load: bool = False  # measured with the line kept busy, so judged separately
+
+
+class LabArrivals(BaseModel):
+    """What the PC is doing and the page loads it sent last."""
+
+    status: LabStatus
+    testing: bool  # a test is running, on the NAS or the PC
+    testing_profile: Optional[str] = None
+    #: Pages in one round. The extension sends a round in one go, when it is finished.
+    round_loads: int
+    loads_today: int  # in the last 24 hours, counted or not
+    smoothness_metric: Optional[SmoothnessMetric] = None
+    smoothness_unit: Literal["ms", "score", "count"] = "ms"
+    arrivals: list[LabArrival] = Field(default_factory=list)
 
 
 class LeftOut(BaseModel):

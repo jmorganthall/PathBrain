@@ -16,6 +16,7 @@ import ErrorIcon from "@mui/icons-material/Error";
 
 import { api } from "../api/client";
 import type {
+  DeploymentReport,
   PluginInfo,
   UpdateAttempt,
   UpdateConfig,
@@ -104,6 +105,7 @@ function WatchtowerIntegration() {
   const [cfg, setCfg] = useState<UpdateConfig | null>(null);
   const [test, setTest] = useState<UpdateConnectionTest | null>(null);
   const [testing, setTesting] = useState(false);
+  const [deployment, setDeployment] = useState<DeploymentReport | null>(null);
   const [log, setLog] = useState<UpdateLog | null>(null);
   const [logLoading, setLogLoading] = useState(false);
 
@@ -123,6 +125,10 @@ function WatchtowerIntegration() {
     api
       .selfUpdateConfig()
       .then((c) => alive && setCfg(c))
+      .catch(() => {});
+    api
+      .updateDeployment()
+      .then((d) => alive && setDeployment(d))
       .catch(() => {});
     return () => {
       alive = false;
@@ -174,7 +180,7 @@ function WatchtowerIntegration() {
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
           One-click updates via Watchtower's HTTP API. When configured, the top-bar "Update
           available" chip gains an "Update now" button that pulls the newer image and recreates this
-          container.
+          container. Only PathBrain is updated, and never in the middle of a test unless you say so.
         </Typography>
 
         {configured ? (
@@ -227,6 +233,30 @@ function WatchtowerIntegration() {
           <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
             {test.detail}
           </Typography>
+        )}
+
+        {deployment && deployment.missing.length > 0 && (
+          <Box sx={{ mt: 2 }}>
+            <Typography variant="subtitle2">Missing from your compose file</Typography>
+            <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1 }}>
+              Updating replaces PathBrain, not the compose file on your server. Add the lines you
+              want there, then recreate the container.
+            </Typography>
+            <Stack spacing={1}>
+              {deployment.missing.map((m) => (
+                <Box key={m.key}>
+                  <Typography variant="body2">{m.why}</Typography>
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{ fontFamily: "monospace", overflowWrap: "anywhere" }}
+                  >
+                    {m.where}: {m.line}
+                  </Typography>
+                </Box>
+              ))}
+            </Stack>
+          </Box>
         )}
 
         <Box sx={{ mt: 2 }}>

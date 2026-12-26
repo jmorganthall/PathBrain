@@ -3,7 +3,7 @@
  *
  * In lab mode the extension is PathBrain's test machine: every 30 seconds it asks PathBrain
  * whether it is this computer's turn to measure (GET /api/lab/window). When one is, and nobody is
- * using this computer, it loads the lab sites in a window of its own, collects the record
+ * using this computer, it loads the lab sites in a background tab, collects the record
  * each load makes, and posts the round (POST /api/lab/samples). PathBrain switches the
  * settings; this computer does the measuring.
  */
@@ -26,8 +26,11 @@
   /** Run now: this long without input means its owner has stepped away. Input after that
    *  means they are back. */
   const AWAY_SECONDS = 60;
-  /** In Run now, ask this often instead of waiting for the next alarm. */
+  /** In Lab mode and in Run now, ask this often. The alarm covers a stopped worker. */
   const RUN_NOW_ASK_MS = 5000;
+  /** During a forced round, how often to tell PathBrain how far it is and hear a Stop. */
+  const FORCED_ASK_MS = 2000;
+  const FORCE_STOP_PATH = "/api/lab/force/stop";
   /** A page drawn less often than this (normal is about 17 ms at 60 Hz) isn't timed. */
   const MAX_FRAME_MS = 50;
   /** The whole processor this busy during a load (its own work included) skews the timing. */
@@ -64,11 +67,12 @@
   /**
    * Should this tick run a round? Only when the lab is on, PathBrain has a window open that
    * this computer hasn't measured yet, and the computer is idle or locked (never while
-   * someone is using it).
+   * someone is using it, unless they confirmed Force test now).
    */
   function shouldRun({ labEnabled, idleState, window, lastWindowId }) {
     if (!labEnabled || !window || window.open !== true) return false;
     if (!Number.isInteger(window.window_id) || window.window_id === lastWindowId) return false;
+    if (window.forced === true) return true; // Force test now: a person confirmed it in PathBrain
     return idleState === "idle" || idleState === "locked" || idleState === "run_now";
   }
 
@@ -88,6 +92,10 @@
     return run.away ? "back" : "leaving";
   }
 
+  /** How these loads were measured: in a background tab kept drawing (lib/testtab.js). PathBrain
+   *  never pairs them with loads measured another way (before 0.8.0, in a window of their own). */
+  const WAY = "tab";
+
   /** Why a load isn't a fair measurement, in the words the tests show. PathBrain keeps the
    *  codes with the load and leaves it out of the results. Being slow is never a flag. */
   const FLAGS = {
@@ -98,6 +106,7 @@
     sign_in: "a sign-in or consent page",
     timeout: "didn't finish within 25 s",
     hidden: "the page was hidden",
+    touched: "someone typed, clicked or scrolled in the page",
     slow_drawing: "the screen was drawing too slowly",
     no_first_paint: "no first paint recorded",
     no_largest_paint: "no largest paint recorded",
@@ -117,7 +126,7 @@
     const last = page && sent.length ? sent[sent.length - 1] : null;
     if (!last) {
       flags.push("no_page");
-      return { passed: false, frame_ms: null, record: { v: 2, host: site, recorded_at: new Date(at).toISOString(), flags } };
+      return { passed: false, frame_ms: null, record: { v: 2, host: site, recorded_at: new Date(at).toISOString(), way: WAY, flags } };
     }
     const { record } = last;
     const hidden = last.hidden || record.hidden_before_paint;
@@ -127,10 +136,11 @@
     if (!loaded) flags.push("timeout");
     if (hidden) flags.push("hidden");
     else if (page.frame_ms > MAX_FRAME_MS) flags.push("slow_drawing");
+    if (last.touched) flags.push("touched");
     if (record.fcp_ms === null) flags.push("no_first_paint");
     else if (record.lcp_ms === null) flags.push("no_largest_paint");
     if (cpu >= BUSY_CPU_PCT) flags.push("busy_pc");
-    return { passed: sent.length > 1, frame_ms: page.frame_ms, record: Object.assign({}, record, { flags }) };
+    return { passed: sent.length > 1, frame_ms: page.frame_ms, record: Object.assign({}, record, { way: WAY, flags }) };
   }
 
   const counts = (load) => !load.record.flags.length;
@@ -175,7 +185,7 @@
     return init;
   }
 
-  const api = { WINDOW_PATH, SAMPLES_PATH, ASK_EVERY_MIN, IDLE_SECONDS, PAGE_TIMEOUT_MS, SETTLE_MS, MAX_LOADS, RUN_NOW_PATH, AWAY_SECONDS, RUN_NOW_ASK_MS,
+  const api = { WINDOW_PATH, SAMPLES_PATH, ASK_EVERY_MIN, IDLE_SECONDS, PAGE_TIMEOUT_MS, SETTLE_MS, MAX_LOADS, RUN_NOW_PATH, AWAY_SECONDS, RUN_NOW_ASK_MS, FORCED_ASK_MS, FORCE_STOP_PATH,
     MAX_FRAME_MS, LOCK_WAIT_MS, LOCK_SECOND_PASS_MS, presence, FLAGS, outcome, counts, leftOut, passSummary,
     windowUrl, samplesUrl, roundPlan, shouldRun, roundSettled, batchBody, authInit };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

@@ -120,7 +120,7 @@ kept: unpacked extensions only need the public half.
 ## Lab mode (PathBrain's test machine)
 
 Off by default; turn it on only in an Edge or Chrome profile on the computer PathBrain should test
-from, ideally a wired desktop, used for nothing else. Every 30 seconds the service worker asks
+from, ideally a wired desktop, used for nothing else. Every 5 seconds the service worker asks
 PathBrain `GET /api/lab/window` (same address and token as uploading); PathBrain's dashboard
 shows that check-in. In each run PathBrain finishes its own loads first, then gives this
 computer a turn with the same profile still applied. If this computer has had no keyboard or
@@ -151,6 +151,15 @@ running), so the firewall switches between profiles until it ends. It ends at **
 first input after you have been away for a minute, after 4 hours, in time for the nightly
 session, or when this computer stops asking; PathBrain then puts the settings back. A session it
 only joined goes on. The icon and the popup show how many rounds have been collected.
+
+### Force test now
+
+On PathBrain's Devices page, **Force test now** starts one round here at once, even while you are
+using this computer. The page asks you to confirm first. A window opens in front, loads each lab
+site twice and closes. Typing, clicking or scrolling in it, or covering it, spoils that page and it
+isn't counted. To stop it, close the window, press **Stop** in the toolbar popup, or press Stop in
+PathBrain. It measures the firewall settings as they are and never changes them. PathBrain keeps
+the results apart from the idle ones.
 
 ## Checking it works
 

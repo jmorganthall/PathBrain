@@ -343,10 +343,12 @@ Items marked 🧊 are [frozen](#frozen-tools): the code works and can be switche
   live, which is the one engine that never writes the firewall at all. It benchmarks in short
   chunks so an interruption keeps every completed chunk; big manual runs chunk the same way.
 - ⬆️ **Version awareness + one-click self-update** — the image is stamped with its build
-  commit; the app does a cached, best-effort check against the latest commit on `main`
-  (`GET /api/version`) and shows an **"Update available"** chip in the top bar when a newer
-  `:latest` is pullable. Point it at a **Watchtower** instance and the chip gains an
-  **"Update now"** button. Self-update is the one operation that destroys its own evidence —
+  commit; the app does a cached, best-effort check of which commit the registry's `:latest` was
+  built from (`GET /api/version`) and shows an **"Update available"** chip in the top bar, with
+  the list of changes, once a newer image is pullable (a merge still building is not). Point it at
+  a **Watchtower** instance and the chip gains an **"Update now"** button, which updates PathBrain
+  only. While something is being measured it asks first: wait for it to finish, or interrupt it.
+  The Plugins page lists lines the host's compose file is missing, since an update never changes it. Self-update is the one operation that destroys its own evidence —
   a success recreates the container mid-response, so "it worked" and "the connection dropped"
   are the same observation — so every attempt is **persisted before the request goes out** with
   the running build recorded, and resolved *after the restart* by comparing builds:
@@ -756,7 +758,7 @@ profile-test, refresh and baseline starts answer `423` while [frozen](#frozen-to
 | `GET /api/devices` | Every machine that can run tests (the server and each PC with the extension), its state, last check-in and what it measures |
 | `GET /api/monitoring` · `GET /api/plugins` · `GET /api/metrics` | Scheduler status / registered plugins / the metric catalog |
 | `GET /api/version` · `POST …/refresh` | Build commit + "newer build available" (cached; force a re-check) |
-| `POST /api/update/trigger` · `GET …/log` · `POST …/test` | Self-update via Watchtower / the attempt ledger / probe reachability |
+| `POST /api/update/trigger` (`mode=now\|when_idle\|force`) · `DELETE …/waiting` · `GET …/changes` · `GET …/deployment` · `GET …/log` · `POST …/test` | Self-update via Watchtower / call off a waiting one / what is in the build / missing compose lines / the attempt ledger / probe reachability |
 | `GET /api/ai/config` · `PUT` · `POST /api/ai/suggest` | The optional LLM optimizer (key stored in its own isolated row) |
 
 ---
@@ -857,6 +859,8 @@ backend/pathbrain/
   jobs.py            In-process job registry (progress + ETA) for the /api/jobs feed
   iteration_cost.py  What an iteration costs, read recent-first
   updates.py         Version awareness, Watchtower self-update, and the attempt ledger
+  update_gate.py     When an update may happen: never over a measurement unasked
+  deploy_check.py    Compose lines this install is missing
 
   api/               REST routers (one module per resource)
   providers/         Config discovery + apply (opnsense.py, mock.py)

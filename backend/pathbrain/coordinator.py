@@ -183,6 +183,7 @@ def owner() -> str | None:
 _OWNER_NAMES: tuple[tuple[str, str], ...] = (
     ("profile-test", "another profile test"),
     ("test-current", "a “test current profile” session"),
+    ("forced-test", "a forced test on a PC"),
     ("baseline-test", "a baseline (SQM off) test"),
     ("challenger", "a challenger race"),
     ("blind-ab", "a blind test"),
@@ -194,6 +195,7 @@ _OWNER_NAMES: tuple[tuple[str, str], ...] = (
     ("sweep", "a shotgun sweep"),
     ("duel", "a duel session"),
     ("run", "a benchmark run"),
+    ("update", "a PathBrain update"),
 )
 
 

@@ -726,7 +726,14 @@ export interface VersionInfo {
   git_sha: string | null;
   git_sha_short: string | null;
   update_check: boolean;
+  // The registry's :latest is not the running build, so there is something to pull.
   update_available: boolean;
+  // Merged, but the image is still being built: nothing to pull yet.
+  build_pending: boolean;
+  // What an update would cut off right now, in words. Empty when it is safe.
+  update_busy: string[];
+  update_waiting_since: string | null;
+  update_wait_error: string | null;
   latest_sha: string | null;
   latest_sha_short: string | null;
   compare_url: string | null;
@@ -741,8 +748,11 @@ export interface VersionInfo {
   error: string | null;
 }
 
+export type UpdateMode = "now" | "when_idle" | "force";
+
 export interface UpdateTriggerResult {
   triggered: boolean;
+  waiting?: boolean;
   detail?: string;
   attempt_id?: number | null;
 }
@@ -771,6 +781,26 @@ export interface UpdateLog {
   attempts: UpdateAttempt[];
   running_sha: string | null;
   verify_after_seconds: number;
+}
+
+export interface BuildChange {
+  sha: string;
+  title: string;
+  pr: number | null;
+  url: string;
+}
+
+export interface BuildChanges {
+  from_sha: string | null;
+  to_sha: string | null;
+  changes: BuildChange[];
+  error: string | null;
+}
+
+// Lines the repository's compose file has and the one this container was started from doesn't.
+export interface DeploymentReport {
+  checked: boolean;
+  missing: { key: string; where: string; line: string; why: string }[];
 }
 
 export interface UpdateConfig {
@@ -4998,6 +5028,54 @@ export interface LabStatus {
   extension_version: string | null;
 }
 
+/** The latest Force test now since PathBrain started. */
+export interface ForcedTest {
+  device: string | null;
+  state: "queued" | "starting" | "measuring" | "done" | "stopped" | "failed";
+  message: string;
+  asked_at: string;
+  page: number;
+  pages: number;
+}
+
+/** A PC's latest finished forced test; never compared with idle results. */
+export interface ForcedResult {
+  run_id: number;
+  at: string;
+  note: string;
+  sites: { site: string; loads: number; timings: { label: string; ms: number }[] }[];
+}
+
+/** One page load from the PC. A null timing means the page never reported it. */
+export interface LabArrival {
+  id: number;
+  at: string;
+  device: string | null;
+  run_id: number;
+  site: string;
+  fingerprint: string | null;
+  profile: string | null;
+  sqm_off: boolean;
+  first_paint: number | null;
+  largest_paint: number | null;
+  smoothness: number | null;
+  state: "counted" | "waiting" | "left_out";
+  reason: string | null;
+  under_load: boolean;
+}
+
+/** GET /lab/arrivals: the newest page loads from the PC, and what it is doing. */
+export interface LabArrivals {
+  status: LabStatus;
+  testing: boolean;
+  testing_profile: string | null;
+  round_loads: number;
+  loads_today: number;
+  smoothness_metric: string | null;
+  smoothness_unit: "ms" | "score" | "count";
+  arrivals: LabArrival[];
+}
+
 /** One machine that can run tests: the server itself, or a PC with the extension. */
 export interface TestDevice {
   kind: "server" | "pc";
@@ -5010,6 +5088,8 @@ export interface TestDevice {
   pages: number | null;
   measures: string[];
   extension_version: string | null;
+  cannot_force: string | null;
+  last_forced: ForcedResult | null;
   clock_skew_s: number | null;
 }
 
@@ -5021,4 +5101,59 @@ export interface DevicesView {
   chosen: string | null;
   decides_crown: boolean;
   extension_version: string | null;
+  forced: ForcedTest | null;
+  forced_seconds: number;
+}
+
+// ── The results table (GET /results-table) ──────────────────────────────────────────────
+export type ResultsMeasure = "first_paint" | "largest_paint" | "smoothness";
+/** Where the loads were measured: the test PC, or PathBrain's own browser. */
+export type ResultsSource = "desktop" | "nas";
+
+/** `value` is the plain median. `vs_off` is the gap to SQM off on the days both were tested,
+ *  and `call` says whether it clears the noise; both are null with too few tests to say. */
+export interface ResultsReading {
+  value: number | null;
+  vs_off: number | null;
+  call: "better" | "worse" | "unclear" | null;
+}
+
+export interface ResultsSite {
+  site: string;
+  loads: number;
+  readings: Record<ResultsMeasure, ResultsReading>;
+  spread: number | null;
+  fastest: number | null;
+  slowest: number | null;
+}
+
+export interface ResultsProfile {
+  fingerprint: string;
+  loads: number;
+  tests: number;
+  readings: Record<ResultsMeasure, ResultsReading>;
+  spread: number | null;
+  record: { won: number; lost: number; unsettled: number };
+  sites: ResultsSite[];
+}
+
+export interface ResultsRunning {
+  run_id: number;
+  fingerprint: string | null;
+  name: string | null;
+  done: number;
+  total: number;
+  desktop_loads: number;
+}
+
+export interface ResultsTable {
+  source: ResultsSource;
+  sources: ResultsSource[];
+  days: number;
+  sites: string[];
+  smoothness_label: string | null;
+  smoothness_unit: "ms" | "score" | "count";
+  rows: ResultsProfile[];
+  unread_tests: number;
+  running: ResultsRunning | null;
 }

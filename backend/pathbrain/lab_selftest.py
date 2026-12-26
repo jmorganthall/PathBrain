@@ -145,8 +145,8 @@ def _nas_readings(session: Session, since: datetime, version: str,
 def _desktop_readings(session: Session, days: int, now: datetime) -> list[_Reading]:
     return _level([
         _Reading(w.window_id, w.fingerprint, w.started_at,
-                 {m: {f"{w.device or ''}|{site}": got[m] for site, got in w.sites.items() if m in got}
-                  for m in _DESKTOP}, w.device)
+                 {m: {f"{w.device or ''}|{w.way or ''}|{site}": got[m] for site, got in w.sites.items() if m in got}
+                  for m in _DESKTOP}, f"{w.device or ''}|{w.way or ''}")
         for w in lab.window_readings(session, None, days=days, now=now)
         if w.condition == lab.CROWN_CONDITION
     ])

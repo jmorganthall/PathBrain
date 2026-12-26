@@ -64,7 +64,8 @@ function Strip({ row, max, unit }: { row: LabSiteSpread; max: number; unit: LabL
   );
 }
 
-export default function LabLoadsCard() {
+/** Re-read whenever `version` changes: new loads arrived, or their test finished. */
+export default function LabLoadsCard({ version }: { version: string }) {
   const [metric, setMetric] = useState<string | null>(null); // null: the server's default
   const [data, setData] = useState<LabLoads | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -85,7 +86,7 @@ export default function LabLoadsCard() {
     return () => {
       live = false;
     };
-  }, [metric]);
+  }, [metric, version]);
 
   const rows = data?.rows ?? [];
   const perProfile = new Map<string, number>();

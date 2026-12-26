@@ -51,6 +51,9 @@ class Settings(BaseSettings):
     update_check: bool = True
     update_repo: str = "jmorganthall/PathBrain"
     update_branch: str = "main"
+    # The image this container runs, without a tag: asked which commit ``:latest`` is, and the
+    # only image "Update now" tells Watchtower to touch.
+    update_image: str = "ghcr.io/jmorganthall/pathbrain"
 
     # One-click self-update via Watchtower's HTTP API. When both are set, the "Update available"
     # chip offers an "Update now" button that POSTs to ``{watchtower_url}/v1/update`` with a

@@ -11,12 +11,13 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
-from .. import desktop, extension_package, lab, lab_loads, run_now
+from .. import desktop, extension_package, forced_test, lab, lab_arrivals, lab_loads, run_now
 from ..config import get_settings
 from ..config_store import get_config
 from ..database import get_session
-from ..domain.lab import (HeadToHead, LabBatch, LabLoads, LabRule, LabRunNow, LabStatus, LabStored, LabSummary, LabWindow,
-                          Matchups)
+from ..domain.devices import ForcedTest
+from ..domain.lab import (HeadToHead, LabArrivals, LabBatch, LabLoads, LabRule, LabRunNow, LabStatus, LabStored,
+                          LabSummary, LabWindow, Matchups)
 from .routes_field import _token_ok
 
 router = APIRouter()
@@ -31,11 +32,14 @@ def lab_window(device: str | None = Query(default=None, max_length=64),
                idle: str | None = Query(default=None, max_length=16),
                version: str | None = Query(default=None, max_length=32),
                clock: datetime | None = None, measuring: int | None = None,
+               can_force: bool = False, page: int = Query(default=0, ge=0, le=1000),
+               pages: int = Query(default=0, ge=0, le=1000),
                session: Session = Depends(get_session)) -> LabWindow:
     """Is it the desktop's turn to measure? Asked by the extension every 30 seconds, and once
     more with ``measuring`` as it starts a round. Each ask is also its check-in."""
     device = device or None  # an empty name is no name, as in the uploads
-    desktop.check_in(device=device, idle=idle, measuring=measuring, version=version, clock=clock)
+    desktop.check_in(device=device, idle=idle, measuring=measuring, version=version, clock=clock,
+                     can_force=can_force, page=page, pages=pages)
     window = lab.current_window(session, get_config(session), device=device)
     if idle == "run_now":
         run_now.asked()
@@ -65,6 +69,12 @@ def lab_run_now_stop() -> LabRunNow:
     return run_now.stop()
 
 
+@router.post("/lab/force/stop", dependencies=[Depends(_token_ok)], response_model=ForcedTest | None)
+def lab_force_stop() -> ForcedTest | None:
+    """Stop the forced test, pressed on the PC itself (or its test window was closed)."""
+    return forced_test.stop("Stopped on the PC.")
+
+
 @router.post("/lab/samples", dependencies=[Depends(_token_ok)], response_model=LabStored)
 def lab_samples(batch: LabBatch, session: Session = Depends(get_session)) -> LabStored:
     """Append one round of page loads for the window it measured."""
@@ -83,6 +93,13 @@ def lab_status(session: Session = Depends(get_session)) -> LabStatus:
     """Is the test desktop connected, in use, ready or measuring?"""
     return desktop.status(lab.lab_config(get_config(session)),
                           token_set=bool(get_settings().field_ingest_token.get_secret_value()))
+
+
+@router.api_route("/lab/arrivals", methods=["GET"], response_model=LabArrivals)
+def lab_latest(limit: int = Query(45, ge=1, le=200), session: Session = Depends(get_session)) -> LabArrivals:
+    """The newest page loads from the PC and what it is doing. The page asks every few seconds."""
+    return lab_arrivals.latest(session, token_set=bool(get_settings().field_ingest_token.get_secret_value()),
+                               limit=limit)
 
 
 @router.api_route("/lab/summary", methods=["GET"], response_model=LabSummary)
