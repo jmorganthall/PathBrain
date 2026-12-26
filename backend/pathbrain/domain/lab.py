@@ -140,7 +140,7 @@ class LabCheckIn(BaseModel):
     idle: Optional[str] = None  # chrome.idle: active, idle or locked; or run_now. None: an old extension
     version: Optional[str] = None
     clock_skew_s: Optional[float] = None  # desktop clock minus the NAS's. None: not sent
-    can_force: bool = False  # does its extension know forced tests (0.6.1 and later)?
+    can_force: bool = False  # does its extension know forced tests (0.7.1 and later)?
 
 
 class LabRunNow(BaseModel):
