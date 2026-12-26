@@ -38,8 +38,10 @@ because after that the view isn't the load's. No screenshots, and no extra permi
 Checked against Chromium's own screen frames on four local pages (even, all at once, a long pause,
 text arriving in steps): the average wait came out within 5% and the share filled within 0.05 on
 average. Each sample took about 2 ms on those simple pages; `fill.cost_ms` records the real cost on
-every load. Two known limits: a CSS background image counts as painted once its element is there, and
-a rotating banner never settles.
+every load. Sampling never takes more than about a twentieth of the page's time, and a sample is
+dropped once it has taken 30 ms. A page where that happens twice gets no fill at all, so the recorder
+doesn't distort the timings beside it. Two known limits: a CSS background image counts as painted
+once its element is there, and a rotating banner never settles.
 
 Records waiting to upload keep these lists for the first 500; past that they wait without them, so
 the browser's 10 MB limit isn't reached. The local list on the options page never keeps them.
@@ -69,11 +71,13 @@ own FCP/LCP, so this version doesn't try.
 
 ## Install in Edge (load unpacked)
 
-1. Copy this `extension/` folder to the Windows desktop, e.g. `C:\PathBrain\extension`.
+1. On PathBrain's dashboard, on the Test PC card, press **Download the extension** and unzip it
+   somewhere it can stay. (Or copy this `extension/` folder.) The download has PathBrain's
+   address filled in, never the token.
 2. In Edge, go to `edge://extensions`.
 3. Turn on **Developer mode** (toggle on the left side of the page, or at the bottom).
 4. Click **Load unpacked** and pick the `extension` folder (the one containing `manifest.json`).
-5. Click the extension's toolbar button (or **Details → Extension options**) to open its options page.
+5. Click the extension's toolbar button, then **Settings** (or **Details → Extension options**), to open its options page.
 6. Check the list. The seven default sites are already on it; remove any you don't want, or add
    one (e.g. `example.com`) and click **Allow** in Edge's prompt.
 7. Reload any open tabs on those sites. From then on each full page load on them is recorded.
@@ -115,14 +119,29 @@ kept: unpacked extensions only need the public half.
 
 ## Lab mode (PathBrain's test machine)
 
-Off by default; turn it on only in a Chrome profile on the computer PathBrain should test
-from, ideally a wired desktop, used for nothing else. Once a minute the service worker asks
-PathBrain `GET /api/lab/window` (same address and token as uploading). When PathBrain has a
-run in progress (one profile applied and checked) and this computer has had no keyboard or
+Off by default; turn it on only in an Edge or Chrome profile on the computer PathBrain should test
+from, ideally a wired desktop, used for nothing else. Every 30 seconds the service worker asks
+PathBrain `GET /api/lab/window` (same address and token as uploading); PathBrain's dashboard
+shows that check-in. In each run PathBrain finishes its own loads first, then gives this
+computer a turn with the same profile still applied. If this computer has had no keyboard or
 mouse input for 5 minutes, it opens an unfocused window, loads each lab site twice, closes the
-window and posts the records with the run's id to `POST /api/lab/samples`. Lab records never
-go into the field outbox. Setup steps and the occlusion flags Windows needs are in
+window and posts the records with the run's id to `POST /api/lab/samples`. A round
+PathBrain didn't answer for is kept and sent again. Lab records never go into the field outbox.
+**Test it now** on the options page loads up to five sites and shows their timings, without
+PathBrain. A load is dropped if its page was hidden at any point or the
+screen was drawing less often than every 50 ms. **Test while locked** checks that this computer can still
+measure with its screen locked and its display off. `start-lab-browser.cmd` starts the separate profile, in Edge
+(or Chrome: `start-lab-browser.cmd chrome`). Setup steps and the occlusion flags Windows needs are in
 `docs/plan-loaded-ab.md`.
+
+### Run now
+
+The toolbar button opens a popup with **Run now**: measure straight away, without the 5 minute
+wait. PathBrain starts an ordinary head-to-head session (or this computer joins the one already
+running), so the firewall switches between profiles until it ends. It ends at **Stop**, at the
+first input after you have been away for a minute, after 4 hours, in time for the nightly
+session, or when this computer stops asking; PathBrain then puts the settings back. A session it
+only joined goes on. The icon and the popup show how many rounds have been collected.
 
 ## Checking it works
 

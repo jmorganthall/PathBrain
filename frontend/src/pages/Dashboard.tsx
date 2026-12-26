@@ -62,6 +62,7 @@ import Sparkline from "../components/dashboard/Sparkline";
 import Leaderboard from "../components/dashboard/Leaderboard";
 import VerdictCard from "../components/dashboard/VerdictCard";
 import RingCard from "../components/dashboard/RingCard";
+import TestDesktopCard from "../components/dashboard/TestDesktopCard";
 import ActiveJobs from "../components/dashboard/ActiveJobs";
 import { sopsColor } from "../theme";
 import { useMetricMeta } from "../utils/metrics";
@@ -1022,6 +1023,8 @@ export default function Dashboard() {
               </CardContent>
             </Card>
           </Box>
+
+          <TestDesktopCard />
 
           {/* ── Verdict row: the two crowns · pooled leaderboard · the ring ──────── */}
           <SectionLabel>Where the answer comes from</SectionLabel>

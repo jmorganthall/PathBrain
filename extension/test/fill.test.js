@@ -30,6 +30,13 @@ test("nothing sampled, or an empty final view, is no measurement", () => {
   assert.equal(F.summarize([shot(50, [4]), shot(150, [0])], "left", 0), null);
 });
 
+test("a page that is slow to look at is looked at less, then not at all", () => {
+  assert.equal(F.nextWait(2, 0), 100);
+  assert.equal(F.nextWait(20, 0), 380, "sampling stays within a twentieth of the page's time");
+  assert.equal(F.nextWait(F.TOO_SLOW_MS + 1, 0), (F.TOO_SLOW_MS + 1) * 19, "one hiccup is forgiven");
+  assert.equal(F.nextWait(F.TOO_SLOW_MS + 1, 1), null);
+});
+
 /** Runs the real content script against a page that has just loaded. */
 function page() {
   const listeners = {};
@@ -50,7 +57,7 @@ function page() {
     },
     chrome: {
       storage: { local: { get(_q, cb) { storageReads += 1; cb({ sites: ["reddit.com"] }); } } },
-      runtime: { sendMessage: (m) => sent.push(m) },
+      runtime: { sendMessage: (m) => sent.push(m), onMessage: { addListener() {} } },
     },
   };
   ctx.window = ctx; ctx.top = ctx; ctx.globalThis = ctx;

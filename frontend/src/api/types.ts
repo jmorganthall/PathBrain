@@ -1828,10 +1828,11 @@ export type AiStreamEvent =
 // ── Crown follower ("Follow best") ─────────────────────────────────────────────────
 
 // What named a Verdict's crown: "ring" (every methodology, S20), or "pooled" on a fresh
-// install before the ring has decided anything. Older checks and Verdict rows may name a
+// install before the ring has decided anything. When the desktop lab decides: "lab" (won back
+// to back), "lab_tie" (met often enough, nobody won) or "lab_hold" (too little to judge). Older checks and Verdict rows may name a
 // crowning policy that has since been removed ("fused", "duel", "math", "lcp_first",
 // "fcp_first"), so the field stays a string.
-export type CrownSource = "ring" | "pooled" | string;
+export type CrownSource = "ring" | "pooled" | "lab" | "lab_tie" | "lab_hold" | string;
 
 // One crown against the field's fastest median FCP and fastest median LCP, leg by leg
 // (`pooled_field.leg_gaps`). Positive delta = slower. `clear` = the gap is past twice the
@@ -4930,4 +4931,46 @@ export interface BlindComparison {
   tied_with_leader: string[];
   summary: string;
   measures: BlindMeasure[];
+}
+
+/** GET /lab/loads — every page load of one site under one profile, for one metric. */
+export interface LabSiteSpread {
+  site: string;
+  fingerprint: string;
+  name: string;
+  loads: { run_id: number; at: string; value: number; outlier: boolean }[];
+  median: number | null;
+  fastest: number | null;
+  slowest: number | null;
+  quarter: number | null;
+  three_quarters: number | null;
+  outliers: number;
+  unmeasured: number;
+  left_out: { reason: string; loads: number }[];
+}
+
+export interface LabLoads {
+  days: number;
+  metric: string;
+  unit: "ms" | "score" | "count";
+  metrics: string[];
+  condition: string | null;
+  rows: LabSiteSpread[];
+}
+
+/** GET /lab/status — what the test desktop is doing right now. */
+export interface LabStatus {
+  state: "no_token" | "off" | "never_seen" | "gone" | "in_use" | "ready" | "measuring";
+  enabled: boolean;
+  check_in: {
+    at: string;
+    device: string | null;
+    idle: string | null;
+    version: string | null;
+    clock_skew_s: number | null;
+  } | null;
+  last_round: { at: string; window_id: number; loads: number; expected: number; device: string | null } | null;
+  clock_skewed: boolean;
+  decides_crown: boolean;
+  extension_version: string | null;
 }

@@ -20,7 +20,9 @@ PathBrain switches settings and keeps the books. A wired desktop does the measur
    moved. `GET /api/lab/window` offers the run in progress as a test window
    (`lab.py`, off by default).
 2. **The desktop.** The field recorder extension in lab mode (`extension/lib/lab.js`) asks
-   every minute. When a window is open and the desktop has been idle 5 minutes, it opens a
+   every 30 seconds. PathBrain opens the window once the NAS has finished its own loads, and
+   holds the run until the desktop's round is in (`desktop.give_turn`), so the two never load
+   pages at once and a short run is never cut off. When a window is open and the desktop has been idle 5 minutes, it opens a
    window of its own, loads the lab sites twice each, and posts the timings
    (`POST /api/lab/samples`). Real pages, real Chrome, a fast machine, wired.
 3. **The load.** While a run measures, the NAS runs a fixed household mix
@@ -33,17 +35,23 @@ PathBrain switches settings and keeps the books. A wired desktop does the measur
    (`lab.summary`, `GET /api/lab/summary`). Results group by profile and load condition.
 5. **Two sides, at night.** The ring already alternates the crown and challengers back to
    back overnight, so no daytime firewall writes are needed. Set it to one challenger seat.
-6. **Head to head, every metric on its own** (`lab.head_to_head`, `GET /api/lab/head-to-head`).
-   Back-to-back windows of two profiles pair up. In each pair, every lab metric (largest and
-   first paint, latency under load, time to first byte, layout shift, blocking time, long
-   tasks) is won separately, and the pair keeps both sides' medians.
-7. **The rule is an input, not stored.** Pairs are judged from raw each time, so a new rule
-   re-judges all past testing. Default rule: the paint intersection (each side's percent gap
-   behind the faster largest paint and the faster first paint, combined as
-   sqrt(gap_lcp^2 + gap_fcp^2); smaller wins), then latency under load on a tie.
-   `GET /api/lab/standings` ranks every profile by the same distance to the best-of-both point.
-8. **Not wired to Auto-apply.** Auto-apply still follows the ring's Verdict. Pointing it at
-   the lab rule is part of the switch-over and needs a yes.
+6. **Head to head, each measure on its own** (`lab.head_to_head`, `GET /api/lab/head-to-head`).
+   Back-to-back windows of two profiles under the same load condition pair up. Each site is
+   compared only with itself; the pair's gap is the median over its sites. First paint, largest
+   paint and smoothness are then judged separately over the pairs with the ring's paired test,
+   never blended. Every result carries the size of the gap, so "not settled" never reads as
+   "no difference". A clean sweep needs 8 pairs.
+7. **Who wins.** Clearly better on one measure and clearly worse on none. When the two paints
+   split, the side clearly nearer both bests wins (sqrt(gap_lcp^2 + gap_fcp^2) per site); any
+   other split is a trade-off with no winner.
+8. **The crown** (`lab.decide`, off until `lab.decides_crown`). The sitting crown defends and
+   changes hands only when it is beaten back to back. Ties, trade-offs and circles leave it
+   where it is and say so. Only ordinary page loads count: windows measured under the
+   background load are judged separately (`condition=load:<id>`) and never move the crown.
+   So turn `background_load` off for the nights that should decide it.
+9. **Smoothness is a stand-in.** `lab.smoothness_metric` is `layout_shift` for now: of what the
+   recorder measures, it is the one about how the page visibly fills in. Nobody has shown it
+   matches what a person feels. Changing it re-judges all past pairs; `null` leaves it out.
 
 ## Field records (everyday browsing)
 
@@ -55,13 +63,23 @@ profile timeline.
 
 ## Desktop setup (JM-HPDT)
 
-1. A separate Chrome profile used only for testing, so its cache and extensions stay fixed.
-2. Start that profile with
+1. Copy `extension/` to the desktop, e.g. `C:\PathBrain\extension`.
+2. Double-click `start-lab-browser.cmd` in it. It starts Edge (`start-lab-browser.cmd chrome`
+   for Chrome) with its own profile (`%LOCALAPPDATA%\PathBrainLab`), apart from everyday
+   browsing, so cache and extensions stay fixed, and with
    `--disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows`.
-   Without them, Windows reports a covered or locked window as hidden, and a hidden page
-   never paints (those loads are dropped as `hidden_before_paint`).
-3. Load `extension/` unpacked there, keep the lab sites on its site list, set the PathBrain
-   address and token, turn on Lab mode and name the device.
+   Without those, the browser marks a covered window, and every window once the screen is
+   locked or the display is off, as hidden, and a hidden page never paints. The extension
+   drops any lab load that was hidden at any point, or that was drawn less often than every
+   50 ms: with the display off, Windows can leave the browser drawing on a slower timer.
+3. First time only: on the Extensions page (`edge://extensions`), turn on Developer mode, choose Load
+   unpacked and pick the folder. A script can't be relied on for this step. In the
+   extension's options set the PathBrain address and token, turn on Lab mode, name the
+   device, and press Test it now.
+   Then press Test while locked, lock the PC and leave it for 4 minutes. It loads the sites
+   just after the lock and again later, normally with the display off, without touching
+   PathBrain or the firewall. Both lines should show all pages timed, about 17 ms a frame at 60 Hz, and paint
+   times close to Test it now's.
 4. Keep the desktop awake overnight (sleep off; the display can turn off).
 
 ## Keep, freeze, cut
@@ -80,5 +98,16 @@ profile timeline.
 
 1. Deploy this build to the NAS (container restart).
 2. Set the desktop up as above.
-3. Turn on `lab` and `background_load`; set the ring to one challenger.
+3. Turn on `lab`; leave `background_load` off (its windows never decide the crown); set the
+   ring to one challenger.
 4. Run a week, read the lab summary, then build the weekly verdict and start cutting.
+
+## Slow loads and bad sites
+
+`GET /api/lab/loads` (and the card on the Duels page) shows every stored load per site and
+profile, with the spread, the outliers and what was left out.
+
+`lab.rule` says how a match is won. `typical` (the default) judges each site's median.
+`typical_and_slow` also judges the slowest first and largest paint of each site in a round, and
+refuses a win to a profile that is clearly worse on any one site. Either can be tried on past
+testing without changing the crown: `GET /api/lab/matchups?rule=typical_and_slow`.

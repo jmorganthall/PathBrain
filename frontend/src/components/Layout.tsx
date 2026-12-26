@@ -385,7 +385,7 @@ const NAV_GROUPS: NavGroup[] = [
       { label: "Firewall", to: "/firewall", icon: <SecurityIcon />, what: "Every write PathBrain made to the firewall and what each one cost the network." },
       { label: "Configuration", to: "/config", icon: <SettingsIcon />, what: "Targets, schedules, weights and thresholds." },
       { label: "Methodology", to: "/methodology", icon: <RuleIcon />, what: "How raw measurements become a score, versioned, and the audits that check the instrument." },
-      { label: "Plugins", to: "/plugins", icon: <ExtensionIcon />, what: "The measurement plugins and the self-update integration." },
+      { label: "Plugins", to: "/plugins", icon: <ExtensionIcon />, what: "The measurement plugins, the browser extension download and the self-update integration." },
       { label: "Data export", to: "/data-dump", icon: <DataObjectIcon />, what: "Download the measured record for analysis elsewhere." },
     ],
   },
