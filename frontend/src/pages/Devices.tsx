@@ -101,6 +101,13 @@ function ForceTest({ device, view, onForce, onStop }: DeviceCardProps) {
   );
 }
 
+/** What gets this PC the current extension. */
+function updateSteps(device: TestDevice): string {
+  if (device.updates === "on") return "It installs the new one by itself when no test is running, queued or due within 30 minutes. If it doesn't, its toolbar button says why.";
+  if (device.updates !== null) return "To let it update itself, open the extension's Settings on that PC and follow Automatic updates.";
+  return "To update, unzip the new download over the old folder, then press Reload on the browser's extensions page. Don't remove the old one, or its settings are lost.";
+}
+
 const LINKS: Record<PcLink, string> = { wired: "Wired", wifi: "Wi-Fi" };
 /** The select's value for a PC nobody has set. */
 const NOT_SET = "none";
@@ -208,7 +215,7 @@ function DeviceCard(props: DeviceCardProps) {
           <Alert severity="info" sx={{ mt: 1 }}>
             {device.state === "gone"
               ? `It had extension ${device.extension_version} at its last check-in. If you have updated it since, the new version shows once it checks in again.`
-              : `Runs extension ${device.extension_version}; this PathBrain comes with ${view.extension_version}. To update, unzip the new download over the old folder, then press Reload on the browser's extensions page. Don't remove the old one, or its settings are lost.`}
+              : `Runs extension ${device.extension_version}; this PathBrain comes with ${view.extension_version}. ${updateSteps(device)}`}
           </Alert>
         )}
         {device.clock_skew_s !== null && (

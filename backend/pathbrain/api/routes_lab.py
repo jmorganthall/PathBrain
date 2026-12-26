@@ -6,18 +6,18 @@ with no token set they answer 404. The summary is an ordinary read, like the res
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
-from .. import desktop, extension_package, forced_test, lab, lab_arrivals, lab_loads, pc_rank, run_now
+from .. import coordinator, desktop, duel, extension_package, forced_test, job_queue, lab, lab_arrivals, lab_loads, pc_rank, run_now
 from ..config import get_settings
 from ..config_store import get_config
 from ..database import get_session
 from ..domain.devices import ForcedTest, MachineReport
-from ..domain.lab import (HeadToHead, LabArrivals, LabBatch, LabLoads, LabRule, LabRunNow, LabStatus, LabStored,
-                          LabSummary, LabWindow, Matchups)
+from ..domain.lab import (ExtensionFiles, HeadToHead, LabArrivals, LabBatch, LabLoads, LabRule, LabRunNow, LabStatus, LabStored,
+                          LabSummary, LabWindow, Matchups, SelfUpdate)
 from .routes_field import _token_ok
 
 router = APIRouter()
@@ -32,22 +32,51 @@ def lab_window(device: str | None = Query(default=None, max_length=64),
                idle: str | None = Query(default=None, max_length=16),
                version: str | None = Query(default=None, max_length=32),
                clock: datetime | None = None, measuring: int | None = None,
-               can_force: bool = False, can_report: bool = False, page: int = Query(default=0, ge=0, le=1000),
+               can_force: bool = False, can_report: bool = False,
+               updates: SelfUpdate | None = None, page: int = Query(default=0, ge=0, le=1000),
                pages: int = Query(default=0, ge=0, le=1000),
                session: Session = Depends(get_session)) -> LabWindow:
     """Is it the desktop's turn to measure? Asked by the extension every 30 seconds, and once
     more with ``measuring`` as it starts a round. Each ask is also its check-in."""
     device = device or None  # an empty name is no name, as in the uploads
     desktop.check_in(device=device, idle=idle, measuring=measuring, version=version, clock=clock,
-                     can_force=can_force, page=page, pages=pages)
+                     can_force=can_force, page=page, pages=pages, updates=updates)
     config = get_config(session)
     pc_rank.ranks(session)  # the first ask after a restart loads the PCs' scores
     window = lab.current_window(session, config, device=device)
     window.report_due = not window.open and pc_rank.due(device, idle, can_report, lab.lab_config(config))
+    if not window.open and _quiet(config):
+        window.extension_update = extension_package.newer_than(version)
     if idle == "run_now":
         run_now.asked()
         window.run_now = run_now.phase()
     return window
+
+
+#: No extension changes itself this close to the nightly session: a bad one should show before it.
+UPDATE_MARGIN_MINUTES = 30
+
+
+def _quiet(config: dict) -> bool:
+    """Is nothing being measured, waiting to be, or about to be? Half a race on one version of the
+    extension and half on another could not be compared."""
+    # A duel lets go of the pipeline for a moment between pairs, so ask it too.
+    if duel.active() or coordinator.busy() or job_queue.pending():
+        return False
+    left = run_now.minutes_to_nightly(config, datetime.now(timezone.utc))
+    return left is None or left > UPDATE_MARGIN_MINUTES
+
+
+@router.api_route("/lab/extension/files", methods=["GET"], dependencies=[Depends(_token_ok)], response_model=ExtensionFiles)
+def lab_extension_files(response: Response, session: Session = Depends(get_session)) -> ExtensionFiles:
+    """The extension this build ships, for an installed copy to update itself. Not during a test."""
+    if not _quiet(get_config(session)):
+        raise HTTPException(status_code=409, detail="A test is running or about to.")
+    files = extension_package.files()
+    if files is None:
+        raise HTTPException(status_code=404, detail="This install has no published extension to offer.")
+    response.headers["Cache-Control"] = "no-store"
+    return files
 
 
 @router.api_route("/lab/extension.zip", methods=["GET"])

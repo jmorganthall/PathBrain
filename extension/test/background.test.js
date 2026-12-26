@@ -13,7 +13,7 @@ const DIR = path.join(__dirname, "..");
 
 function sandbox({ status = 200, granted = true } = {}) {
   const alarms = {};
-  const env = { idle: "active", badge: "", json: {} };
+  const env = { idle: "active", badge: "", json: {}, pages: [], reloads: 0 };
   const scripts = new Set();
   const store = {};
   const listeners = {};
@@ -28,7 +28,7 @@ function sandbox({ status = 200, granted = true } = {}) {
   };
   const chrome = {
     idle: { queryState: async () => env.idle, setDetectionInterval() {}, onStateChanged: on("idle") },
-    runtime: { id: "me", getManifest: () => ({ version: "0" }), onMessage: on("message"), onInstalled: on("installed"), onStartup: on("startup"), openOptionsPage() {} },
+    runtime: { id: "me", getManifest: () => ({ version: "0" }), onMessage: on("message"), onInstalled: on("installed"), onStartup: on("startup"), openOptionsPage() {}, reload: () => { env.reloads += 1; } },
     storage: { local: { get, set: async (o) => Object.assign(store, JSON.parse(JSON.stringify(o))), remove: async () => {} }, onChanged: on("changed") },
     permissions: { contains: async () => granted, onAdded: on("padded"), onRemoved: on("premoved") },
     scripting: {
@@ -46,12 +46,13 @@ function sandbox({ status = 200, granted = true } = {}) {
     fetch: async (url, init) => { calls.push({ url, init }); if (status === 0) throw new Error("down"); return { status, ok: status === 200, json: async () => env.json }; },
   };
   ctx.globalThis = ctx;
+  ctx.self = { clients: { matchAll: async () => env.pages } };
   ctx.importScripts = (...files) => { for (const f of files) vm.runInContext(fs.readFileSync(path.join(DIR, f), "utf8"), ctx); };
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(DIR, "background.js"), "utf8"), ctx);
   const send = (msg) => listeners.message(msg, { id: "me" });
   const settle = () => new Promise((r) => setTimeout(r, 30));
-  return { chrome, lab: ctx.PathBrainLab, env, store, calls, send, settle, listeners, alarms, scripts, answer: (code) => { status = code; } };
+  return { chrome, lab: ctx.PathBrainLab, update: ctx.PathBrainUpdate, env, store, calls, send, settle, listeners, alarms, scripts, answer: (code) => { status = code; } };
 }
 
 const rec = (host, i) => ({ v: 2, host, recorded_at: new Date(i * 1000).toISOString(), nav_type: "navigate",
@@ -321,4 +322,51 @@ test("a report on this computer is sent when PathBrain asks, and no round runs w
   const report = JSON.parse(posts(s, "/api/lab/machine")[0].init.body);
   assert.deepEqual([report.device, report.cpu, report.request_ms.length], ["PC", null, 30]);
   assert.ok(report.speed.length > 1);
+});
+
+/** A lab PC that is offered version 0.9.1 at its next ask, with updating set up. */
+function offered(more = {}) {
+  const s = sandbox();
+  Object.assign(s.store, { upload: { server: "http://pb.lan:8000", token: "t" }, lab: { enabled: true, device: "PC" } }, more);
+  s.env.json = { open: false, extension_update: "0.9.1", version: "0.9.1", files: [] };
+  s.installs = 0;
+  Object.assign(s.update, { access: async () => "on", folder: async () => ({}), problem: () => null, genuine: async () => {}, install: async () => { s.installs += 1; } });
+  s.ask = async () => { s.listeners.alarm({ name: "pathbrain-lab" }); await s.settle(); };
+  return s;
+}
+
+test("an offered version is installed, and the extension reloads", async () => {
+  const s = offered();
+  await s.ask();
+  assert.equal(s.calls.at(-1).url, "http://pb.lan:8000/api/lab/extension/files");
+  assert.deepEqual([s.installs, s.env.reloads, s.store.update_status.state], [1, 1, "installed"]);
+});
+
+test("no update while a Run now goes on, or while a page of the extension is open", async () => {
+  const running = offered({ lab_run: { on: true, away: false, rounds: 0, pages: 0, message: "" } });
+  await running.ask();
+  const open = offered();
+  open.env.pages = [{}];
+  await open.ask();
+  assert.deepEqual([running.installs, running.env.reloads, open.installs, open.env.reloads], [0, 0, 0, 0]);
+});
+
+test("a failed update says why, doesn't reload, and isn't tried again at every ask", async () => {
+  const s = offered();
+  s.update.genuine = async () => { throw new Error("background.js isn't the published one, so it was refused."); };
+  await s.ask();
+  assert.match(s.store.update_status.message, /refused/);
+  s.update.genuine = async () => {};
+  await s.ask();
+  assert.deepEqual([s.installs, s.env.reloads], [0, 0]);
+});
+
+test("without access to its folder it asks its owner instead", async () => {
+  const s = offered();
+  s.update.access = async () => "ask";
+  s.env.json.report_due = true;
+  await s.ask();
+  assert.equal(s.store.update_status.state, "waiting");
+  assert.equal(s.installs, 0);
+  assert.ok(s.calls.some((c) => c.url.includes("/api/lab/ping") || c.url.endsWith("/api/lab/machine")), "it still does its other work");
 });

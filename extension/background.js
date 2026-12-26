@@ -3,11 +3,12 @@
  * the keeper of the content-script registration: the recorder runs only on allow-listed
  * hosts the user has granted.
  */
-importScripts("lib/record.js", "lib/upload.js", "lib/lab.js", "lib/machine.js");
+importScripts("lib/record.js", "lib/upload.js", "lib/lab.js", "lib/machine.js", "lib/update.js");
 const R = globalThis.PathBrainRecord;
 const U = globalThis.PathBrainUpload;
 const L = globalThis.PathBrainLab;
 const M = globalThis.PathBrainMachine;
+const V = globalThis.PathBrainUpdate;
 const SCRIPT_ID = "pathbrain-recorder";
 
 async function granted(sites) {
@@ -449,6 +450,81 @@ async function sendReport(origin, token, device) {
   }
 }
 
+// ── Updating itself (lib/update.js) ─────────────────────────────────────────────────────
+
+function setUpdateStatus(version, message, state) {
+  return chrome.storage.local.set({ update_status: { at: new Date().toISOString(), version, message, state } });
+}
+
+/**
+ * Install the version PathBrain ships and reload. Never while this computer measures or still has
+ * a round or records to send. ``asked``: its owner pressed the button, so an open settings page or an
+ * earlier failure doesn't hold it back. True when it is about to reload.
+ */
+async function updateSelf(origin, token, offered, asked) {
+  const { lab_pending, lab_run, update_status: last } = await chrome.storage.local.get({ lab_pending: null, lab_run: NOT_RUNNING, update_status: null });
+  if (labBusy || uploading || lab_pending || lab_run.on) {
+    if (asked) await setUpdateStatus(offered, "This computer is testing. Try again when it is done.", "failed");
+    return false;
+  }
+  const access = await V.access();
+  if (access !== "on") {
+    if (!last || last.version !== offered || last.state !== "waiting") {
+      await setUpdateStatus(offered, access === "ask" ? "The browser wants you to allow it again."
+        : "Turn on automatic updates to install it.", "waiting");
+    }
+    return false;
+  }
+  if (!asked) {
+    if (last && last.version === offered && last.state === "failed" && Date.now() - Date.parse(last.at) < V.RETRY_MS) return false;
+    // Reloading would close a settings page someone is typing in.
+    if ((await self.clients.matchAll({ type: "window", includeUncontrolled: true })).length) return false;
+  }
+  labBusy = true; // no round may start on half an update
+  let version = offered;
+  try {
+    const res = await fetch(origin + V.FILES_PATH, Object.assign(L.authInit(token, "GET"), { signal: AbortSignal.timeout(U.UPLOAD_TIMEOUT_MS) }));
+    if (res.status === 409) throw new Error("PathBrain is running a test or about to. Try again when it is done.");
+    if (!res.ok) throw new Error(`PathBrain answered ${res.status}.`);
+    const pkg = await res.json();
+    version = pkg.version;
+    const mine = chrome.runtime.getManifest();
+    if (asked && pkg.version === mine.version) { await setUpdateStatus(version, `Version ${version} is the newest.`, "ok"); return false; }
+    const problem = V.problem(pkg, mine);
+    if (problem) throw new Error(problem);
+    await V.genuine(pkg, (url) => fetch(url, { credentials: "omit", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(U.UPLOAD_TIMEOUT_MS) }));
+    await V.install(await V.folder(), pkg);
+    await setUpdateStatus(version, "Installed; reloading.", "installed");
+    chrome.runtime.reload();
+    return true;
+  } catch (e) {
+    await setUpdateStatus(version, `Not updated: ${e.message}`, "failed");
+    return false;
+  } finally {
+    labBusy = false;
+  }
+}
+
+async function updateNow() {
+  const { upload } = await chrome.storage.local.get({ upload: null });
+  if (!U.configured(upload)) { await setUpdateStatus(null, "Set the PathBrain address and token first.", "failed"); return; }
+  await updateSelf(U.normalizeServer(upload.server), upload.token, null, true);
+}
+
+/** After a reload: say how the update went, and bring back the settings page a setup step closed. */
+async function afterReload() {
+  const { update_status: last, update_setup } = await chrome.storage.local.get({ update_status: null, update_setup: false });
+  if (last && last.state === "installed") {
+    const now = chrome.runtime.getManifest().version;
+    await (now === last.version ? setUpdateStatus(now, `Updated to ${now}.`, "ok")
+      : setUpdateStatus(last.version, `Not updated: the browser still runs ${now}.`, "failed"));
+  }
+  if (last && last.version && (last.state === "waiting" || last.state === "failed") && !V.newer(last.version, chrome.runtime.getManifest().version)) {
+    await chrome.storage.local.remove("update_status"); // installed by hand since
+  }
+  if (update_setup) { await chrome.storage.local.set({ update_setup: false }); await chrome.tabs.create({ url: "options.html#updates" }); }
+}
+
 let labAsking = false;
 let labNext = null;
 
@@ -476,7 +552,7 @@ async function askAndMeasure() {
   await closeLabWindow();
   await sendRound(origin, upload.token);
   const idle = running ? "run_now" : await chrome.idle.queryState(L.IDLE_SECONDS);
-  const info = { device: lab && lab.device, idle };
+  const info = { device: lab && lab.device, idle, updates: await V.access() };
   let window;
   try {
     const res = await askForWindow(origin, upload.token, info);
@@ -487,6 +563,7 @@ async function askAndMeasure() {
     await setLabStatus("Couldn't reach PathBrain to ask for a test window.");
     return;
   }
+  if (window.extension_update && await updateSelf(origin, upload.token, window.extension_update, false)) return;
   if (window.report_due && !labBusy) { await sendReport(origin, upload.token, info.device); return; }
   if (labBusy || !L.shouldRun({ labEnabled: true, idleState: idle, window, lastWindowId: lab_last_window })) return;
   labBusy = true;
@@ -537,10 +614,12 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   else if (msg.type === "pb-run-now") startRunNow();
   else if (msg.type === "pb-run-stop") endRunNow("Stopped.", true);
   else if (msg.type === "pb-force-stop") stopForced(true);
+  else if (msg.type === "pb-update-now") updateNow();
 });
 // Every time the worker starts (install, browser start, any event), so a timer can't be missing.
 ensureAlarm();
 ensureLabAlarm();
+afterReload();
 // First install: start from the default list. An update or reload keeps the user's edits
 // (including an emptied list), because the key then already exists.
 chrome.runtime.onInstalled.addListener(async () => {
