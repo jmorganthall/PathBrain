@@ -74,7 +74,7 @@ def test_the_loads_shown_are_the_loads_judged(client):
     _loads("fp-same", [9000], hidden=True)
     with session_scope() as s:
         readings = [r for r in lab.window_readings(s, {"fp-same"}) if r.sites]
-    assert [r.sites["wikipedia.org"]["largest_paint"] for r in readings] == [500]
+    assert [m["largest_paint"] for r in readings for m in r.sites.values()] == [500]
     assert [x["value"] for x in _row(client, "fp-same")["loads"]] == [400, 600]
 
 
