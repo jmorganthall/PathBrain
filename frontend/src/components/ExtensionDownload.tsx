@@ -3,10 +3,24 @@ import { useState } from "react";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Collapse from "@mui/material/Collapse";
+import IconButton from "@mui/material/IconButton";
 import Stack from "@mui/material/Stack";
+import Tooltip from "@mui/material/Tooltip";
 import DownloadIcon from "@mui/icons-material/Download";
 
 import { api } from "../api/client";
+
+/** The same download as an icon, for a page's top right corner. */
+export function ExtensionDownloadIcon({ version }: { version: string }) {
+  const label = `Download the browser extension, version ${version}`;
+  return (
+    <Tooltip title={label}>
+      <IconButton href={api.labExtensionUrl()} download aria-label={label} color="primary" size="large">
+        <DownloadIcon />
+      </IconButton>
+    </Tooltip>
+  );
+}
 
 export default function ExtensionDownload() {
   const [steps, setSteps] = useState(false);

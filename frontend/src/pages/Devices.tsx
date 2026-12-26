@@ -22,7 +22,7 @@ import StorageIcon from "@mui/icons-material/Storage";
 import { api } from "../api/client";
 import type { DevicesView, ForcedTest, PcLink, TestDevice, TestPlan } from "../api/types";
 import ForceTestDialog from "../components/ForceTestDialog";
-import ExtensionDownload from "../components/ExtensionDownload";
+import ExtensionDownload, { ExtensionDownloadIcon } from "../components/ExtensionDownload";
 import LabArrivalsCard from "../components/LabArrivalsCard";
 import Loading from "../components/Loading";
 import PageHeader, { SectionLabel } from "../components/PageHeader";
@@ -308,6 +308,8 @@ export default function Devices() {
       <PageHeader
         title="Devices"
         icon={<DevicesIcon />}
+        actions={view?.extension_version && <ExtensionDownloadIcon version={view.extension_version} />}
+        actionsStayRight
         lead="The machines that can run tests, and what each is doing now."
         more="PCs connect to PathBrain through the browser extension and check in every 30 seconds. PathBrain doesn't search your network for them. In each test the NAS measures first, then one PC measures the same settings. PathBrain uses the highest-ranked PC that is free, and lets a PC finish a back-to-back pair before it switches. The score combines processor speed, cores, memory and the connection to PathBrain; once every PC has enough page loads, how steady they are counts too. A PC marked as Wi-Fi is used only when no other is free, and wired results are never compared with Wi-Fi ones."
       />
