@@ -5,8 +5,6 @@ import { useSearchParams } from "react-router-dom";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Card from "@mui/material/Card";
-import CardContent from "@mui/material/CardContent";
 import Dialog from "@mui/material/Dialog";
 import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
@@ -28,18 +26,29 @@ async function installed(): Promise<boolean> {
   }
 }
 
-interface Props {
-  sites: string[];
-  devices: TestDevice[];
-  testingOn: boolean;
-  onTurnOn: () => void;
+/** Says that a browser was just connected, at the top of the page it comes back to. */
+export function JustConnected({ testingOn, onTurnOn }: { testingOn: boolean; onTurnOn: () => void }) {
+  const [params, setParams] = useSearchParams();
+  const done = params.get("connected");
+  if (!done) return null;
+  return (
+    <Alert severity="success" sx={{ mb: 2 }} onClose={() => setParams({}, { replace: true })}>
+      {done} is connected.{" "}
+      {testingOn ? "It tests when nobody has used it for 5 minutes, or at once with Force test now." : (
+        <>
+          PathBrain isn&apos;t set to use PCs in its tests yet.{" "}
+          <Button size="small" color="inherit" variant="outlined" onClick={onTurnOn}>Use PCs in tests</Button>
+        </>
+      )}
+    </Alert>
+  );
 }
 
-export default function ConnectBrowser({ sites, devices, testingOn, onTurnOn }: Props) {
+/** The last row of the device list: add the computer you are on. */
+export default function ConnectBrowser({ sites, devices }: { sites: string[]; devices: TestDevice[] }) {
   const [params, setParams] = useSearchParams();
   const [steps, setSteps] = useState(false);
   const wanted = params.get("connect") !== null;
-  const done = params.get("connected");
 
   const connect = useCallback(async () => {
     if (await installed()) {
@@ -59,25 +68,12 @@ export default function ConnectBrowser({ sites, devices, testingOn, onTurnOn }: 
   const pcs = devices.filter((d) => d.kind === "pc");
   return (
     <>
-      {done && (
-        <Alert severity="success" sx={{ mb: 2 }} onClose={() => setParams({}, { replace: true })}>
-          {done} is connected.{" "}
-          {testingOn ? "It tests when nobody has used it for 5 minutes, or at once with Force test now." : (
-            <>
-              PathBrain isn&apos;t set to use PCs in its tests yet.{" "}
-              <Button size="small" color="inherit" variant="outlined" onClick={onTurnOn}>Use PCs in tests</Button>
-            </>
-          )}
-        </Alert>
-      )}
-      <Card sx={{ mb: 2 }}>
-        <CardContent sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 1.5 }}>
-          <Typography variant="body2">
-            {pcs.length ? "Add the computer you're on, or connect it again." : "No PC is connected yet. Start with the computer you're on."}
-          </Typography>
-          <Button variant={pcs.length ? "outlined" : "contained"} onClick={() => void connect()}>Connect this browser</Button>
-        </CardContent>
-      </Card>
+      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 1.5, borderTop: 1, borderColor: "divider", px: { xs: 2, sm: 3 }, py: 2 }}>
+        <Typography variant="body2">
+          {pcs.length ? "On a computer that isn't listed?" : "No PC is connected yet. Start with the computer you're on."}
+        </Typography>
+        <Button size="small" variant={pcs.length ? "outlined" : "contained"} onClick={() => void connect()}>Connect this browser</Button>
+      </Box>
       <Dialog open={steps} onClose={() => setSteps(false)}>
         <DialogTitle>Add PathBrain to this browser</DialogTitle>
         <DialogContent>
