@@ -5026,9 +5026,20 @@ export interface LabStatus {
   extension_version: string | null;
 }
 
+/** What "Start a test" would do for one length, as things stand now. */
+export interface TestPlan {
+  minutes: number;
+  start: "session" | "quick" | "confirm" | "unavailable";
+  device: string | null;
+  loads: number | null; // null: not known yet
+  what: string;
+}
+
 /** The latest Force test now since PathBrain started. */
 export interface ForcedTest {
   device: string | null;
+  minutes: number | null; // null: one full round
+  round: number;
   state: "queued" | "starting" | "measuring" | "done" | "stopped" | "failed";
   message: string;
   asked_at: string;
@@ -5039,6 +5050,7 @@ export interface ForcedTest {
 /** A PC's latest finished forced test; never compared with idle results. */
 export interface ForcedResult {
   run_id: number;
+  title: string;
   at: string;
   note: string;
   sites: { site: string; loads: number; timings: { label: string; ms: number }[] }[];
@@ -5112,6 +5124,7 @@ export interface DevicesView {
   extension_version: string | null;
   forced: ForcedTest | null;
   forced_seconds: number;
+  plans: TestPlan[];
 }
 
 // ── The results table (GET /results-table) ──────────────────────────────────────────────

@@ -10,6 +10,11 @@ measures nothing, so the PC starts within seconds.
 ``RunStatus.FORCED``: no score, no ranking and no head-to-head reads it
 (`lab.why_not_counted`). The Devices page shows it on its own.
 
+**Short tests use it too** (`test_plans`). A PC joins an ordinary test only after 5 idle minutes,
+so a 1 or 5 minute test on a PC in use would end first. With ``minutes`` it repeats rounds until
+the PC has measured for about that long, counted from when the PC starts. One minute is a quick
+check: each round loads every site once.
+
 It goes through the job queue like every session, with one difference: a window must not open
 in front of somebody long after they asked, so one that could not start within
 ``MAX_WAIT_S`` is dropped instead (also after a restart).
@@ -17,6 +22,7 @@ in front of somebody long after they asked, so one that could not start within
 from __future__ import annotations
 
 import threading
+import time
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from statistics import median
@@ -27,7 +33,7 @@ from sqlalchemy.orm import Session
 from . import coordinator, desktop, job_queue
 from .config_store import get_config
 from .database import session_scope
-from .domain.devices import ForceAnswer, ForcedResult, ForcedSite, ForcedTest, PaintTiming
+from .domain.devices import ForceAnswer, ForcedResult, ForcedSite, ForcedTest, PaintTiming, ShortMinutes
 from .domain.lab import PAINTS, LabConfig
 from .logging_config import get_logger
 from .models import LabSample, Run, RunStatus
@@ -75,6 +81,20 @@ def about_seconds(cfg: LabConfig) -> int:
     return len(cfg.sites) * cfg.loads_per_site * PAGE_S
 
 
+def title(minutes: ShortMinutes | None) -> str:
+    return "Forced test" if minutes is None else "Quick check" if minutes == 1 else f"{minutes} minute test"
+
+
+def round_of(minutes: ShortMinutes | None, cfg: LabConfig) -> LabConfig:
+    """The lab's settings for one of its rounds."""
+    return cfg.model_copy(update={"loads_per_site": 1}) if minutes == 1 else cfg
+
+
+def another(minutes: ShortMinutes | None, elapsed_s: float, round_s: float) -> bool:
+    """Is there time for one more round? Yes while at least half of it still fits."""
+    return minutes is not None and elapsed_s + round_s / 2 <= minutes * 60
+
+
 def refusal(device: str | None, cfg: LabConfig) -> str | None:
     """Why this PC can't be forced, or None when it can."""
     if not cfg.enabled:
@@ -82,7 +102,7 @@ def refusal(device: str | None, cfg: LabConfig) -> str | None:
     seen = desktop.seen(device)
     if seen is None:
         return OFFLINE
-    if not seen.can_force:
+    if not seen.can_force and seen.idle not in desktop.FREE:
         return "Its extension is too old. Download the new one below and reload it on that PC."
     return None
 
@@ -110,7 +130,7 @@ def current() -> ForcedTest | None:
     return out
 
 
-def ask(device: str | None, cfg: LabConfig) -> ForceAnswer:
+def ask(device: str | None, cfg: LabConfig, minutes: ShortMinutes | None = None) -> ForceAnswer:
     """Start a forced test, or queue it. Pressing twice is one test."""
     global _test, _ticket_id, _stop
     why = refusal(device, cfg)
@@ -123,10 +143,10 @@ def ask(device: str | None, cfg: LabConfig) -> ForceAnswer:
         return ForceAnswer(test=now_on, queued=now_on.state == "queued")
     now = datetime.now(timezone.utc)
     with _lock:
-        _test = ForcedTest(device=device, state="queued", message="Waiting to start.", asked_at=now)
+        _test = ForcedTest(device=device, minutes=minutes, state="queued", message="Waiting to start.", asked_at=now)
         _ticket_id = _stop = None
-    sub = job_queue.submit("forced_test", f"Forced test on {device or 'the unnamed PC'}",
-                           spec={"device": device, "asked_at": now.isoformat()})
+    sub = job_queue.submit("forced_test", f"{title(minutes)} on {device or 'the unnamed PC'}",
+                           spec={"device": device, "asked_at": now.isoformat(), "minutes": minutes})
     if sub.ticket is not None:
         with _lock:
             _ticket_id = sub.ticket.id
@@ -137,7 +157,7 @@ def ask(device: str | None, cfg: LabConfig) -> ForceAnswer:
     return ForceAnswer(test=got, **sub.placement())
 
 
-def start(device: str | None, asked_at: str) -> None:
+def start(device: str | None, asked_at: str, minutes: ShortMinutes | None = None) -> None:
     """The job queue's starter."""
     global _test, _running, _stop
     asked = datetime.fromisoformat(asked_at)
@@ -148,16 +168,17 @@ def start(device: str | None, asked_at: str) -> None:
         why = f"PathBrain was busy for more than {MAX_WAIT_S // 60} minutes, so it was dropped."
     if why:
         with _lock:
-            _test = ForcedTest(device=device, state="failed", message=why, asked_at=asked)
+            _test = ForcedTest(device=device, minutes=minutes, state="failed", message=why, asked_at=asked)
         raise CannotForce(why)
     with _lock:
-        _test = ForcedTest(device=device, state="starting", message="Telling the PC to start.", asked_at=asked)
+        _test = ForcedTest(device=device, minutes=minutes, state="starting",
+                           message="Telling the PC to start.", asked_at=asked)
         _running, _stop = True, None
-    threading.Thread(target=_drive, args=(device, cfg), name="pathbrain-forced-test", daemon=True).start()
+    threading.Thread(target=_drive, args=(device, cfg, minutes), name="pathbrain-forced-test", daemon=True).start()
 
 
 def stop(reason: str) -> ForcedTest | None:
-    """End the test, or drop it from the queue. Nothing it measured is kept."""
+    """End the test, or drop it from the queue. The round it was in is dropped; earlier ones stay."""
     global _stop
     with _lock:
         ticket = _ticket_id
@@ -176,16 +197,31 @@ def _config(session: Session) -> LabConfig:
     return lab_config(get_config(session))
 
 
-def _drive(device: str | None, cfg: LabConfig) -> None:
+def _drive(device: str | None, cfg: LabConfig, minutes: ShortMinutes | None) -> None:
     global _running
     run_id: int | None = None
+    cfg = round_of(minutes, cfg)
+    done: list[int] = []
+    began = 0.0
     try:
         with coordinator.hold("forced-test", abort=lambda: _stop is not None):
-            run_id = _open_run(device)
-            seen = desktop.seen(device)
-            outcome = "not_started" if seen is None else desktop.give_turn(
-                run_id, cfg, forced=seen, stopped=lambda: _stop is not None, beat=coordinator.beat)
-            _close_run(run_id, outcome, cfg)
+            while True:
+                run_id = _open_run(device, minutes)
+                seen = desktop.seen(device)
+                outcome = "not_started" if seen is None else desktop.give_turn(
+                    run_id, cfg, forced=seen, stopped=lambda: _stop is not None, beat=coordinator.beat)
+                if not _close_run(run_id, outcome):
+                    break
+                done.append(run_id)
+                run_id = None
+                now, this_round = time.monotonic(), desktop.round_began() or 0.0
+                began = began or this_round
+                if _stop is not None or not another(minutes, now - began, now - this_round):
+                    _set("done", _note(done, cfg))
+                    break
+                with _lock:
+                    if _test is not None:
+                        _test.round += 1
     except coordinator.CoordinatorAborted:
         log.info("Forced test on %s stopped before it started", device)
     except Exception as exc:  # noqa: BLE001 — recorded, never crash the thread
@@ -195,13 +231,15 @@ def _drive(device: str | None, cfg: LabConfig) -> None:
             _finish(run_id, RunStatus.FAILED, error=why)
         _set("failed", why)
     finally:
+        if done:
+            _join(done, _note(done, cfg))
         _running = False
 
 
-def _open_run(device: str | None) -> int:
+def _open_run(device: str | None, minutes: ShortMinutes | None) -> int:
     settings = normalize(get_provider().discover())
     with session_scope() as session:
-        run = Run(label=f"Forced test · {device or 'unnamed PC'}", status=RunStatus.RUNNING, iterations=1,
+        run = Run(label=f"{title(minutes)} · {device or 'unnamed PC'}", status=RunStatus.RUNNING, iterations=1,
                   started_at=datetime.now(timezone.utc), settings=settings,
                   settings_fingerprint=fingerprint(settings))
         session.add(run)
@@ -209,36 +247,50 @@ def _open_run(device: str | None) -> int:
         return run.id
 
 
-def _close_run(run_id: int, outcome: str, cfg: LabConfig) -> None:
+def _close_run(run_id: int, outcome: str) -> bool:
+    """End one round. False when it failed or was stopped, and so was the test."""
     if outcome == "stopped":
         _finish(run_id, RunStatus.FAILED, error=f"Cancelled: {_stop}")
         _set("stopped", _stop or "Stopped.")
-        return
+        return False
     if outcome != "measured":
         _finish(run_id, RunStatus.FAILED, error=_ENDED[outcome])
         _set("failed", _ENDED[outcome])
-        return
+        return False
     after = fingerprint(normalize(get_provider().discover()))
     with session_scope() as session:
         before = session.get_one(Run, run_id).settings_fingerprint
-        kept = len(session.scalars(select(LabSample.id).where(LabSample.run_id == run_id)).all())
     if before != after:
         why = "The firewall settings changed during the test, so it was dropped."
         _finish(run_id, RunStatus.FAILED, error=why)
         _set("failed", why)
-        return
-    asked = len(cfg.sites) * cfg.loads_per_site
+        return False
+    _finish(run_id, RunStatus.FORCED)
+    return True
+
+
+def _note(run_ids: list[int], cfg: LabConfig) -> str:
+    with session_scope() as session:
+        kept = len(session.scalars(select(LabSample.id).where(LabSample.run_id.in_(run_ids))).all())
+    asked = len(cfg.sites) * cfg.loads_per_site * len(run_ids)
     note = f"{kept} of {asked} page loads were usable."
     if kept < asked:
         note += " The rest were hidden, interrupted, or on a site the extension can't time."
-    _finish(run_id, RunStatus.FORCED, note=note)
-    _set("done", note)
+    return note
 
 
-def _finish(run_id: int, status: RunStatus, *, error: str | None = None, note: str | None = None) -> None:
+def _join(run_ids: list[int], note: str) -> None:
+    """Mark a test's finished rounds as one, once none is running: the jobs list nests a running
+    run under a parent job, and this test has none."""
+    with session_scope() as session:
+        for run in session.scalars(select(Run).where(Run.id.in_(run_ids))):
+            run.job_group, run.notes = f"forced_test-{run_ids[0]}", note
+
+
+def _finish(run_id: int, status: RunStatus, *, error: str | None = None) -> None:
     with session_scope() as session:
         run = session.get_one(Run, run_id)
-        run.status, run.error, run.notes = status, error, note
+        run.status, run.error = status, error
         run.finished_at = datetime.now(timezone.utc)
 
 
@@ -252,7 +304,9 @@ def latest_result(session: Session, device: str | None, cfg: LabConfig) -> Force
         .order_by(Run.id.desc()).limit(1)).first()
     if run is None:
         return None
-    records = session.scalars(select(LabSample.record).where(LabSample.run_id == run.id)).all()
+    rounds = [run.id] if run.job_group is None else session.scalars(
+        select(Run.id).where(Run.job_group == run.job_group)).all()
+    records = session.scalars(select(LabSample.record).where(LabSample.run_id.in_(rounds))).all()
     by_site: dict[str, list] = defaultdict(list)
     for rec in records:
         by_site[_site_of(rec.host, cfg.sites)].append(rec)
@@ -264,4 +318,4 @@ def latest_result(session: Session, device: str | None, cfg: LabConfig) -> Force
             if got:
                 timings.append(PaintTiming(label=METRIC_WORDS[m], ms=round(median(got), 1)))
         sites.append(ForcedSite(site=site, loads=len(recs), timings=timings))
-    return ForcedResult(run_id=run.id, at=as_utc(run.finished_at), note=run.notes or "", sites=sites)
+    return ForcedResult(run_id=run.id, title=(run.label or "Forced test").split(" · ")[0], at=as_utc(run.finished_at), note=run.notes or "", sites=sites)

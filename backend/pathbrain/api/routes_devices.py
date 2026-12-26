@@ -22,10 +22,10 @@ def list_devices(session: Session = Depends(get_session)) -> DevicesView:
 
 @router.post("/devices/force", status_code=202, response_model=ForceAnswer)
 def force_test(ask: ForceAsk, session: Session = Depends(get_session)) -> ForceAnswer:
-    """Force test now: one round on this PC, even while someone is using it. The page asks the
-    person to confirm first. Never writes the firewall."""
+    """Force test now: one round on this PC, or a 1 or 5 minute test, even while someone is
+    using it. The page asks the person to confirm first. Never writes the firewall."""
     try:
-        return forced_test.ask(ask.device, lab.lab_config(get_config(session)))
+        return forced_test.ask(ask.device, lab.lab_config(get_config(session)), ask.minutes)
     except forced_test.CannotForce as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

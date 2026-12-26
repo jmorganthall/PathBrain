@@ -59,13 +59,15 @@ _scores: dict[str | None, float] = {}
 #: The round that still needs its other half from the same PC, or None.
 _half: LabRound | None = None
 _live: LiveRound | None = None
+#: When a PC last began a round (monotonic), or None since the start.
+_began: float | None = None
 
 
 def reset() -> None:
     """Forget everything (tests)."""
-    global _turn, _half, _live
+    global _turn, _half, _live, _began
     with _lock:
-        _turn = _half = _live = None
+        _turn = _half = _live = _began = None
         _checkins.clear()
         _rounds.clear()
         _scores.clear()
@@ -76,6 +78,7 @@ def check_in(*, device: str | None, idle: str | None, measuring: int | None,
              pages: int = 0, now: datetime | None = None) -> None:
     """Record one ask from the desktop. ``measuring`` names the run it is measuring for;
     ``page`` of ``pages`` is how far a forced round has got."""
+    global _began
     now = now or datetime.now(timezone.utc)
     if clock is not None and clock.tzinfo is None:
         clock = clock.replace(tzinfo=timezone.utc)
@@ -85,6 +88,8 @@ def check_in(*, device: str | None, idle: str | None, measuring: int | None,
                                        clock_skew_s=skew, can_force=can_force)
         if (measuring is not None and _turn is not None and _turn.run_id == measuring
                 and _turn.device == device):
+            if not _turn.started:
+                _began = time.monotonic()
             _turn.started = True
             _turn.page, _turn.pages = page, pages
 
@@ -140,6 +145,11 @@ def load_arrived(run_id: int, device: str | None, records: list[LabRecord]) -> N
     with _lock:
         if _live is not None and _live.run_id == run_id and _live.device == device:
             _live.records.extend(records[:_live.expected - len(_live.records)])
+
+
+def round_began() -> float | None:
+    """When a PC last began a round, on the monotonic clock. None: not since the start."""
+    return _began
 
 
 def live() -> LiveRound | None:
@@ -207,7 +217,8 @@ def give_turn(run_id: int, cfg: LabConfig, *, forced: LabCheckIn | None = None,
         picked = forced or _pick(cfg.device, datetime.now(timezone.utc))
         if picked is None:
             return "not_ready"
-        _turn = LabTurn(run_id=run_id, device=picked.device, forced=forced is not None)
+        _turn = LabTurn(run_id=run_id, device=picked.device, forced=forced is not None,
+                        loads_per_site=cfg.loads_per_site)
         _live = LiveRound(run_id=run_id, device=picked.device, expected=len(cfg.sites) * cfg.loads_per_site)
     began = time.monotonic()
     started_at: float | None = None

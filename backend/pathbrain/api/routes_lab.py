@@ -114,7 +114,9 @@ def lab_samples(batch: LabBatch, session: Session = Depends(get_session)) -> Lab
     except lab.BatchRefused as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     cfg = lab.lab_config(get_config(session))
-    desktop.round_stored(batch.window_id, stored.stored, len(cfg.sites) * cfg.loads_per_site,
+    turn = desktop.turn()
+    each = turn.loads_per_site if turn is not None and turn.loads_per_site else cfg.loads_per_site
+    desktop.round_stored(batch.window_id, stored.stored, len(cfg.sites) * each,
                          batch.device)
     return stored
 
