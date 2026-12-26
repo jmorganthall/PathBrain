@@ -1,0 +1,53 @@
+// The warning before Force test now: what is about to happen on that PC, and that it's disruptive.
+import { useEffect, useState } from "react";
+import Alert from "@mui/material/Alert";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Dialog from "@mui/material/Dialog";
+import DialogActions from "@mui/material/DialogActions";
+import DialogContent from "@mui/material/DialogContent";
+import DialogTitle from "@mui/material/DialogTitle";
+import Typography from "@mui/material/Typography";
+
+import { api } from "../api/client";
+import type { QueueStatus } from "../api/types";
+
+export default function ForceTestDialog({ name, seconds, onCancel, onConfirm }: {
+  name: string;
+  /** About how long the test takes. */
+  seconds: number;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const [queue, setQueue] = useState<QueueStatus | null>(null);
+  useEffect(() => {
+    // Best effort: without it the test still queues, and the page says so.
+    api.jobQueue().then(setQueue).catch(() => undefined);
+  }, []);
+  const waits = queue && (queue.busy || queue.queue_depth > 0);
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  return (
+    <Dialog open onClose={onCancel} maxWidth="sm" fullWidth>
+      <DialogTitle>Interrupt {name} to test now?</DialogTitle>
+      <DialogContent>
+        <Typography variant="body2">This will disrupt anyone using {name}.</Typography>
+        <Box component="ul" sx={{ pl: 2.5, my: 1.5, typography: "body2", "& li": { mb: 0.5 } }}>
+          <li>A browser window opens in front of what they're doing and loads pages for about {minutes} {minutes === 1 ? "minute" : "minutes"}.</li>
+          <li>Using the PC during the test spoils the results. Pages that get covered, clicked or scrolled don't count.</li>
+          <li>Firewall settings don't change. It measures the ones in use now.</li>
+          <li>To stop it, press Stop here or close the window on {name}.</li>
+        </Box>
+        {waits && (
+          <Alert severity="warning">
+            PathBrain is busy{queue.blocked_by ? ` with ${queue.blocked_by}` : ""}. The window opens when that ends. If it
+            takes more than 10 minutes, the test is dropped.
+          </Alert>
+        )}
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onCancel}>Cancel</Button>
+        <Button variant="contained" color="warning" onClick={onConfirm}>Force test now</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}

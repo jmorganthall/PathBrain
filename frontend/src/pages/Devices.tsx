@@ -6,6 +6,7 @@ import Button from "@mui/material/Button";
 import Card from "@mui/material/Card";
 import CardContent from "@mui/material/CardContent";
 import Chip from "@mui/material/Chip";
+import LinearProgress from "@mui/material/LinearProgress";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import MenuItem from "@mui/material/MenuItem";
 import Snackbar from "@mui/material/Snackbar";
@@ -19,7 +20,8 @@ import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import StorageIcon from "@mui/icons-material/Storage";
 
 import { api } from "../api/client";
-import type { DevicesView, TestDevice } from "../api/types";
+import type { DevicesView, ForcedTest, TestDevice } from "../api/types";
+import ForceTestDialog from "../components/ForceTestDialog";
 import ExtensionDownload from "../components/ExtensionDownload";
 import Loading from "../components/Loading";
 import PageHeader, { SectionLabel } from "../components/PageHeader";
@@ -27,13 +29,15 @@ import { useQueuedAction } from "../hooks/useQueuedAction";
 import { fmtDateTime } from "../utils/format";
 
 const POLL_MS = 10_000;
+/** While a forced test runs, so its progress keeps up. */
+const FAST_POLL_MS = 1_500;
 const MINUTES = [15, 30, 60, 120];
 /** The select's value for "no PC chosen"; a device name can't be empty. */
 const ANY = "";
 
 const STATES: Record<TestDevice["state"], { label: string; color: "success" | "info" | "warning" | "default"; what: string }> = {
   measuring: { label: "Measuring", color: "info", what: "Running a test now." },
-  waiting: { label: "Waiting", color: "info", what: "Its part of the test is done; a PC is measuring." },
+  waiting: { label: "Waiting", color: "info", what: "Waiting while a PC measures." },
   idle: { label: "Online", color: "success", what: "Free to test." },
   ready: { label: "Ready", color: "success", what: "Online and free to test." },
   in_use: { label: "In use", color: "warning", what: "Online. It can test after 5 minutes with nobody using it." },
@@ -43,7 +47,66 @@ const STATES: Record<TestDevice["state"], { label: string; color: "success" | "i
 const nameOf = (d: TestDevice) => d.name ?? "Unnamed PC";
 const count = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
 
-function DeviceCard({ device, view }: { device: TestDevice; view: DevicesView }) {
+const forcing = (t: ForcedTest | null | undefined) => !!t && ["queued", "starting", "measuring"].includes(t.state);
+
+/** Force test now on one PC: the button, then its progress with Stop, then the result. */
+function ForceTest({ device, view, onForce, onStop }: DeviceCardProps) {
+  const test = view.forced?.device === device.name ? view.forced : null;
+  const result = device.last_forced;
+  if (test && forcing(test)) {
+    return (
+      <Box sx={{ mt: 1.5, maxWidth: 480 }} role="status">
+        <Typography variant="body2">
+          {test.state === "measuring" && test.pages ? `Forced test: page ${Math.max(1, test.page)} of ${test.pages}.` : `Forced test: ${test.message}`}
+        </Typography>
+        <Stack direction="row" spacing={2} alignItems="center">
+          <LinearProgress sx={{ flex: 1 }} variant={test.pages ? "determinate" : "indeterminate"}
+            value={test.pages ? (100 * Math.max(0, test.page - 1)) / test.pages : undefined} />
+          <Button size="small" color="error" variant="outlined" onClick={onStop}>Stop</Button>
+        </Stack>
+      </Box>
+    );
+  }
+  return (
+    <Box sx={{ mt: 1.5 }}>
+      <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
+        <Button size="small" variant="outlined" color="warning" disabled={!!device.cannot_force || forcing(view.forced)}
+          onClick={() => onForce(device)}>
+          Force test now
+        </Button>
+        {device.cannot_force && <Typography variant="body2" color="text.secondary">{device.cannot_force}</Typography>}
+      </Stack>
+      {test && (test.state === "failed" || test.state === "stopped") && (
+        <Alert severity={test.state === "failed" ? "error" : "info"} sx={{ mt: 1 }}>Forced test: {test.message}</Alert>
+      )}
+      {result && (
+        <Box sx={{ mt: 1.5 }}>
+          <Typography variant="body2">Forced test, {fmtDateTime(result.at)}: {result.note}</Typography>
+          <Box component="ul" sx={{ m: 0, pl: 2.5, typography: "body2" }}>
+            {result.sites.map((s) => (
+              <li key={s.site}>
+                {s.site}: {s.timings.map((t) => `${t.label} ${Math.round(t.ms).toLocaleString()} ms`).join(", ") || "no paint recorded"}
+              </li>
+            ))}
+          </Box>
+          <Typography variant="caption" color="text.secondary">
+            Someone may have been using the PC, so this isn't used in rankings or head-to-heads.
+          </Typography>
+        </Box>
+      )}
+    </Box>
+  );
+}
+
+interface DeviceCardProps {
+  device: TestDevice;
+  view: DevicesView;
+  onForce: (device: TestDevice) => void;
+  onStop: () => void;
+}
+
+function DeviceCard(props: DeviceCardProps) {
+  const { device, view } = props;
   const state = STATES[device.state];
   const pc = device.kind === "pc";
   const passedOver = pc && view.chosen !== null && view.chosen !== device.name;
@@ -86,6 +149,7 @@ function DeviceCard({ device, view }: { device: TestDevice; view: DevicesView })
             Its clock is {Math.abs(device.clock_skew_s)} s off the server's, so some page loads may not count.
           </Alert>
         )}
+        {pc && <ForceTest {...props} />}
       </CardContent>
     </Card>
   );
@@ -107,6 +171,7 @@ export default function Devices() {
   const [toast, setToast] = useState<string | null>(null);
   const [minutes, setMinutes] = useState(30);
   const [saving, setSaving] = useState(false);
+  const [asking, setAsking] = useState<TestDevice | null>(null);
   const queue = useQueuedAction(setToast);
 
   const refresh = useCallback(async () => {
@@ -118,11 +183,12 @@ export default function Devices() {
     }
   }, []);
 
+  const busy = forcing(view?.forced);
   useEffect(() => {
     void refresh();
-    const t = window.setInterval(() => void refresh(), POLL_MS);
+    const t = window.setInterval(() => void refresh(), busy ? FAST_POLL_MS : POLL_MS);
     return () => window.clearInterval(t);
-  }, [refresh]);
+  }, [refresh, busy]);
 
   const save = async (lab: { enabled?: boolean; device?: string | null }) => {
     setSaving(true);
@@ -138,6 +204,22 @@ export default function Devices() {
 
   const start = async () => {
     await queue.submit({ label: `Test current profile · ${minutes} min`, run: () => api.currentTestStart(minutes) });
+    await refresh();
+  };
+
+  const force = async (device: TestDevice) => {
+    setAsking(null);
+    // The warning already said whether something else is running, so there is no second confirm.
+    await queue.submit({ label: `Forced test on ${nameOf(device)}`, run: () => api.forceTest(device.name), alwaysQueue: true });
+    await refresh();
+  };
+
+  const stopForced = async () => {
+    try {
+      await api.forceTestStop();
+    } catch (e) {
+      setToast(e instanceof Error ? e.message : "Couldn't stop it");
+    }
     await refresh();
   };
 
@@ -182,7 +264,7 @@ export default function Devices() {
           </Card>
           <Stack spacing={2} sx={{ mb: 3 }}>
             {view.devices.map((d) => (
-              <DeviceCard key={`${d.kind}:${d.name ?? ""}`} device={d} view={view} />
+              <DeviceCard key={`${d.kind}:${d.name ?? ""}`} device={d} view={view} onForce={setAsking} onStop={() => void stopForced()} />
             ))}
           </Stack>
           <SectionLabel>Testing on PCs</SectionLabel>
@@ -228,6 +310,9 @@ export default function Devices() {
       )}
       <Snackbar open={!!toast} autoHideDuration={6000} onClose={() => setToast(null)} message={toast ?? ""} />
       {queue.dialog}
+      {asking && view && (
+        <ForceTestDialog name={nameOf(asking)} seconds={view.forced_seconds} onCancel={() => setAsking(null)} onConfirm={() => void force(asking)} />
+      )}
     </Box>
   );
 }

@@ -21,6 +21,7 @@
   // left, and how far apart the screen was drawing. Neither is part of the record.
   let hidden = obs.hiddenBeforePaint;
   let frameMs = null;
+  let touched = false; // someone typed, clicked or scrolled here
   // Read up front: a page that is going away is gone before an async read answers, and its
   // record with it. Until the list arrives nothing is sent.
   let sites = [];
@@ -48,6 +49,7 @@
     if (last) obs.lcp = last.renderTime || last.loadTime || last.startTime;
   });
   ["keydown", "pointerdown"].forEach((t) => addEventListener(t, () => { lcpFinal = true; }, { once: true, capture: true, passive: true }));
+  ["keydown", "pointerdown", "wheel"].forEach((t) => addEventListener(t, () => { touched = true; }, { once: true, capture: true, passive: true }));
   observe("layout-shift", (entries) => {
     for (const e of entries) obs.shifts.push({ value: e.value, startTime: e.startTime, hadRecentInput: e.hadRecentInput });
   });
@@ -92,7 +94,7 @@
     const record = R.buildRecord(payload, sites);
     if (!record) return;
     try {
-      chrome.runtime.sendMessage({ type: "pb-record", record, hidden: hidden || wasHidden(), frame_ms: frameMs });
+      chrome.runtime.sendMessage({ type: "pb-record", record, hidden: hidden || wasHidden(), touched, frame_ms: frameMs });
     } catch (_e) { /* extension reloaded: drop this one */ }
   }
 

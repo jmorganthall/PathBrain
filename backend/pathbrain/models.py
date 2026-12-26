@@ -43,6 +43,9 @@ class RunStatus(str, enum.Enum):
     RUNNING = "running"
     COMPLETE = "complete"
     FAILED = "failed"
+    #: A finished forced test (`forced_test`): a PC measured while someone may have been using
+    #: it. Its own status, so everything that reads COMPLETE runs leaves it out.
+    FORCED = "forced"
 
 
 class Run(Base):

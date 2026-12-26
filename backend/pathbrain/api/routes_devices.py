@@ -1,14 +1,14 @@
 """The Devices page (`pathbrain.devices`): every machine that can run tests."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from .. import devices, lab
+from .. import devices, forced_test, lab
 from ..config import get_settings
 from ..config_store import get_config
 from ..database import get_session
-from ..domain.devices import DevicesView
+from ..domain.devices import DevicesView, ForceAnswer, ForceAsk, ForcedTest
 
 router = APIRouter()
 
@@ -18,3 +18,19 @@ def list_devices(session: Session = Depends(get_session)) -> DevicesView:
     """The server and every PC that has connected or measured, with what each is doing now."""
     return devices.view(session, lab.lab_config(get_config(session)),
                         token_set=bool(get_settings().field_ingest_token.get_secret_value()))
+
+
+@router.post("/devices/force", status_code=202, response_model=ForceAnswer)
+def force_test(ask: ForceAsk, session: Session = Depends(get_session)) -> ForceAnswer:
+    """Force test now: one round on this PC, even while someone is using it. The page asks the
+    person to confirm first. Never writes the firewall."""
+    try:
+        return forced_test.ask(ask.device, lab.lab_config(get_config(session)))
+    except forced_test.CannotForce as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/devices/force/stop", response_model=ForcedTest | None)
+def stop_forced_test() -> ForcedTest | None:
+    """Stop the forced test, or take it out of the queue."""
+    return forced_test.stop("Stopped.")

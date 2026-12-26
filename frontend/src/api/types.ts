@@ -4996,6 +4996,24 @@ export interface LabStatus {
   extension_version: string | null;
 }
 
+/** The latest Force test now since PathBrain started. */
+export interface ForcedTest {
+  device: string | null;
+  state: "queued" | "starting" | "measuring" | "done" | "stopped" | "failed";
+  message: string;
+  asked_at: string;
+  page: number;
+  pages: number;
+}
+
+/** A PC's latest finished forced test; never compared with idle results. */
+export interface ForcedResult {
+  run_id: number;
+  at: string;
+  note: string;
+  sites: { site: string; loads: number; timings: { label: string; ms: number }[] }[];
+}
+
 /** One machine that can run tests: the server itself, or a PC with the extension. */
 export interface TestDevice {
   kind: "server" | "pc";
@@ -5008,6 +5026,8 @@ export interface TestDevice {
   pages: number | null;
   measures: string[];
   extension_version: string | null;
+  cannot_force: string | null;
+  last_forced: ForcedResult | null;
   clock_skew_s: number | null;
 }
 
@@ -5019,4 +5039,6 @@ export interface DevicesView {
   chosen: string | null;
   decides_crown: boolean;
   extension_version: string | null;
+  forced: ForcedTest | null;
+  forced_seconds: number;
 }
