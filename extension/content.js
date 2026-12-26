@@ -16,6 +16,10 @@
 
   const obs = { fcp: null, lcp: null, shifts: [], longTasks: [], hiddenBeforePaint: document.visibilityState === "hidden" };
   let sent = false;
+  // Read up front: a page that is going away is gone before an async read answers, and its
+  // record with it. Until the list arrives nothing is sent.
+  let sites = [];
+  chrome.storage.local.get({ sites: [] }, (got) => { sites = got.sites || []; });
 
   function observe(type, onEntries) {
     try {
@@ -56,13 +60,11 @@
       fcp: obs.fcp, lcp: obs.lcp, shifts: obs.shifts, longTasks: obs.longTasks,
       hiddenBeforePaint: obs.hiddenBeforePaint, recordedAt: Date.now(),
     };
-    chrome.storage.local.get({ sites: [] }, ({ sites }) => {
-      const record = R.buildRecord(payload, sites);
-      if (!record) return;
-      try {
-        chrome.runtime.sendMessage({ type: "pb-record", record });
-      } catch (_e) { /* extension reloaded: drop this one */ }
-    });
+    const record = R.buildRecord(payload, sites);
+    if (!record) return;
+    try {
+      chrome.runtime.sendMessage({ type: "pb-record", record });
+    } catch (_e) { /* extension reloaded: drop this one */ }
   }
 
   document.addEventListener("visibilitychange", () => {

@@ -17,7 +17,7 @@ SmoothnessMetric = Literal["layout_shift", "blocking_time", "long_task_time", "l
 
 class LabConfig(BaseModel):
     """The ``lab`` config section. ``sites`` must also be on the extension's site list on
-    the desktop; ``max_window_minutes`` keeps a wedged run from holding a window open."""
+    the desktop. A run past ``max_window_minutes`` opens no window."""
 
     enabled: bool = False
     sites: list[str] = Field(default_factory=lambda: [
@@ -79,6 +79,46 @@ class LabWindow(BaseModel):
     sites: list[str] = Field(default_factory=list)
     loads_per_site: int = 0
     reason: str = ""
+
+
+class LabCheckIn(BaseModel):
+    """The desktop's latest ask for a window (`pathbrain.desktop`)."""
+
+    at: datetime
+    device: Optional[str] = None
+    idle: Optional[str] = None  # chrome.idle: active, idle or locked. None: an old extension
+    version: Optional[str] = None
+    clock_skew_s: Optional[float] = None  # desktop clock minus the NAS's. None: not sent
+
+
+class LabTurn(BaseModel):
+    """The desktop's turn in one run (`desktop.give_turn`)."""
+
+    run_id: int
+    started: bool = False
+    done: bool = False
+
+
+class LabRound(BaseModel):
+    """The latest round the desktop posted."""
+
+    at: datetime
+    window_id: int
+    loads: int
+    expected: int
+    device: Optional[str] = None
+
+
+class LabStatus(BaseModel):
+    """What the test desktop is doing right now."""
+
+    state: Literal["no_token", "off", "never_seen", "gone", "in_use", "ready", "measuring"]
+    enabled: bool
+    check_in: Optional[LabCheckIn] = None  # None: nothing heard since PathBrain started
+    last_round: Optional[LabRound] = None  # None: no round since PathBrain started
+    clock_skewed: bool = False
+    #: Do lab results pick the crown (``lab.decides_crown``)? Auto-apply writes that profile.
+    decides_crown: bool = False
 
 
 class LabBatch(BaseModel):

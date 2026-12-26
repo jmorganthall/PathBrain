@@ -52,8 +52,8 @@
   <p id="upstate" class="note"></p>
   <h2>Lab mode (test machine)</h2>
   <p class="note">Turn this on only on the computer PathBrain should test from, ideally a wired
-    desktop, in a browser profile used for nothing else. Once a minute it asks PathBrain whether a
-    profile is live for testing. When one is and this computer has been idle for 5 minutes, it opens
+    desktop, in a browser profile used for nothing else. Every 30 seconds it asks PathBrain whether it
+    is this computer's turn to measure. When it is and this computer has been idle for 5 minutes, it opens
     a window, loads the lab sites, closes the window and sends the timings. It needs the upload
     address and token above, and the lab sites on the list above.</p>
   <form id="labform">
@@ -61,6 +61,7 @@
     <input type="text" id="device" placeholder="Device name, e.g. JM-HPDT" autocomplete="off" aria-label="Device name">
     <button class="primary" type="submit">Save</button>
   </form>
+  <p><button id="labcheck" type="button">Test it now</button></p>
   <p id="labstate" class="note"></p>
   <h2>Records</h2>
   <p id="count" class="note"></p>

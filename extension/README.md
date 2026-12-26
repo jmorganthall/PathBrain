@@ -94,13 +94,17 @@ kept: unpacked extensions only need the public half.
 
 ## Lab mode (PathBrain's test machine)
 
-Off by default; turn it on only in a Chrome profile on the computer PathBrain should test
-from, ideally a wired desktop, used for nothing else. Once a minute the service worker asks
-PathBrain `GET /api/lab/window` (same address and token as uploading). When PathBrain has a
-run in progress (one profile applied and checked) and this computer has had no keyboard or
+Off by default; turn it on only in an Edge or Chrome profile on the computer PathBrain should test
+from, ideally a wired desktop, used for nothing else. Every 30 seconds the service worker asks
+PathBrain `GET /api/lab/window` (same address and token as uploading); PathBrain's dashboard
+shows that check-in. In each run PathBrain finishes its own loads first, then gives this
+computer a turn with the same profile still applied. If this computer has had no keyboard or
 mouse input for 5 minutes, it opens an unfocused window, loads each lab site twice, closes the
-window and posts the records with the run's id to `POST /api/lab/samples`. Lab records never
-go into the field outbox. Setup steps and the occlusion flags Windows needs are in
+window and posts the records with the run's id to `POST /api/lab/samples`. A round
+PathBrain didn't answer for is kept and sent again. Lab records never go into the field outbox.
+**Test it now** on the options page loads up to five sites and shows their timings, without
+PathBrain. `start-lab-browser.cmd` starts the separate profile, in Edge
+(or Chrome: `start-lab-browser.cmd chrome`). Setup steps and the occlusion flags Windows needs are in
 `docs/plan-loaded-ab.md`.
 
 ## Checking it works

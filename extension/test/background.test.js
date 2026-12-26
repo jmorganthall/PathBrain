@@ -12,10 +12,13 @@ const vm = require("node:vm");
 const DIR = path.join(__dirname, "..");
 
 function sandbox({ status = 200, granted = true } = {}) {
+  const alarms = {};
+  const scripts = new Set();
   const store = {};
   const listeners = {};
   const on = (name) => ({ addListener: (fn) => { listeners[name] = fn; } });
   const calls = [];
+  const tick = () => new Promise((r) => setTimeout(r, 1));
   const get = async (q) => {
     if (typeof q === "string") return q in store ? { [q]: store[q] } : {};
     const out = {};
@@ -23,15 +26,19 @@ function sandbox({ status = 200, granted = true } = {}) {
     return out;
   };
   const chrome = {
-    runtime: { id: "me", onMessage: on("message"), onInstalled: on("installed"), onStartup: on("startup"), openOptionsPage() {} },
+    idle: { queryState: async () => "active" },
+    runtime: { id: "me", getManifest: () => ({ version: "0" }), onMessage: on("message"), onInstalled: on("installed"), onStartup: on("startup"), openOptionsPage() {} },
     storage: { local: { get, set: async (o) => Object.assign(store, JSON.parse(JSON.stringify(o))), remove: async () => {} }, onChanged: on("changed") },
     permissions: { contains: async () => granted, onAdded: on("padded"), onRemoved: on("premoved") },
-    scripting: { unregisterContentScripts: async () => {}, registerContentScripts: async () => {} },
-    alarms: { get: async () => null, create: () => {}, onAlarm: on("alarm") },
+    scripting: {
+      unregisterContentScripts: async ({ ids }) => { await tick(); for (const i of ids) if (!scripts.delete(i)) throw new Error("no such id"); },
+      registerContentScripts: async ([s]) => { await tick(); if (scripts.has(s.id)) throw new Error("Duplicate script ID"); scripts.add(s.id); },
+    },
+    alarms: { get: async (n) => alarms[n], create: (n, o) => { alarms[n] = o; }, onAlarm: on("alarm") },
     action: { onClicked: on("action") },
   };
   const ctx = {
-    chrome, URL, AbortController, setTimeout, clearTimeout, console: { log() { throw new Error("logged"); } },
+    chrome, URL, URLSearchParams, AbortController, AbortSignal, setTimeout, clearTimeout, console: { log() { throw new Error("logged"); } },
     fetch: async (url, init) => { calls.push({ url, init }); if (status === 0) throw new Error("down"); return { status }; },
   };
   ctx.globalThis = ctx;
@@ -40,7 +47,7 @@ function sandbox({ status = 200, granted = true } = {}) {
   vm.runInContext(fs.readFileSync(path.join(DIR, "background.js"), "utf8"), ctx);
   const send = (msg) => listeners.message(msg, { id: "me" });
   const settle = () => new Promise((r) => setTimeout(r, 30));
-  return { store, calls, send, settle, listeners };
+  return { store, calls, send, settle, listeners, alarms, scripts, answer: (code) => { status = code; } };
 }
 
 const rec = (host, i) => ({ v: 1, host, recorded_at: new Date(i * 1000).toISOString(), nav_type: "navigate",
@@ -97,4 +104,28 @@ test("nothing is sent without an address, a token and access to that address", a
     assert.equal(s.calls.length, 0);
     assert.equal(s.store.outbox.length, 1);
   }
+});
+
+test("installing sets both timers and the recorder, even with two syncs at once", async () => {
+  const s = sandbox();
+  s.listeners.installed();
+  s.listeners.changed({ sites: {} }, "local"); // the install's own write to the site list
+  await s.settle();
+  assert.deepEqual(Object.keys(s.alarms).sort(), ["pathbrain-lab", "pathbrain-upload"]);
+  assert.equal(s.alarms["pathbrain-lab"].periodInMinutes, 0.5);
+  assert.equal(s.scripts.size, 1);
+});
+
+test("a round PathBrain didn't answer for is kept, and sent on the next try", async () => {
+  const s = sandbox({ status: 0 });
+  s.store.lab = { enabled: true, device: "PC" };
+  s.store.upload = { server: "http://pb.lan:8000", token: "t" };
+  s.store.lab_pending = { window_id: 9, device: "PC", records: [rec("www.reddit.com", 1)] };
+  s.listeners.alarm({ name: "pathbrain-lab" });
+  await s.settle();
+  assert.equal(s.store.lab_pending.window_id, 9);
+  s.answer(200);
+  s.listeners.alarm({ name: "pathbrain-lab" });
+  await s.settle();
+  assert.equal(s.store.lab_pending, null);
 });

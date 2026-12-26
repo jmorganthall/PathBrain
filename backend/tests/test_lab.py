@@ -7,11 +7,11 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from pydantic import SecretStr
 
-from pathbrain import lab
+from pathbrain import desktop, lab
 from pathbrain.config import get_settings
 from pathbrain.config_store import save_config
 from pathbrain.database import session_scope
-from pathbrain.domain.lab import LabBatch
+from pathbrain.domain.lab import LabBatch, LabTurn
 from pathbrain.models import LabSample, Run, RunStatus
 
 TOKEN = "lab-test-token-3c1d"
@@ -26,6 +26,14 @@ def _no_running_runs():
     with session_scope() as s:
         s.query(Run).filter(Run.status == RunStatus.RUNNING).update({"status": RunStatus.FAILED})
         s.commit()
+    desktop.reset()
+    yield
+    desktop.reset()
+
+
+def _turn(run_id):
+    """It is the desktop's turn in this run."""
+    desktop._turn = LabTurn(run_id=run_id)
 
 
 @pytest.fixture()
@@ -68,6 +76,9 @@ def test_the_window_needs_the_token(client, token):
 def test_a_running_run_opens_a_window_with_its_profile(client, token):
     _lab_on(sites=["wikipedia.org"], loads_per_site=3)
     rid = _run(fp="fp-live")
+    waiting = client.get("/api/lab/window", headers=AUTH).json()
+    assert waiting["open"] is False and waiting["reason"] == "nas_measuring"
+    _turn(rid)
     body = client.get("/api/lab/window", headers=AUTH).json()
     assert body["open"] is True and body["window_id"] == rid and body["fingerprint"] == "fp-live"
     assert body["sites"] == ["wikipedia.org"] and body["loads_per_site"] == 3
@@ -76,11 +87,12 @@ def test_a_running_run_opens_a_window_with_its_profile(client, token):
 def test_a_stale_or_unread_run_opens_nothing():
     cfg = {"lab": {"enabled": True, "max_window_minutes": 30}}
     stale = _run(started=NOW - timedelta(hours=2))
+    _turn(stale)
     with session_scope() as s:
         assert lab.current_window(s, cfg, now=NOW).reason == "run_too_old"
         s.get(Run, stale).status = RunStatus.FAILED
         s.commit()
-    _run(fp=None)
+    _turn(_run(fp=None))
     with session_scope() as s:
         assert lab.current_window(s, cfg, now=NOW).reason == "profile_unknown"
 
