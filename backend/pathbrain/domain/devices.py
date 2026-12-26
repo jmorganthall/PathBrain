@@ -7,7 +7,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.types import JSON, TypeDecorator
 
-from .lab import SelfUpdate
+from .lab import PcLink, SelfUpdate
 
 #: What a connected PC is doing (`desktop.connected`).
 PcState = Literal["measuring", "ready", "in_use", "gone"]
@@ -52,6 +52,7 @@ class PcRank(BaseModel):
     of: int
     score: int  # 100 is a typical 8-core, 16 GB PC. Only the order means anything
     why: list[str]
+    looks: Optional[PcLink] = None  # how it seems to be connected, a guess. None means unclear
 
 
 class TestDevice(BaseModel):
@@ -74,12 +75,20 @@ class TestDevice(BaseModel):
     #: None: Force test now works on it. Otherwise why not, in words.
     cannot_force: Optional[str] = None
     last_forced: Optional[ForcedResult] = None  # None means it never finished a forced test
+    link: Optional[PcLink] = None  # as set by a person. None means the server, or not set
     rank: Optional[PcRank] = None  # None means the server, or it hasn't reported its specs yet
     clock_skew_s: Optional[float] = None  # set only when it is off by enough to lose page loads
 
 
 #: The lengths that measure on a PC at once instead of waiting for it to be idle.
 ShortMinutes = Literal[1, 5]
+
+
+class LinkChoice(BaseModel):
+    """How a person says a PC is connected."""
+
+    device: Optional[str] = Field(default=None, max_length=64)  # None: the unnamed PC
+    link: Optional[PcLink] = None  # None: not set
 
 
 class PaintTiming(BaseModel):

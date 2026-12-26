@@ -7,12 +7,12 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from pydantic import SecretStr
 
-from pathbrain import coordinator, desktop, pc_rank
+from pathbrain import coordinator, desktop, pc_links, pc_rank
 from pathbrain.config import get_settings
 from pathbrain.config_store import save_config
 from pathbrain.database import session_scope
 from pathbrain.domain.lab import LabConfig, LabTurn
-from pathbrain.models import LabSample, PcReport, Run, RunStatus
+from pathbrain.models import LabSample, PcLinkSetting, PcReport, Run, RunStatus
 
 AUTH = {"Authorization": "Bearer pc-rank-token"}
 GB = 1024 ** 3
@@ -27,6 +27,7 @@ def _fresh(monkeypatch):
         pc_rank.reset()
         with session_scope() as s:
             s.query(PcReport).delete()
+            s.query(PcLinkSetting).delete()
             s.query(LabSample).delete()
             save_config(s, {"lab": {"enabled": on, "device": None}})
     clean(True)
@@ -188,3 +189,62 @@ def test_loads_show_as_they_finish_and_a_stopped_round_stores_nothing(client):
     assert [(i, live) for i, live, _state in shown()] == [(seen[-1][0][0], False)], "the same load, once"
     with session_scope() as s:
         s.get_one(Run, rid).status = RunStatus.FAILED
+
+
+def _set(client, device, link):
+    assert client.put("/api/devices/link", json={"device": device, "link": link}).status_code == 204
+
+
+def test_a_pc_on_wifi_measures_only_when_no_other_is_free(client):
+    for d in ("BIG", "LAPTOP"):
+        _ask(client, d)
+    _report(client, "BIG", cores=24, gb=80)
+    _report(client, "LAPTOP")
+    _set(client, "BIG", "wifi")
+    assert _next() == "LAPTOP", "a slower PC that isn't on Wi-Fi comes first"
+    pcs = {d["name"]: d for d in client.get("/api/devices").json()["devices"]}
+    assert (pcs["BIG"]["rank"]["place"], pcs["BIG"]["link"], pcs["LAPTOP"]["link"]) == (2, "wifi", None)
+    desktop.reset()
+    pc_rank.reset()
+    _ask(client, "BIG")
+    assert _next() == "BIG", "better than no PC at all"
+    _ask(client, "LAPTOP")
+    assert _next() == "LAPTOP", "what was set survives a restart"
+    _set(client, "BIG", None)
+    assert _next() == "BIG", "set back to not set"
+
+
+def test_a_pair_is_not_finished_on_another_connection(client):
+    for d in ("BIG", "LAPTOP"):
+        _ask(client, d)
+    _report(client, "BIG", cores=24, gb=80)
+    _report(client, "LAPTOP")
+    _set(client, "LAPTOP", "wired")
+    _measured("LAPTOP", 1)
+    assert _next() == "LAPTOP"
+    _set(client, "LAPTOP", "wifi")
+    assert _next() == "BIG", "the laptop was unplugged, so its half pair is dropped"
+
+
+def test_the_connection_is_saved_with_each_load(client):
+    with session_scope() as s:
+        run = Run(label="link", status=RunStatus.FAILED, settings_fingerprint="fp")
+        s.add(run)
+        s.commit()
+        rid = run.id
+    rec = {"v": 1, "host": "wikipedia.org", "recorded_at": "2026-12-26T00:00:00Z", "fcp_ms": 100}
+    for link in (None, "wired", "wifi"):
+        _set(client, "A", link)
+        client.post("/api/lab/samples", headers=AUTH, json={"window_id": rid, "device": "A", "records": [rec]})
+    with session_scope() as s:
+        assert [x.link for x in s.query(LabSample).order_by(LabSample.id)] == [None, "wired", "wifi"]
+
+
+def test_the_connection_is_suggested_never_set(client):
+    _report(client, "STEADY", jumpy=0.5)
+    _report(client, "JUMPY", jumpy=12.0)
+    _report(client, "BETWEEN", jumpy=2.5)
+    pcs = {d.device: d.looks for d in pc_rank._ranks}
+    assert pcs == {"STEADY": "wired", "JUMPY": "wifi", "BETWEEN": None}
+    with session_scope() as s:
+        assert pc_links.current(s) == {}

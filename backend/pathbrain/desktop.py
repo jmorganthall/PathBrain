@@ -13,7 +13,7 @@ posted its round. No desktop, or one somebody is using, costs a run nothing.
 **More than one PC can connect**, each known by the device name set in its extension. A run's
 turn goes to exactly one of them (:func:`_pick`): two machines loading pages at once would
 share the line, and one median over both would describe neither. The best free PC gets it
-(`pc_rank`), and a PC that has measured half of a back-to-back pair keeps the next turn, since
+(`pc_rank`), one on Wi-Fi only when no other is free (`pc_links`), and a PC that has measured half of a back-to-back pair keeps the next turn, since
 two profiles measured on two machines can't be compared.
 
 In memory only: a restart forgets the desktops until their next check-in, seconds later. One
@@ -23,12 +23,13 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
 
 from . import extension_package
 from .domain.devices import PcState
-from .domain.lab import PAIR_GAP_MINUTES, LabCheckIn, LabConfig, LabRecord, LabRound, LabStatus, LabTurn, LiveRound, SelfUpdate
+from .domain.lab import (PAIR_GAP_MINUTES, LabCheckIn, LabConfig, LabRecord, LabRound, LabStatus, LabTurn,
+                         LiveRound, PcLink, SelfUpdate)
 from .logging_config import get_logger
 
 log = get_logger("desktop")
@@ -56,6 +57,8 @@ _rounds: dict[str | None, LabRound] = {}
 _turn: LabTurn | None = None
 #: Each PC's score (`pc_rank`); a PC that has not reported is absent.
 _scores: dict[str | None, float] = {}
+#: How each PC is connected (`pc_links`); one nobody has set is absent.
+_links: dict[str | None, PcLink] = {}
 #: The round that still needs its other half from the same PC, or None.
 _half: LabRound | None = None
 _live: LiveRound | None = None
@@ -71,6 +74,7 @@ def reset() -> None:
         _checkins.clear()
         _rounds.clear()
         _scores.clear()
+        _links.clear()
 
 
 def check_in(*, device: str | None, idle: str | None, measuring: int | None,
@@ -101,6 +105,18 @@ def set_scores(scores: dict[str | None, float]) -> None:
         _scores.update(scores)
 
 
+def set_links(links: Mapping[str | None, PcLink]) -> None:
+    """How the PCs are connected, whenever that changes."""
+    with _lock:
+        _links.clear()
+        _links.update(links)
+
+
+def _link(device: str | None) -> PcLink | None:
+    """How this PC is connected. None: nobody has set it."""
+    return _links[device] if device in _links else None
+
+
 def turn_run_id() -> int | None:
     """The run whose turn it is for the desktop to measure, or None."""
     with _lock:
@@ -125,14 +141,19 @@ def round_stored(run_id: int, loads: int, expected: int, device: str | None) -> 
     global _half, _live
     with _lock:
         done = LabRound(at=datetime.now(timezone.utc), window_id=run_id, loads=loads,
-                        expected=expected, device=device)
+                        expected=expected, device=device, link=_link(device))
         _rounds[device] = done
         if _turn is not None and _turn.run_id == run_id and _turn.device == device:
             _turn.done = True
             _live = None  # it is stored now
             if not _turn.forced:
                 owed = _owed(done.at)
-                _half = None if owed is not None and owed.device == device else done
+                _half = None if owed is not None and _same(owed) and owed.device == device else done
+
+
+def _same(half: LabRound) -> bool:
+    """Is that PC still connected as it was for this round? If not, its pair can't be completed."""
+    return _link(half.device) == half.link
 
 
 def _owed(now: datetime) -> LabRound | None:
@@ -174,7 +195,8 @@ def _pick(chosen: str | None, now: datetime) -> LabCheckIn | None:
     """The PC that gets the next turn, or None when none is free.
 
     One whose owner pressed Run now comes first. Otherwise only the ``chosen`` PC may measure,
-    or, with none chosen: the one that owes the second half of a pair, else the best score.
+    or, with none chosen: the one that owes the second half of a pair, else the best score,
+    with a PC on Wi-Fi only when nothing else is free.
     Among PCs about as good, or with no scores at all, the one that measured last goes on."""
     free = [c for c in _checkins.values() if _present(c, now) and c.idle in FREE]
     asked = [c for c in free if c.idle == "run_now"]
@@ -184,8 +206,9 @@ def _pick(chosen: str | None, now: datetime) -> LabCheckIn | None:
         return _rounds[c.device].at.timestamp() if c.device in _rounds else 0.0
 
     owed = _owed(now)
-    if owed is not None and any(c.device == owed.device for c in able):
+    if owed is not None and _same(owed) and any(c.device == owed.device for c in able):
         able = [c for c in able if c.device == owed.device]
+    able = [c for c in able if _link(c.device) != "wifi"] or able
     best = max((_scores[c.device] for c in able if c.device in _scores), default=None)
     if best is not None:
         able = [c for c in able if c.device in _scores and _scores[c.device] >= AS_GOOD * best]

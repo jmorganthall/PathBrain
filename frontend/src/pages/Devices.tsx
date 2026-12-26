@@ -20,7 +20,7 @@ import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import StorageIcon from "@mui/icons-material/Storage";
 
 import { api } from "../api/client";
-import type { DevicesView, ForcedTest, TestDevice, TestPlan } from "../api/types";
+import type { DevicesView, ForcedTest, PcLink, TestDevice, TestPlan } from "../api/types";
 import ForceTestDialog from "../components/ForceTestDialog";
 import ExtensionDownload from "../components/ExtensionDownload";
 import LabArrivalsCard from "../components/LabArrivalsCard";
@@ -108,6 +108,34 @@ function updateSteps(device: TestDevice): string {
   return "To update, unzip the new download over the old folder, then press Reload on the browser's extensions page. Don't remove the old one, or its settings are lost.";
 }
 
+const LINKS: Record<PcLink, string> = { wired: "Wired", wifi: "Wi-Fi" };
+/** The select's value for a PC nobody has set. */
+const NOT_SET = "none";
+
+/** Wired or Wi-Fi: set by hand, with a suggestion, since a browser can't tell an extension. */
+function Connection({ device, onLink }: DeviceCardProps) {
+  const looks = device.rank?.looks ?? null;
+  const differs = looks !== null && looks !== device.link;
+  return (
+    <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 1.5 }}>
+      <TextField select size="small" label="Connection" value={device.link ?? NOT_SET} sx={{ minWidth: 130 }}
+        onChange={(e) => onLink(device, e.target.value === NOT_SET ? null : (e.target.value as PcLink))}>
+        <MenuItem value={NOT_SET}>Not set</MenuItem>
+        <MenuItem value="wired">{LINKS.wired}</MenuItem>
+        <MenuItem value="wifi">{LINKS.wifi}</MenuItem>
+      </TextField>
+      {differs && (
+        <>
+          <Typography variant="body2" color="text.secondary">
+            {device.link ? `At its last check it looked like ${LINKS[looks]}.` : `Looks like ${LINKS[looks]}, going by how steady its connection is.`}
+          </Typography>
+          <Button size="small" onClick={() => onLink(device, looks)}>Set to {LINKS[looks]}</Button>
+        </>
+      )}
+    </Stack>
+  );
+}
+
 /** Its place in the ranking PathBrain picks from, and why. */
 function Rank({ device, view }: { device: TestDevice; view: DevicesView }) {
   if (!device.rank) {
@@ -133,6 +161,7 @@ interface DeviceCardProps {
   view: DevicesView;
   onForce: (device: TestDevice) => void;
   onStop: () => void;
+  onLink: (device: TestDevice, link: PcLink | null) => void;
 }
 
 function DeviceCard(props: DeviceCardProps) {
@@ -170,6 +199,7 @@ function DeviceCard(props: DeviceCardProps) {
           Measures {device.measures.join(", ")}.
         </Typography>
         {pc && <Rank device={device} view={view} />}
+        {pc && <Connection {...props} />}
         {pc && device.state === "gone" && (
           <Box sx={{ mt: 1, typography: "body2" }}>
             On that PC, check that:
@@ -258,6 +288,15 @@ export default function Devices() {
     await refresh();
   };
 
+  const setLink = async (device: string | null, link: PcLink | null) => {
+    try {
+      await api.setPcLink(device, link);
+    } catch (e) {
+      setToast(e instanceof Error ? e.message : "Couldn't save the connection");
+    }
+    await refresh();
+  };
+
   const stopForced = async () => {
     try {
       await api.forceTestStop();
@@ -277,7 +316,7 @@ export default function Devices() {
         title="Devices"
         icon={<DevicesIcon />}
         lead="The machines that can run tests, and what each is doing now."
-        more="PCs connect to PathBrain through the browser extension and check in every 30 seconds. PathBrain doesn't search your network for them. In each test the NAS measures first, then one PC measures the same settings. PathBrain uses the highest-ranked PC that is free, and lets a PC finish a back-to-back pair before it switches. The score combines processor speed, cores, memory and the connection to PathBrain; once every PC has enough page loads, how steady they are counts too."
+        more="PCs connect to PathBrain through the browser extension and check in every 30 seconds. PathBrain doesn't search your network for them. In each test the NAS measures first, then one PC measures the same settings. PathBrain uses the highest-ranked PC that is free, and lets a PC finish a back-to-back pair before it switches. The score combines processor speed, cores, memory and the connection to PathBrain; once every PC has enough page loads, how steady they are counts too. A PC marked as Wi-Fi is used only when no other is free, and wired results are never compared with Wi-Fi ones."
       />
       {error && (
         <Alert severity="error" sx={{ mb: 2 }}>
@@ -312,7 +351,7 @@ export default function Devices() {
           <LabArrivalsCard />
           <Stack spacing={2} sx={{ mb: 3 }}>
             {view.devices.map((d) => (
-              <DeviceCard key={`${d.kind}:${d.name ?? ""}`} device={d} view={view} onForce={(pc) => setAsking({ device: pc.name, minutes: null })} onStop={() => void stopForced()} />
+              <DeviceCard key={`${d.kind}:${d.name ?? ""}`} device={d} view={view} onForce={(pc) => setAsking({ device: pc.name, minutes: null })} onStop={() => void stopForced()} onLink={(pc, link) => void setLink(pc.name, link)} />
             ))}
           </Stack>
           <SectionLabel>Testing on PCs</SectionLabel>

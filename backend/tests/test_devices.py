@@ -133,9 +133,10 @@ def test_the_choice_is_saved_and_can_be_cleared(client):
 def test_two_machines_are_never_paired():
     now = datetime.now(timezone.utc)
 
-    def window(i, fp, device):
-        return WindowReading(window_id=i, fingerprint=fp, started_at=now + timedelta(minutes=i), device=device,
+    def window(i, fp, device, link=None):
+        return WindowReading(window_id=i, fingerprint=fp, started_at=now + timedelta(minutes=i), device=device, link=link,
                              sites={"s": {"first_paint": 1.0}})
 
     assert lab._pair_up([window(1, "a", "A"), window(2, "b", "B")], "a", "b") == []
     assert len(lab._pair_up([window(1, "a", "A"), window(2, "b", "A")], "a", "b")) == 1
+    assert lab._pair_up([window(1, "a", "A", "wired"), window(2, "b", "A", "wifi")], "a", "b") == [], "nor two connections"

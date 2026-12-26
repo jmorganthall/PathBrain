@@ -5095,7 +5095,10 @@ export interface PcRank {
   of: number;
   score: number;
   why: string[];
+  looks: PcLink | null; // how it seems to be connected, a guess
 }
+
+export type PcLink = "wired" | "wifi";
 
 export interface TestDevice {
   kind: "server" | "pc";
@@ -5112,6 +5115,7 @@ export interface TestDevice {
   updates: "on" | "ask" | "none" | null;
   cannot_force: string | null;
   last_forced: ForcedResult | null;
+  link: PcLink | null; // as set by a person; null: the server, or not set
   rank: PcRank | null; // null: the server, or it has not reported its specs yet
   clock_skew_s: number | null;
 }

@@ -84,7 +84,8 @@ def every_load(session: Session, metric: str, *, days: int = 7, condition: str |
         elif value is None:
             unmeasured[key] += 1
         else:
-            loads[key].append(LabLoad(run_id=run.id, at=rec.recorded_at, value=float(value)))
+            loads[key].append(LabLoad(run_id=run.id, at=rec.recorded_at, value=float(value),
+                                      device=sample.device, link=sample.link))
     keys = sorted({*loads, *unmeasured, *left_out})
     names = profile_names.names_for(session, {fp for _site, fp in keys}) if keys else {}
     return LabLoads(
