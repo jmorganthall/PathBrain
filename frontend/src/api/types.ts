@@ -4896,3 +4896,20 @@ export interface HostPressure {
   swap_growth_mb?: number | null;
   attribution?: "host" | "pathbrain" | "quiet" | null;
 }
+
+/** GET /lab/status — what the test desktop is doing right now. */
+export interface LabStatus {
+  state: "no_token" | "off" | "never_seen" | "gone" | "in_use" | "ready" | "measuring";
+  enabled: boolean;
+  check_in: {
+    at: string;
+    device: string | null;
+    idle: string | null;
+    version: string | null;
+    clock_skew_s: number | null;
+  } | null;
+  last_round: { at: string; window_id: number; loads: number; expected: number; device: string | null } | null;
+  clock_skewed: boolean;
+  decides_crown: boolean;
+  extension_version: string | null;
+}

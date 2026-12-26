@@ -6,13 +6,17 @@ with no token set they answer 404. The summary is an ordinary read, like the res
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
-from .. import lab
+from .. import desktop, extension_package, lab, run_now
+from ..config import get_settings
 from ..config_store import get_config
 from ..database import get_session
-from ..domain.lab import HeadToHead, LabBatch, LabStored, LabSummary, LabWindow, Matchups
+from ..domain.lab import (HeadToHead, LabBatch, LabRunNow, LabStatus, LabStored, LabSummary, LabWindow,
+                          Matchups)
 from .routes_field import _token_ok
 
 router = APIRouter()
@@ -23,18 +27,61 @@ SAMPLES_PATH = "/api/lab/samples"
 
 @router.api_route("/lab/window", methods=["GET"], dependencies=[Depends(_token_ok)],
                   response_model=LabWindow)
-def lab_window(session: Session = Depends(get_session)) -> LabWindow:
-    """Is a profile live for testing right now? Asked by the extension every minute."""
-    return lab.current_window(session, get_config(session))
+def lab_window(device: str | None = Query(default=None, max_length=64),
+               idle: str | None = Query(default=None, max_length=16),
+               version: str | None = Query(default=None, max_length=32),
+               clock: datetime | None = None, measuring: int | None = None,
+               session: Session = Depends(get_session)) -> LabWindow:
+    """Is it the desktop's turn to measure? Asked by the extension every 30 seconds, and once
+    more with ``measuring`` as it starts a round. Each ask is also its check-in."""
+    desktop.check_in(device=device, idle=idle, measuring=measuring, version=version, clock=clock)
+    window = lab.current_window(session, get_config(session))
+    if idle == "run_now":
+        run_now.asked()
+        window.run_now = run_now.phase()
+    return window
+
+
+@router.api_route("/lab/extension.zip", methods=["GET"])
+def lab_extension(request: Request) -> Response:
+    """The browser extension this build ships, with this PathBrain's address filled in."""
+    if extension_package.version() is None:
+        raise HTTPException(status_code=404, detail="This install doesn't include the extension.")
+    server = f"{request.url.scheme}://{request.url.netloc}"
+    return Response(extension_package.build(server), media_type="application/zip", headers={
+        "Content-Disposition": 'attachment; filename="pathbrain-extension.zip"', "Cache-Control": "no-store"})
+
+
+@router.post("/lab/run-now", dependencies=[Depends(_token_ok)], response_model=LabRunNow)
+def lab_run_now(session: Session = Depends(get_session)) -> LabRunNow:
+    """Start (or join) a head-to-head session for the desktop to measure, right away."""
+    return run_now.start(get_config(session))
+
+
+@router.post("/lab/run-now/stop", dependencies=[Depends(_token_ok)], response_model=LabRunNow)
+def lab_run_now_stop() -> LabRunNow:
+    """End the session Run now started; one it only joined goes on."""
+    return run_now.stop()
 
 
 @router.post("/lab/samples", dependencies=[Depends(_token_ok)], response_model=LabStored)
 def lab_samples(batch: LabBatch, session: Session = Depends(get_session)) -> LabStored:
     """Append one round of page loads for the window it measured."""
     try:
-        return lab.store_batch(session, batch)
+        stored = lab.store_batch(session, batch)
     except lab.BatchRefused as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    cfg = lab.lab_config(get_config(session))
+    desktop.round_stored(batch.window_id, stored.stored, len(cfg.sites) * cfg.loads_per_site,
+                         batch.device)
+    return stored
+
+
+@router.api_route("/lab/status", methods=["GET"], response_model=LabStatus)
+def lab_status(session: Session = Depends(get_session)) -> LabStatus:
+    """Is the test desktop connected, in use, ready or measuring?"""
+    return desktop.status(lab.lab_config(get_config(session)),
+                          token_set=bool(get_settings().field_ingest_token.get_secret_value()))
 
 
 @router.api_route("/lab/summary", methods=["GET"], response_model=LabSummary)

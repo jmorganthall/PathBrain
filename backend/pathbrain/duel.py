@@ -2921,7 +2921,7 @@ def contender_order(
     nominated = {n.fingerprint: n.reason for n in _open_nominations()}
     for c in out:
         reason = nominated[c["fingerprint"]] if c["fingerprint"] in nominated else None
-        if reason and c["tier"] > LIVE_THREAT_TIER:
+        if reason and c["tier"] >= LIVE_THREAT_TIER:
             c["tier"] = LIVE_THREAT_TIER
             c["why"] = f"nominated for the ring — {reason}"
             c["nominated"] = True
@@ -2938,6 +2938,9 @@ def contender_order(
     out.sort(
         key=lambda c: (
             c["tier"],
+            # Within a tier a nomination leads. Without this SQM off (a modest pooled ceiling)
+            # was nominated every night and seated on none: the thin profiles never run out.
+            0 if "nominated" in c else 1,
             # Within the fused tier: the profile the fit is LEAST able to tell from the #1
             # first (z = gap / SE ascending; the #1 itself, when challenging, leads).
             (c.get("fused_z") if c.get("fused_z") is not None else 1e9),

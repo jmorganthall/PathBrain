@@ -20,7 +20,9 @@ PathBrain switches settings and keeps the books. A wired desktop does the measur
    moved. `GET /api/lab/window` offers the run in progress as a test window
    (`lab.py`, off by default).
 2. **The desktop.** The field recorder extension in lab mode (`extension/lib/lab.js`) asks
-   every minute. When a window is open and the desktop has been idle 5 minutes, it opens a
+   every 30 seconds. PathBrain opens the window once the NAS has finished its own loads, and
+   holds the run until the desktop's round is in (`desktop.give_turn`), so the two never load
+   pages at once and a short run is never cut off. When a window is open and the desktop has been idle 5 minutes, it opens a
    window of its own, loads the lab sites twice each, and posts the timings
    (`POST /api/lab/samples`). Real pages, real Chrome, a fast machine, wired.
 3. **The load.** While a run measures, the NAS runs a fixed household mix
@@ -61,13 +63,23 @@ profile timeline.
 
 ## Desktop setup (JM-HPDT)
 
-1. A separate Chrome profile used only for testing, so its cache and extensions stay fixed.
-2. Start that profile with
+1. Copy `extension/` to the desktop, e.g. `C:\PathBrain\extension`.
+2. Double-click `start-lab-browser.cmd` in it. It starts Edge (`start-lab-browser.cmd chrome`
+   for Chrome) with its own profile (`%LOCALAPPDATA%\PathBrainLab`), apart from everyday
+   browsing, so cache and extensions stay fixed, and with
    `--disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows`.
-   Without them, Windows reports a covered or locked window as hidden, and a hidden page
-   never paints (those loads are dropped as `hidden_before_paint`).
-3. Load `extension/` unpacked there, keep the lab sites on its site list, set the PathBrain
-   address and token, turn on Lab mode and name the device.
+   Without those, the browser marks a covered window, and every window once the screen is
+   locked or the display is off, as hidden, and a hidden page never paints. The extension
+   drops any lab load that was hidden at any point, or that was drawn less often than every
+   50 ms: with the display off, Windows can leave the browser drawing on a slower timer.
+3. First time only: on the Extensions page (`edge://extensions`), turn on Developer mode, choose Load
+   unpacked and pick the folder. A script can't be relied on for this step. In the
+   extension's options set the PathBrain address and token, turn on Lab mode, name the
+   device, and press Test it now.
+   Then press Test while locked, lock the PC and leave it for 4 minutes. It loads the sites
+   just after the lock and again later, normally with the display off, without touching
+   PathBrain or the firewall. Both lines should show all pages timed, about 17 ms a frame at 60 Hz, and paint
+   times close to Test it now's.
 4. Keep the desktop awake overnight (sleep off; the display can turn off).
 
 ## Keep, freeze, cut

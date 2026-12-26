@@ -16,6 +16,14 @@
 
   const obs = { fcp: null, lcp: null, shifts: [], longTasks: [], hiddenBeforePaint: document.visibilityState === "hidden" };
   let sent = false;
+  // Lab rounds only (background.js drops what they flag): was the page hidden before it was
+  // left, and how far apart the screen was drawing. Neither is part of the record.
+  let hidden = obs.hiddenBeforePaint;
+  let frameMs = null;
+  // Read up front: a page that is going away is gone before an async read answers, and its
+  // record with it. Until the list arrives nothing is sent.
+  let sites = [];
+  chrome.storage.local.get({ sites: [] }, (got) => { sites = got.sites || []; });
 
   function observe(type, onEntries) {
     try {
@@ -45,6 +53,22 @@
     for (const e of entries) obs.longTasks.push({ duration: e.duration, startTime: e.startTime });
   });
 
+  /** Hidden at any time since navigation, including before this script ran. */
+  function wasHidden() {
+    return performance.getEntriesByType("visibility-state").some((e) => e.name === "hidden");
+  }
+
+  // Asked by the lab once the page has settled, so counting frames can't affect its timings.
+  chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+    if (!msg || msg.type !== "pb-frames") return undefined;
+    const at = [];
+    const done = () => { if (reply) { frameMs = R.frameInterval(at); reply(frameMs); reply = null; } };
+    const step = (t) => { at.push(t); if (at.length > 10) done(); else requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+    setTimeout(done, 1500);
+    return true; // answered later
+  });
+
   function send() {
     if (sent) return;
     sent = true;
@@ -56,17 +80,16 @@
       fcp: obs.fcp, lcp: obs.lcp, shifts: obs.shifts, longTasks: obs.longTasks,
       hiddenBeforePaint: obs.hiddenBeforePaint, recordedAt: Date.now(),
     };
-    chrome.storage.local.get({ sites: [] }, ({ sites }) => {
-      const record = R.buildRecord(payload, sites);
-      if (!record) return;
-      try {
-        chrome.runtime.sendMessage({ type: "pb-record", record });
-      } catch (_e) { /* extension reloaded: drop this one */ }
-    });
+    const record = R.buildRecord(payload, sites);
+    if (!record) return;
+    try {
+      chrome.runtime.sendMessage({ type: "pb-record", record, hidden: hidden || wasHidden(), frame_ms: frameMs });
+    } catch (_e) { /* extension reloaded: drop this one */ }
   }
 
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") {
+      if (!sent) hidden = true; // leaving the page sends first (pagehide), so this is a real hide
       if (obs.fcp === null) obs.hiddenBeforePaint = true;
       send();
     }
