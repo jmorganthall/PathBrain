@@ -45,9 +45,10 @@ class MetricNoise(BaseModel):
 
 
 class DroppedLoads(BaseModel):
-    """Every page load the lab planned, and where it went. ``planned`` is
-    ``counted`` + ``never_arrived`` + every other reason, except when the desktop sent more
-    loads than were planned."""
+    """Every page load planned in the turns the desktop measured, and where it went.
+    ``planned`` is ``counted`` + ``never_arrived`` + every other reason, except when the
+    desktop sent more loads than were planned. ``windows_with_no_loads`` are runs the desktop
+    sent nothing for (away, in use, or a round that failed); nothing is planned for those."""
 
     windows: int = 0
     windows_with_no_loads: int = 0
@@ -61,6 +62,7 @@ class DroppedLoads(BaseModel):
     profile_unknown: int = 0
     hidden_before_paint: int = 0
     unreadable_time: int = 0
+    another_reason: int = 0
     counted_without_a_paint: int = 0
     full_window_minutes: Optional[float] = None  # None means no window kept every load
     short_window_minutes: Optional[float] = None  # None means no measured window lost a load

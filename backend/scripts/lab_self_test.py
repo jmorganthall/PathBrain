@@ -53,12 +53,13 @@ def format_report(r) -> str:
                        f"unpaired {_v(m.unpaired_gap, m.unit)}")
     d = r.dropped
     out += ["", f"Desktop page loads: {d.counted} of {d.planned} planned loads counted, "
-                f"over {d.windows} turns"]
+                f"in the {d.windows - d.windows_with_no_loads} turns it measured"]
     for name in ("never_arrived", "after_run_ended", "before_run_started", "run_did_not_complete",
-                 "profile_unknown", "hidden_before_paint", "unreadable_time"):
+                 "profile_unknown", "hidden_before_paint", "unreadable_time",
+                 "another_reason"):
         out.append(f"  {name.replace('_', ' ')}: {getattr(d, name)}")
-    out.append(f"  turns with no loads at all: {d.windows_with_no_loads}; turns that lost some: "
-               f"{d.windows_short}")
+    out.append(f"  runs the desktop sent nothing for (away, in use, or a failed round): "
+               f"{d.windows_with_no_loads}; turns that lost some loads: {d.windows_short}")
     out.append(f"  typical turn that kept everything: {_v(d.full_window_minutes, 'min')}; "
                f"that lost some: {_v(d.short_window_minutes, 'min')}")
     return "\n".join(out)

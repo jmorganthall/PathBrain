@@ -170,10 +170,10 @@ def test_every_planned_load_is_accounted_for():
         s.commit()
         d = lab_selftest.dropped_loads(s, since=NOW - timedelta(days=2))
         counted = sum(r.loads for r in lab.summary(s, days=2, now=NOW).rows if r.fingerprint == "st-d")
-    assert (d.windows, d.planned) == (4, 16)
+    assert (d.windows, d.planned) == (4, 12)
     assert d.counted == counted == 5  # the same loads the lab itself counts
     assert (d.after_run_ended, d.hidden_before_paint, d.run_did_not_complete) == (1, 1, 4)
-    assert d.never_arrived == 5 and d.counted_without_a_paint == 1
+    assert d.never_arrived == 1 and d.counted_without_a_paint == 1
     assert d.counted + d.after_run_ended + d.hidden_before_paint + d.run_did_not_complete + d.never_arrived == d.planned
     assert (d.windows_with_no_loads, d.windows_short) == (1, 2)
     assert d.full_window_minutes == 5.0 and d.short_window_minutes == 2.5
@@ -194,6 +194,26 @@ def test_the_desktop_is_read_on_its_own():
     assert m["first_paint"].pairs == 24 and m["first_paint"].same_profile_gap_p95 == 8.0
     assert m["layout_shift"].status == "no_variation"  # never moved: no claim about its noise
     assert _by(r)["fcp"].typical is None
+
+
+def test_desktop_rounds_are_compared_site_by_site():
+    """A slow site missing from every other round must not read as a gap or a fast run."""
+    with session_scope() as s:
+        for i in range(24):
+            start = NOW - timedelta(days=1) + timedelta(minutes=5 * i)
+            rid = _run(s, "st-site", start, lab_on=True)
+            s.commit()
+            at = start + timedelta(minutes=1)
+            recs = [{**_rec(at, fcp=300 + i % 2), "host": "www.wikipedia.org"}]
+            if i % 2:
+                recs.append({**_rec(at, fcp=2000), "host": "www.reddit.com"})
+            lab.store_batch(s, LabBatch(window_id=rid, records=recs))
+            s.query(LabSample).filter_by(run_id=rid).update({"received_at": start})
+        s.commit()
+        m = _by(lab_selftest.report(s, days=5, now=NOW), "desktop")["first_paint"]
+        levels = [r.values["first_paint"] for r in lab_selftest._desktop_readings(s, 5, NOW)]
+    assert m.pairs == 23 and m.same_profile_gap_p95 == 1.0
+    assert max(levels) - min(levels) <= 1.0
 
 
 def test_the_report_is_readable_and_prints(client):
