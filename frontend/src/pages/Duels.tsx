@@ -61,6 +61,7 @@ import { Link as RouterLink } from "react-router-dom";
 import { api } from "../api/client";
 import { useQueuedAction } from "../hooks/useQueuedAction";
 import { Blurb, FoldCard, HelpTip } from "../components/Explain";
+import LabLoadsCard from "../components/LabLoadsCard";
 import PageHeader from "../components/PageHeader";
 import type { Theme } from "@mui/material/styles";
 import type {
@@ -3326,6 +3327,8 @@ export default function Duels() {
             </TableContainer>
         </FoldCard>
       )}
+
+      <LabLoadsCard />
 
       {/* ── The card: who fights whom, in order ──────────────────────────────────── */}
       <FoldCard

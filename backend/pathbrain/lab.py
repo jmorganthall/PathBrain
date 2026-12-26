@@ -36,6 +36,7 @@ from .domain.lab import (
     LabBatch,
     LabConfig,
     LabDecision,
+    LabRecord,
     LabStored,
     LabSummary,
     LabSummaryRow,
@@ -114,6 +115,22 @@ def _parse(ts: str) -> datetime | None:
         return None
 
 
+def why_not_counted(rec: LabRecord, run: Run, fingerprint: str | None) -> str | None:
+    """Why this page load is left out of every result, in words, or None when it counts. The
+    one rule every lab reading applies: the run completed under a known profile, the load was
+    recorded inside it, and the page was visible while it painted. Being slow is never a
+    reason: a slow load is a result."""
+    if run.status != RunStatus.COMPLETE or not fingerprint:
+        return "its test did not complete"
+    at = _parse(rec.recorded_at)
+    start, end = _as_utc(run.started_at), _as_utc(run.finished_at)
+    if at is None or start is None or end is None or not (start <= at <= end):
+        return "recorded outside its test"
+    if rec.hidden_before_paint:
+        return "the page was hidden while it drew"
+    return None
+
+
 def summary(session: Session, *, days: int = 7, now: datetime | None = None) -> LabSummary:
     """Median FCP and LCP per (profile, load condition) over the last ``days``.
 
@@ -130,11 +147,7 @@ def summary(session: Session, *, days: int = 7, now: datetime | None = None) -> 
     groups: dict[tuple[str, str | None], dict] = {}
     for sample, run, fp in rows:
         rec = sample.record
-        at = _parse(rec.recorded_at)
-        start, end = _as_utc(run.started_at), _as_utc(run.finished_at)
-        if not fp or at is None or start is None or end is None:
-            continue
-        if not (start <= at <= end) or rec.hidden_before_paint:
+        if why_not_counted(rec, run, fp):
             continue
         key = (fp, condition_of(run.background_load))
         g = groups.setdefault(key, {"runs": set(), "first": [], "largest": [], "loads": 0})
@@ -203,11 +216,7 @@ def window_readings(session: Session, fingerprints: set[str] | None, *, days: in
         if not fp or (fingerprints is not None and fp not in fingerprints):
             continue
         rec = sample.record
-        at = _parse(rec.recorded_at)
-        start, end = _as_utc(run.started_at), _as_utc(run.finished_at)
-        if at is None or start is None or end is None or not (start <= at <= end):
-            continue
-        if rec.hidden_before_paint:
+        if why_not_counted(rec, run, fp):
             continue
         runs[run.id] = (run, fp)
         for m, read in _FROM_RECORD.items():

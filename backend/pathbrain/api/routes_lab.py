@@ -11,11 +11,11 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
-from .. import desktop, extension_package, lab, run_now
+from .. import desktop, extension_package, lab, lab_loads, run_now
 from ..config import get_settings
 from ..config_store import get_config
 from ..database import get_session
-from ..domain.lab import (HeadToHead, LabBatch, LabRunNow, LabStatus, LabStored, LabSummary, LabWindow,
+from ..domain.lab import (HeadToHead, LabBatch, LabLoads, LabRunNow, LabStatus, LabStored, LabSummary, LabWindow,
                           Matchups)
 from .routes_field import _token_ok
 
@@ -88,6 +88,19 @@ def lab_status(session: Session = Depends(get_session)) -> LabStatus:
 def lab_summary(days: int = 7, session: Session = Depends(get_session)) -> LabSummary:
     """Median FCP and LCP per profile and load condition, from completed runs."""
     return lab.summary(session, days=max(1, min(days, 90)))
+
+
+@router.api_route("/lab/loads", methods=["GET"], response_model=LabLoads)
+def lab_every_load(metric: str = "largest_paint", days: int = 7, condition: str = "ordinary",
+                   fingerprint: list[str] | None = Query(default=None),
+                   session: Session = Depends(get_session)) -> LabLoads:
+    """Every stored page load per site and profile, with the median, range, middle half and
+    outliers, and what was left out and why. ``fingerprint`` (repeatable) limits the profiles."""
+    try:
+        return lab_loads.every_load(session, metric, days=max(1, min(days, 90)),
+                                    condition=_condition(condition), fingerprints=fingerprint)
+    except lab_loads.MetricRefused as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.api_route("/lab/head-to-head", methods=["GET"], response_model=HeadToHead)

@@ -188,6 +188,51 @@ class WindowReading(BaseModel):
     latency_under_load: Optional[float] = None  # None means no latency probe ran
 
 
+class LabLoad(BaseModel):
+    """One page load for one metric, as measured."""
+
+    run_id: int
+    at: datetime
+    value: float
+    outlier: bool = False  # far from this profile's other loads of the site; it still counts
+
+
+class LeftOut(BaseModel):
+    """Loads kept in the raw record but left out of every result, and why."""
+
+    reason: str
+    loads: int
+
+
+class SiteSpread(BaseModel):
+    """Every load of one site under one profile, for one metric. The summary numbers are None
+    when no load measured the metric; the quartiles also need `lab_loads.MIN_FOR_SPREAD`."""
+
+    site: str
+    fingerprint: str
+    name: str
+    loads: list[LabLoad] = Field(default_factory=list)  # oldest first
+    median: Optional[float] = None
+    fastest: Optional[float] = None
+    slowest: Optional[float] = None
+    quarter: Optional[float] = None  # a quarter of loads were at or under this
+    three_quarters: Optional[float] = None  # three quarters were at or under this
+    outliers: int = 0
+    unmeasured: int = 0  # counted loads where the page never produced this metric
+    left_out: list[LeftOut] = Field(default_factory=list)
+
+
+class LabLoads(BaseModel):
+    """Every stored load behind the lab's results, one metric at a time."""
+
+    days: int
+    metric: str
+    unit: Literal["ms", "score", "count"]
+    metrics: list[str]
+    condition: Optional[str] = None  # None means an ordinary (unloaded) link
+    rows: list[SiteSpread] = Field(default_factory=list)
+
+
 class MetricMatch(BaseModel):
     """One metric of one matchup, judged over its back-to-back pairs.
 
