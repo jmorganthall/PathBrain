@@ -32,10 +32,13 @@ from .background_load import condition_of
 from .domain.lab import (
     LAB_METRICS,
     PAINTS,
+    SLOW_PAINTS,
     HeadToHead,
     LabBatch,
     LabConfig,
     LabDecision,
+    LabRecord,
+    LabRule,
     LabStored,
     LabSummary,
     LabSummaryRow,
@@ -43,6 +46,7 @@ from .domain.lab import (
     Matchups,
     MetricMatch,
     PairResult,
+    SiteCall,
     WindowReading,
 )
 from .logging_config import get_logger
@@ -114,6 +118,22 @@ def _parse(ts: str) -> datetime | None:
         return None
 
 
+def why_not_counted(rec: LabRecord, run: Run, fingerprint: str | None) -> str | None:
+    """Why this page load is left out of every result, in words, or None when it counts. The
+    one rule every lab reading applies: the run completed under a known profile, the load was
+    recorded inside it, and the page was visible while it painted. Being slow is never a
+    reason: a slow load is a result."""
+    if run.status != RunStatus.COMPLETE or not fingerprint:
+        return "its test did not complete"
+    at = _parse(rec.recorded_at)
+    start, end = _as_utc(run.started_at), _as_utc(run.finished_at)
+    if at is None or start is None or end is None or not (start <= at <= end):
+        return "recorded outside its test"
+    if rec.hidden_before_paint:
+        return "the page was hidden while it drew"
+    return None
+
+
 def summary(session: Session, *, days: int = 7, now: datetime | None = None) -> LabSummary:
     """Median FCP and LCP per (profile, load condition) over the last ``days``.
 
@@ -130,11 +150,7 @@ def summary(session: Session, *, days: int = 7, now: datetime | None = None) -> 
     groups: dict[tuple[str, str | None], dict] = {}
     for sample, run, fp in rows:
         rec = sample.record
-        at = _parse(rec.recorded_at)
-        start, end = _as_utc(run.started_at), _as_utc(run.finished_at)
-        if not fp or at is None or start is None or end is None:
-            continue
-        if not (start <= at <= end) or rec.hidden_before_paint:
+        if why_not_counted(rec, run, fp):
             continue
         key = (fp, condition_of(run.background_load))
         g = groups.setdefault(key, {"runs": set(), "first": [], "largest": [], "loads": 0})
@@ -203,11 +219,7 @@ def window_readings(session: Session, fingerprints: set[str] | None, *, days: in
         if not fp or (fingerprints is not None and fp not in fingerprints):
             continue
         rec = sample.record
-        at = _parse(rec.recorded_at)
-        start, end = _as_utc(run.started_at), _as_utc(run.finished_at)
-        if at is None or start is None or end is None or not (start <= at <= end):
-            continue
-        if rec.hidden_before_paint:
+        if why_not_counted(rec, run, fp):
             continue
         runs[run.id] = (run, fp)
         for m, read in _FROM_RECORD.items():
@@ -222,6 +234,9 @@ def window_readings(session: Session, fingerprints: set[str] | None, *, days: in
             started_at=_as_utc(run.started_at),
             sites={site: {m: median(v) for m, v in by_metric.items()}
                    for site, by_metric in values[run_id].items()},
+            slowest={site: {slow: max(by_metric[m]) for m, slow in zip(PAINTS, SLOW_PAINTS)
+                            if m in by_metric and len(by_metric[m]) > 1}
+                     for site, by_metric in values[run_id].items()},
             latency_under_load=median(probe) if probe else None))
     return sorted(out, key=lambda w: w.started_at)
 
@@ -295,15 +310,20 @@ def _pair_up(readings: list[WindowReading], a: str, b: str) -> list[tuple[Window
 
 
 def _judge(pairs: list[tuple[WindowReading, WindowReading]], a: str, b: str, *, days: int,
-           condition: str | None, smoothness: str | None) -> HeadToHead:
+           condition: str | None, smoothness: str | None, rule: LabRule = "typical") -> HeadToHead:
     """Judge a against b, each metric on its own.
 
     In every pair, each site is compared only with itself; the pair's gap is the median over
     its sites, and the paired test runs over the pairs. The crown's questions are first
     paint, largest paint and smoothness, never blended. Whoever is clearly better on one and
     clearly worse on none wins. When the two paints split, the one clearly nearer both bests
-    wins; any other split is a trade-off with no winner."""
-    judged_on = [*PAINTS, *([smoothness] if smoothness else [])]
+    wins; any other split is a trade-off with no winner.
+
+    Under the "typical_and_slow" ``rule`` each paint's slowest load per site and round is one
+    more question, and nobody wins while clearly worse on any one site. The site check reuses
+    the limit of the whole-match questions: more sites can only refuse a win, never make one."""
+    slow_too = rule == "typical_and_slow"
+    judged_on = [*PAINTS, *(SLOW_PAINTS if slow_too else ()), *([smoothness] if smoothness else [])]
     pct: dict[str, list[float]] = defaultdict(list)
     raw: dict[str, list[float]] = defaultdict(list)
     by_site: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
@@ -312,9 +332,10 @@ def _judge(pairs: list[tuple[WindowReading, WindowReading]], a: str, b: str, *, 
     for wa, wb in pairs:
         shared = sorted(set(wa.sites) & set(wb.sites))
         found: dict[str, float] = {}
-        for m in _FROM_RECORD:
-            both = [(s, wa.sites[s][m], wb.sites[s][m]) for s in shared
-                    if m in wa.sites[s] and m in wb.sites[s]]
+        for m in (*_FROM_RECORD, *SLOW_PAINTS):
+            of_a, of_b = (wa.slowest, wb.slowest) if m in SLOW_PAINTS else (wa.sites, wb.sites)
+            both = [(s, of_a[s][m], of_b[s][m]) for s in shared
+                    if s in of_a and s in of_b and m in of_a[s] and m in of_b[s]]
             gap = _over_sites([_gap_pct(va, vb) for _s, va, vb in both])
             if gap is None:
                 continue
@@ -339,7 +360,10 @@ def _judge(pairs: list[tuple[WindowReading, WindowReading]], a: str, b: str, *, 
         gap_pct=round(median(pct[m]), 2) if pct[m] else None,
         gap=round(median(raw[m]), 3) if raw[m] else None,
         sites={s: round(median(v), 2) for s, v in sorted(by_site[m].items())},
-        call=_clear(pct[m], len(judged_on))) for m in LAB_METRICS]
+        call=_clear(pct[m], len(judged_on))) for m in (*LAB_METRICS, *SLOW_PAINTS)]
+    site_calls = [SiteCall(site=s, metric=m, better=call, gap_pct=round(median(gaps), 2))
+                  for m in judged_on for s, gaps in sorted(by_site[m].items())
+                  if (call := _clear(gaps, len(judged_on))) != "unclear"]
 
     calls = {m.metric: m.call for m in metrics if m.metric in judged_on}
     better = {call for call in calls.values() if call != "unclear"}
@@ -349,17 +373,19 @@ def _judge(pairs: list[tuple[WindowReading, WindowReading]], a: str, b: str, *, 
     elif better:
         outcome = "trade_off"
         nearest = _clear(distances, len(judged_on))
-        smooth = calls[smoothness] if smoothness else "unclear"
+        others = {call for m, call in calls.items() if m not in PAINTS}
         if nearest != "unclear" and calls["first_paint"] != calls["largest_paint"] \
                 and "unclear" not in (calls["first_paint"], calls["largest_paint"]) \
-                and smooth in ("unclear", nearest):
+                and others <= {"unclear", nearest}:
             outcome, winner = "won", nearest
     else:
         outcome = "unclear" if len(pairs) >= _enough_pairs(len(judged_on)) else "too_few_pairs"
+    if slow_too and winner and any(c.better != winner for c in site_calls):
+        outcome, winner = "trade_off", None
     return HeadToHead(
-        a=a, b=b, days=days, condition=condition, judged_on=judged_on, pairs=len(pairs), outcome=outcome,
+        a=a, b=b, days=days, condition=condition, rule=rule, judged_on=judged_on, pairs=len(pairs), outcome=outcome,
         winner=winner, paint_distance_pct=round(median(distances), 2) if distances else None,
-        metrics=metrics, results=results)
+        metrics=metrics, site_calls=site_calls, results=results)
 
 
 class SmoothnessRefused(ValueError):
@@ -380,27 +406,36 @@ def _smoothness(session: Session, asked: str | None) -> str | None:
     return asked
 
 
+def _rule(session: Session) -> LabRule:
+    from .config_store import get_config
+
+    return lab_config(get_config(session)).rule
+
+
 def head_to_head(session: Session, a: str, b: str, *, days: int = 7, condition: str | None = CROWN_CONDITION,
-                 smoothness: str | None = None, now: datetime | None = None) -> HeadToHead:
+                 smoothness: str | None = None, rule: LabRule | None = None,
+                 now: datetime | None = None) -> HeadToHead:
     """Profile a against profile b over their back-to-back windows under one load
     ``condition`` (None: an ordinary link), judged by `_judge`. Judged from raw on every
-    read, so another ``smoothness`` measure re-judges all past testing."""
+    read, so another ``smoothness`` measure or ``rule`` (None: the configured one) re-judges
+    all past testing."""
     readings = [r for r in window_readings(session, {a, b}, days=days, now=now) if r.condition == condition]
     return _judge(_pair_up(readings, a, b), a, b, days=days, condition=condition,
-                  smoothness=_smoothness(session, smoothness))
+                  smoothness=_smoothness(session, smoothness), rule=rule or _rule(session))
 
 
 def matchups(session: Session, *, days: int = 7, condition: str | None = CROWN_CONDITION,
-             now: datetime | None = None) -> Matchups:
+             rule: LabRule | None = None, now: datetime | None = None) -> Matchups:
     """Every two profiles that met back to back under ``condition``, each judged as in
     `head_to_head`."""
-    smoothness = _smoothness(session, None)
+    smoothness, rule = _smoothness(session, None), rule or _rule(session)
     readings = [r for r in window_readings(session, None, days=days, now=now) if r.condition == condition]
     out = Matchups(days=days, condition=condition)
     for a, b in combinations(sorted({r.fingerprint for r in readings}), 2):
         pairs = _pair_up(readings, a, b)
         if pairs:
-            out.matchups.append(_judge(pairs, a, b, days=days, condition=condition, smoothness=smoothness))
+            out.matchups.append(_judge(pairs, a, b, days=days, condition=condition, smoothness=smoothness,
+                                       rule=rule))
     return out
 
 
@@ -408,7 +443,8 @@ def matchups(session: Session, *, days: int = 7, condition: str | None = CROWN_C
 
 _WORDS = {"first_paint": "first paint", "largest_paint": "largest paint", "layout_shift": "layout shift",
           "blocking_time": "blocking time", "long_task_time": "long task time",
-          "long_task_count": "long tasks"}
+          "long_task_count": "long tasks", "first_paint_slowest": "slowest first paint",
+          "largest_paint_slowest": "slowest largest paint"}
 
 
 def describe(h: HeadToHead, fp: str) -> str:
@@ -424,6 +460,9 @@ def describe(h: HeadToHead, fp: str) -> str:
         size = f"{abs(gap):.0f}% {'better' if gap > 0 else 'worse'}" if gap else "even"
         parts.append(f"{_WORDS[m.metric]} {size} ({wins} of {m.pairs}"
                      f"{'' if m.call != 'unclear' else ', not settled'})")
+    if h.rule == "typical_and_slow":
+        worse = [c for c in h.site_calls if (c.better == "a") != (fp == h.a)]
+        parts += [f"clearly worse on {c.site} ({_WORDS[c.metric]} {abs(c.gap_pct):.0f}%)" for c in worse]
     return ", ".join(parts)
 
 
