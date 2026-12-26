@@ -26,8 +26,11 @@
   /** Run now: this long without input means its owner has stepped away. Input after that
    *  means they are back. */
   const AWAY_SECONDS = 60;
-  /** In Run now, ask this often instead of waiting for the next alarm. */
+  /** In Lab mode and in Run now, ask this often. The alarm covers a stopped worker. */
   const RUN_NOW_ASK_MS = 5000;
+  /** During a forced round, how often to tell PathBrain how far it is and hear a Stop. */
+  const FORCED_ASK_MS = 2000;
+  const FORCE_STOP_PATH = "/api/lab/force/stop";
   /** A page drawn less often than this (normal is about 17 ms at 60 Hz) isn't timed. */
   const MAX_FRAME_MS = 50;
   /** The lock test: how long to wait for the lock, and when its second pass starts, by which
@@ -62,11 +65,12 @@
   /**
    * Should this tick run a round? Only when the lab is on, PathBrain has a window open that
    * this computer hasn't measured yet, and the computer is idle or locked (never while
-   * someone is using it).
+   * someone is using it, unless they confirmed Force test now).
    */
   function shouldRun({ labEnabled, idleState, window, lastWindowId }) {
     if (!labEnabled || !window || window.open !== true) return false;
     if (!Number.isInteger(window.window_id) || window.window_id === lastWindowId) return false;
+    if (window.forced === true) return true; // Force test now: a person confirmed it in PathBrain
     return idleState === "idle" || idleState === "locked" || idleState === "run_now";
   }
 
@@ -87,12 +91,13 @@
   }
 
   /**
-   * Can this page load be trusted? Not if the page was hidden at any point, and not if the
-   * screen was barely drawing: with the display off, Windows can make the browser draw only
-   * every 100 ms, which would round every paint time up to the next step.
+   * Can this page load be trusted? Not if the page was hidden at any point, or someone typed,
+   * clicked or scrolled in it, and not if the screen was barely drawing: with the display off,
+   * Windows can make the browser draw only every 100 ms, which would round every paint time up
+   * to the next step.
    */
-  function usable({ record, hidden, frame_ms }) {
-    return !hidden && !record.hidden_before_paint && typeof frame_ms === "number" && frame_ms <= MAX_FRAME_MS;
+  function usable({ record, hidden, touched, frame_ms }) {
+    return !hidden && !touched && !record.hidden_before_paint && typeof frame_ms === "number" && frame_ms <= MAX_FRAME_MS;
   }
 
   /** One line on a test pass: ``got`` holds each page's message, usable or not. */
@@ -130,7 +135,7 @@
     return init;
   }
 
-  const api = { WINDOW_PATH, SAMPLES_PATH, ASK_EVERY_MIN, IDLE_SECONDS, PAGE_TIMEOUT_MS, SETTLE_MS, MAX_LOADS, RUN_NOW_PATH, AWAY_SECONDS, RUN_NOW_ASK_MS,
+  const api = { WINDOW_PATH, SAMPLES_PATH, ASK_EVERY_MIN, IDLE_SECONDS, PAGE_TIMEOUT_MS, SETTLE_MS, MAX_LOADS, RUN_NOW_PATH, AWAY_SECONDS, RUN_NOW_ASK_MS, FORCED_ASK_MS, FORCE_STOP_PATH,
     MAX_FRAME_MS, LOCK_WAIT_MS, LOCK_SECOND_PASS_MS, presence, usable, passSummary,
     windowUrl, samplesUrl, roundPlan, shouldRun, roundSettled, batchBody, authInit };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

@@ -36,10 +36,13 @@ function sandbox({ status = 200, granted = true } = {}) {
       registerContentScripts: async ([s]) => { await tick(); if (scripts.has(s.id)) throw new Error("Duplicate script ID"); scripts.add(s.id); },
     },
     alarms: { get: async (n) => alarms[n], create: (n, o) => { alarms[n] = o; }, onAlarm: on("alarm") },
+    tabs: { onRemoved: on("tabgone") },
     action: { setBadgeText: async ({ text }) => { env.badge = text; } },
   };
+  // The next ask, 5 s away, must not keep the test process alive.
+  const later = (fn, ms) => { const t = setTimeout(fn, ms); if (ms >= 5000) t.unref(); return t; };
   const ctx = {
-    chrome, URL, URLSearchParams, AbortController, AbortSignal, setTimeout, clearTimeout, console: { log() { throw new Error("logged"); } },
+    chrome, URL, URLSearchParams, AbortController, AbortSignal, setTimeout: later, clearTimeout, setInterval, clearInterval, console: { log() { throw new Error("logged"); } },
     fetch: async (url, init) => { calls.push({ url, init }); if (status === 0) throw new Error("down"); return { status, ok: status === 200, json: async () => env.json }; },
   };
   ctx.globalThis = ctx;
@@ -192,8 +195,9 @@ test("a refused Run now says why and leaves nothing running", async () => {
 function withPages(s, page) {
   const c = s.chrome;
   let at = null;
-  c.windows = { create: async () => ({ id: 1, tabs: [{ id: 5 }] }), remove: async () => {} };
+  c.windows = { create: async (o) => { s.env.opened = o; return { id: 1, tabs: [{ id: 5 }] }; }, remove: async () => { s.env.closed = true; } };
   c.tabs = {
+    onRemoved: c.tabs.onRemoved,
     onUpdated: { addListener: (fn) => { c.done = fn; }, removeListener() {} },
     sendMessage: async () => 17,
     update: async (_id, { url }) => {
@@ -241,3 +245,47 @@ test("the lock test counts nothing if the computer is never locked", async () =>
   await until(() => /wasn't locked/.test(JSON.stringify(s.store.lab_lock_test || {})));
   assert.match(s.store.lab_lock_test.lines[0], /nothing was tested/);
 });
+
+/** A PC in use, asked by PathBrain for a forced round. */
+function forced(page) {
+  const s = sandbox();
+  s.store.upload = { server: "http://pb.lan:8000", token: "t" };
+  s.store.lab = { enabled: true, device: "PC" };
+  s.env.idle = "active";
+  s.env.json = { open: true, window_id: 4, forced: true, sites: ["reddit.com", "wikipedia.org"], loads_per_site: 1 };
+  s.lab.FORCED_ASK_MS = 10;
+  withPages(s, page);
+  return s;
+}
+const posts = (s, end) => s.calls.filter((c) => c.url.endsWith(end) && c.init.method === "POST");
+
+test("a forced round runs while the PC is in use, in front, and leaves out a page someone touched", async () => {
+  const s = forced((host) => ({ record: rec(host, 1), hidden: false, touched: host === "reddit.com", frame_ms: 17 }));
+  s.listeners.alarm({ name: "pathbrain-lab" });
+  await until(() => posts(s, "/api/lab/samples").length);
+  assert.equal(s.env.opened.focused, true);
+  assert.deepEqual(JSON.parse(posts(s, "/api/lab/samples")[0].init.body).records.map((r) => r.host), ["wikipedia.org"]);
+  assert.ok(s.calls.some((c) => /can_force=true/.test(c.url)));
+  assert.ok(s.calls.some((c) => /measuring=4&page=[12]&pages=2/.test(c.url)), "says how far it is");
+  await s.settle();
+  assert.equal(s.store.lab_forced.on, false);
+  assert.equal(posts(s, "/force/stop").length, 0, "closing its own window is not a Stop");
+});
+
+for (const [how, act, told] of [
+  ["closing its window", (s) => s.listeners.tabgone(5), 1],
+  ["Stop in the popup", (s) => s.send({ type: "pb-force-stop" }), 1],
+  ["Stop in PathBrain", (s) => { s.env.json = { open: false }; }, 0]]) {
+  test(`${how} ends a forced round at once and sends nothing`, async () => {
+    const s = forced((host) => ({ record: rec(host, 1), hidden: false, touched: false, frame_ms: 17 }));
+    s.chrome.tabs.update = async () => {}; // a page that never finishes loading
+    s.listeners.alarm({ name: "pathbrain-lab" });
+    await until(() => s.store.lab_forced && s.store.lab_forced.page === 1);
+    act(s);
+    await until(() => s.store.lab_forced.on === false);
+    assert.equal(s.store.lab_forced.on, false);
+    assert.equal(s.env.closed, true);
+    assert.equal(posts(s, "/api/lab/samples").length, 0);
+    assert.equal(posts(s, "/force/stop").length, told);
+  });
+}

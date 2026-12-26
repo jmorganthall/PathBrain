@@ -126,6 +126,8 @@ class LabWindow(BaseModel):
     sites: list[str] = Field(default_factory=list)
     loads_per_site: int = 0
     reason: str = ""
+    #: A person pressed Force test now for this PC: measure at once, even while it is in use.
+    forced: bool = False
     #: Only for a desktop in Run now: is there still a session for it to measure?
     run_now: Optional[Literal["running", "queued", "ended"]] = None
 
@@ -138,6 +140,7 @@ class LabCheckIn(BaseModel):
     idle: Optional[str] = None  # chrome.idle: active, idle or locked; or run_now. None: an old extension
     version: Optional[str] = None
     clock_skew_s: Optional[float] = None  # desktop clock minus the NAS's. None: not sent
+    can_force: bool = False  # does its extension know forced tests (0.7.1 and later)?
 
 
 class LabRunNow(BaseModel):
@@ -157,6 +160,9 @@ class LabTurn(BaseModel):
 
     run_id: int
     device: Optional[str] = None  # None means the PC's extension was given no name
+    forced: bool = False
+    page: int = 0  # pages loaded so far, as a forced round reports them
+    pages: int = 0  # pages in the round. 0: not reported
     started: bool = False
     done: bool = False
     abandoned: bool = False

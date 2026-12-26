@@ -198,7 +198,9 @@ def register_engines() -> None:
     Manual runs are deliberately absent: a run has no module-level singleton (every run is
     its own row) and its "am I active?" question is answered by the coordinator itself.
     """
-    from . import baseline_test, blind_ab, challenger, current_test, duel, profile_test, refresh, sweep
+    from . import (
+        baseline_test, blind_ab, challenger, current_test, duel, forced_test, profile_test, refresh, sweep,
+    )
 
     register("sweep", sweep.active)
     register("race", challenger.active)
@@ -208,6 +210,7 @@ def register_engines() -> None:
     register("baseline_test", baseline_test.active)
     register("duel", duel.active)
     register("blind_ab", blind_ab.active)
+    register("forced_test", forced_test.active)
 
     # How each kind starts from its spec — the single definition, used for a job that starts
     # now and for one rebuilt from a row after a restart. Looked up at call time, so a test
@@ -231,6 +234,7 @@ def register_engines() -> None:
     register_starter(
         "blind_ab", lambda s: blind_ab.start(s["fingerprint_a"], s["fingerprint_b"], int(s["pairs"]))
     )
+    register_starter("forced_test", lambda s: forced_test.start(s["device"], s["asked_at"]))
     register_starter("current_test", lambda s: current_test.start(float(s["minutes"])))
     register_starter(
         "baseline_test",

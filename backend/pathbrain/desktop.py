@@ -60,17 +60,21 @@ def reset() -> None:
 
 
 def check_in(*, device: str | None, idle: str | None, measuring: int | None,
-             version: str | None, clock: datetime | None, now: datetime | None = None) -> None:
-    """Record one ask from the desktop. ``measuring`` names the run it is starting a round for."""
+             version: str | None, clock: datetime | None, can_force: bool = False, page: int = 0,
+             pages: int = 0, now: datetime | None = None) -> None:
+    """Record one ask from the desktop. ``measuring`` names the run it is measuring for;
+    ``page`` of ``pages`` is how far a forced round has got."""
     now = now or datetime.now(timezone.utc)
     if clock is not None and clock.tzinfo is None:
         clock = clock.replace(tzinfo=timezone.utc)
     skew = round((clock - now).total_seconds(), 1) if clock else None
     with _lock:
-        _checkins[device] = LabCheckIn(at=now, device=device, idle=idle, version=version, clock_skew_s=skew)
+        _checkins[device] = LabCheckIn(at=now, device=device, idle=idle, version=version,
+                                       clock_skew_s=skew, can_force=can_force)
         if (measuring is not None and _turn is not None and _turn.run_id == measuring
                 and _turn.device == device):
             _turn.started = True
+            _turn.page, _turn.pages = page, pages
 
 
 def turn_run_id() -> int | None:
@@ -79,10 +83,17 @@ def turn_run_id() -> int | None:
         return _turn.run_id if _turn is not None and not _turn.done else None
 
 
-def turn_device() -> str | None:
-    """The PC whose turn it is; meaningful only while `turn_run_id` names a run."""
+def turn() -> LabTurn | None:
+    """The turn in progress, or None."""
     with _lock:
-        return _turn.device if _turn is not None else None
+        return _turn.model_copy() if _turn is not None else None
+
+
+def seen(device: str | None, now: datetime | None = None) -> LabCheckIn | None:
+    """This PC's check-in, or None when it isn't connected right now."""
+    with _lock:
+        got = _checkins[device] if device in _checkins else None
+        return got if got is not None and _present(got, now or datetime.now(timezone.utc)) else None
 
 
 def round_stored(run_id: int, loads: int, expected: int, device: str | None) -> None:
@@ -132,19 +143,21 @@ def ready(now: datetime | None = None, chosen: str | None = None) -> bool:
     return next_up(chosen, now) is not None
 
 
-def give_turn(run_id: int, cfg: LabConfig, *, stopped: Callable[[], bool] = lambda: False,
-              beat: Callable[[], None] = lambda: None, poll_s: float = 0.5) -> str:
-    """Hold ``run_id`` open while the desktop measures its profile. Returns how it ended:
+def give_turn(run_id: int, cfg: LabConfig, *, forced: LabCheckIn | None = None,
+              stopped: Callable[[], bool] = lambda: False, beat: Callable[[], None] = lambda: None,
+              poll_s: float = 0.5) -> str:
+    """Hold ``run_id`` open while the desktop measures its profile. ``forced`` gives the turn to
+    that PC even while someone is using it. Returns how it ended:
     ``off``, ``not_ready``, ``measured``, ``not_started``, ``timed_out``, ``abandoned`` or
     ``stopped``."""
     global _turn
     if not cfg.enabled:
         return "off"
     with _lock:
-        picked = _pick(cfg.device, datetime.now(timezone.utc))
+        picked = forced or _pick(cfg.device, datetime.now(timezone.utc))
         if picked is None:
             return "not_ready"
-        _turn = LabTurn(run_id=run_id, device=picked.device)
+        _turn = LabTurn(run_id=run_id, device=picked.device, forced=forced is not None)
     began = time.monotonic()
     started_at: float | None = None
     outcome = "stopped"

@@ -15,8 +15,10 @@ import type {
   BlindSession,
   BlindStarted,
   DevicesView,
+  ForcedTest,
   LabArrivals,
   LabLoads,
+  QueuePlacement,
   LabStatus,
   BrowserClient,
   ConfigSnapshot,
@@ -719,6 +721,11 @@ export const api = {
 
   // The test desktop (the lab extension)
   devices: () => request<DevicesView>("/devices"),
+  forceTest: (device: string | null) =>
+    startingJob(
+      request<{ test: ForcedTest } & QueuePlacement>("/devices/force", { method: "POST", body: JSON.stringify({ device }) }),
+    ),
+  forceTestStop: () => request<ForcedTest | null>("/devices/force/stop", { method: "POST" }),
   labStatus: () => request<LabStatus>("/lab/status"),
   labArrivals: () => request<LabArrivals>("/lab/arrivals"),
   labLoads: (days: number, metric: string | null) =>

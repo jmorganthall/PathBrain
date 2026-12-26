@@ -88,7 +88,8 @@ def current_window(session: Session, config: dict, *, device: str | None = None,
         return LabWindow(open=False, reason="no_run")
     if desktop.turn_run_id() != run.id:
         return LabWindow(open=False, reason="nas_measuring")
-    if desktop.turn_device() != device:
+    turn = desktop.turn()
+    if turn is None or turn.device != device:
         return LabWindow(open=False, reason="another_device")
     if now - as_utc(run.started_at) > timedelta(minutes=cfg.max_window_minutes):
         return LabWindow(open=False, reason="run_too_old")
@@ -96,7 +97,7 @@ def current_window(session: Session, config: dict, *, device: str | None = None,
         return LabWindow(open=False, reason="profile_unknown")
     return LabWindow(open=True, window_id=run.id, fingerprint=fp,
                      sites=list(cfg.sites), loads_per_site=cfg.loads_per_site,
-                     reason="run_in_progress")
+                     reason="run_in_progress", forced=turn.forced)
 
 
 def store_batch(session: Session, batch: LabBatch) -> LabStored:
@@ -126,6 +127,8 @@ def why_not_counted(rec: LabRecord, run: Run, fingerprint: str | None) -> str | 
     one rule every lab reading applies: the run completed under a known profile, the load was
     recorded inside it, and the page was visible while it painted. Being slow is never a
     reason: a slow load is a result."""
+    if run.status == RunStatus.FORCED:
+        return "a forced test: someone may have been using the PC"
     if run.status != RunStatus.COMPLETE or not fingerprint:
         return "its test did not complete"
     at = _parse(rec.recorded_at)
