@@ -42,6 +42,27 @@ FLAG_WORDS: dict[LoadFlag, str] = {
 }
 
 
+class PageSettings(BaseModel):
+    """How a PC loads pages: the ``lab.pages`` config, sent with every `LabWindow`, so changing a
+    number needs no new extension version. What each one does is said at ``SETTINGS`` in
+    ``extension/lib/lab.js``, which has the same values and limits."""
+
+    idle_seconds: int = Field(default=300, ge=15, le=86400)
+    away_seconds: int = Field(default=60, ge=15, le=3600)
+    page_timeout_ms: int = Field(default=25000, ge=1000, le=28000)
+    settle_ms: int = Field(default=3000, ge=0, le=20000)
+    leave_page_ms: int = Field(default=5000, ge=500, le=20000)
+    view_width: int = Field(default=1280, ge=320, le=3840)
+    view_height: int = Field(default=800, ge=320, le=2160)
+    max_frame_ms: int = Field(default=50, ge=17, le=1000)
+    busy_cpu_pct: int = Field(default=60, ge=1, le=101)
+    sleep_gap_ms: int = Field(default=10000, ge=3000, le=60000)
+    ask_every_ms: int = Field(default=5000, ge=1000, le=25000)
+    forced_ask_ms: int = Field(default=2000, ge=1000, le=20000)
+    lock_wait_ms: int = Field(default=120000, ge=10000, le=600000)
+    lock_second_pass_ms: int = Field(default=150000, ge=0, le=1800000)
+
+
 class LabConfig(BaseModel):
     """The ``lab`` config section. ``sites`` must also be on the extension's site list on
     the desktop. A run past ``max_window_minutes`` opens no window."""
@@ -64,6 +85,7 @@ class LabConfig(BaseModel):
     #: smoothness is not judged and the two paints decide alone.
     smoothness_metric: Optional[SmoothnessMetric] = "layout_shift"
     rule: LabRule = "typical"
+    pages: PageSettings = Field(default_factory=PageSettings)
 
 
 class LongTasks(BaseModel):
@@ -152,6 +174,8 @@ class LabWindow(BaseModel):
     sites: list[str] = Field(default_factory=list)
     loads_per_site: int = 0
     reason: str = ""
+    #: None only while the lab is off.
+    settings: Optional[PageSettings] = None
     #: A person pressed Force test now for this PC: measure at once, even while it is in use.
     forced: bool = False
     #: Nothing is being measured and this PC's specs are due (`pc_rank`): send a report now.
@@ -160,6 +184,8 @@ class LabWindow(BaseModel):
     live: bool = True
     #: Only for a desktop in Run now: is there still a session for it to measure?
     run_now: Optional[Literal["running", "queued", "ended"]] = None
+    #: Somebody pressed Test while locked for this PC on the Devices page: start it now.
+    lock_test: bool = False
     #: Nothing is being measured and this PathBrain ships this later version of the extension.
     extension_update: Optional[str] = None
 
@@ -194,6 +220,7 @@ class LabCheckIn(BaseModel):
     #: Can this browser measure while its computer is locked? None: it hasn't found out yet.
     locked_ok: Optional[bool] = None
     can_force: bool = False  # does its extension know forced tests (0.7.1 and later)?
+    can_lock_test: bool = False  # does its extension know the three-way lock test (0.7.4 and later)?
     updates: Optional[SelfUpdate] = None  # None: an extension from before 0.7.3
 
 

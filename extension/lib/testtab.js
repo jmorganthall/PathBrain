@@ -10,9 +10,6 @@
   "use strict";
 
   const GROUP = "PathBrain";
-  /** Every load gets the same page size, however big the window it sits behind. */
-  const VIEW = { width: 1280, height: 800, deviceScaleFactor: 0, mobile: false };
-
   /** A tiny picture stream nobody looks at. Without it the browser stops drawing a background tab
    *  part-way through a heavy page, and LCP comes out wrong; taking pictures keeps it drawing. */
   const PICTURES = { format: "jpeg", quality: 1, maxWidth: 16, maxHeight: 16 };
@@ -34,11 +31,11 @@
 
   /**
    * Open the test tab; resolves to its id. ``onTab`` hears the id first, so a round cut off
-   * part-way can still close it. With no window open there is nothing to put a tab in, so one is
+   * part-way can still close it. ``view`` is the page's size. With no window open there is nothing to put a tab in, so one is
    * opened, not focused; it closes with its only tab. ``inspect`` false leaves it an ordinary
    * background tab, which only the lock test wants, to compare.
    */
-  async function open(chrome, onTab, { inspect = true } = {}) {
+  async function open(chrome, onTab, { inspect = true, view } = {}) {
     const home = await openWindow(chrome);
     const tab = home ? await chrome.tabs.create({ windowId: home.id, url: "about:blank", active: false })
       : (await chrome.windows.create({ url: "about:blank", focused: false })).tabs[0];
@@ -53,7 +50,8 @@
     const target = { tabId: tab.id };
     await chrome.debugger.attach(target, "1.3");
     await chrome.debugger.sendCommand(target, "Emulation.setFocusEmulationEnabled", { enabled: true });
-    await chrome.debugger.sendCommand(target, "Emulation.setDeviceMetricsOverride", VIEW);
+    await chrome.debugger.sendCommand(target, "Emulation.setDeviceMetricsOverride",
+      { width: view.width, height: view.height, deviceScaleFactor: 0, mobile: false });
     await chrome.debugger.sendCommand(target, "Page.enable");
     await chrome.debugger.sendCommand(target, "Page.startScreencast", PICTURES);
     return tab.id;
@@ -67,7 +65,7 @@
     }
   }
 
-  const api = { GROUP, VIEW, keepDrawing, open, close };
+  const api = { GROUP, keepDrawing, open, close };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.PathBrainTestTab = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

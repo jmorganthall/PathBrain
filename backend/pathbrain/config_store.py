@@ -340,6 +340,23 @@ DEFAULT_CONFIG: dict = {
         # How a match is won (`domain.lab.LabRule`): "typical", or "typical_and_slow" to judge
         # the slowest loads too and refuse a win to a profile clearly worse on any site.
         "rule": "typical",
+        # How the PC loads pages (`domain.lab.PageSettings`); it picks a change up at its next ask.
+        "pages": {
+            "idle_seconds": 300,
+            "away_seconds": 60,
+            "page_timeout_ms": 25000,
+            "settle_ms": 3000,
+            "leave_page_ms": 5000,
+            "view_width": 1280,
+            "view_height": 800,
+            "max_frame_ms": 50,
+            "busy_cpu_pct": 60,
+            "sleep_gap_ms": 10000,
+            "ask_every_ms": 5000,
+            "forced_ask_ms": 2000,
+            "lock_wait_ms": 120000,
+            "lock_second_pass_ms": 150000,
+        },
     },
     "baseline_test": {
         "enabled": False,

@@ -27,7 +27,7 @@ import LabArrivalsCard from "../components/LabArrivalsCard";
 import Loading from "../components/Loading";
 import PageHeader, { SectionLabel } from "../components/PageHeader";
 import { useQueuedAction } from "../hooks/useQueuedAction";
-import { fmtDateTime } from "../utils/format";
+import { fmtDateTime, parseApiDate } from "../utils/format";
 
 const POLL_MS = 10_000;
 /** While a forced test runs, so its progress keeps up. */
@@ -101,6 +101,34 @@ function ForceTest({ device, view, onForce, onStop }: DeviceCardProps) {
   );
 }
 
+/** Is that PC in the middle of its lock test? It doesn't check in meanwhile. */
+const lockTesting = ({ lock_test: test }: TestDevice) =>
+  !!test && !test.done && Date.now() - (parseApiDate(test.at)?.getTime() ?? 0) < 5 * 60_000;
+
+/** Test while locked: starts it on that PC and shows what it found, in its own words. */
+function LockTest({ device, onLockTest }: DeviceCardProps) {
+  const test = device.lock_test;
+  if (!device.can_lock_test && !test) return null;
+  const running = lockTesting(device);
+  return (
+    <Box sx={{ mt: 1.5 }}>
+      <Button size="small" variant="outlined" disabled={!device.can_lock_test || running} onClick={() => onLockTest(device)}>
+        Test while locked
+      </Button>
+      <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+        Checks whether its browser can still time pages while the PC is locked. Press it, lock the PC within 2 minutes and leave
+        it for 6. The results show up here and count towards nothing.
+      </Typography>
+      {test && (
+        <Box sx={{ mt: 1, typography: "body2" }} role="status">
+          Lock test, {fmtDateTime(test.at)}{running ? ", running" : test.done ? "" : ", stopped part-way"}:
+          <Box component="ul" sx={{ m: 0, pl: 2.5 }}>{test.lines.map((line) => <li key={line}>{line}</li>)}</Box>
+        </Box>
+      )}
+    </Box>
+  );
+}
+
 /** What gets this PC the current extension. */
 function updateSteps(device: TestDevice): string {
   if (device.updates === "on") return "It installs the new one by itself when no test is running, queued or due within 30 minutes. If it doesn't, its toolbar button says why.";
@@ -162,6 +190,7 @@ interface DeviceCardProps {
   onForce: (device: TestDevice) => void;
   onStop: () => void;
   onLink: (device: TestDevice, link: PcLink | null) => void;
+  onLockTest: (device: TestDevice) => void;
 }
 
 function DeviceCard(props: DeviceCardProps) {
@@ -188,7 +217,7 @@ function DeviceCard(props: DeviceCardProps) {
           <Chip size="small" label={state.label} color={state.color} variant="outlined" />
         </Stack>
         <Typography variant="body2" sx={{ mt: 1 }}>
-          {state.what}
+          {lockTesting(device) ? "Running its lock test, so it isn't checking in." : state.what}
           {pc && !view.pc_testing_on ? " Testing on PCs is off, so it won't be used." : ""}
           {passedOver && view.pc_testing_on ? ` Only ${view.chosen} is set to measure, so it isn't used unless you press Run now on it.` : ""}
         </Typography>
@@ -200,7 +229,7 @@ function DeviceCard(props: DeviceCardProps) {
         </Typography>
         {pc && <Rank device={device} view={view} />}
         {pc && <Connection {...props} />}
-        {pc && device.state === "gone" && (
+        {pc && device.state === "gone" && !lockTesting(device) && (
           <Box sx={{ mt: 1, typography: "body2" }}>
             On that PC, check that:
             <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
@@ -230,6 +259,7 @@ function DeviceCard(props: DeviceCardProps) {
           </Alert>
         )}
         {pc && <ForceTest {...props} />}
+        {pc && <LockTest {...props} />}
       </CardContent>
     </Card>
   );
@@ -303,6 +333,16 @@ export default function Devices() {
     await refresh();
   };
 
+  const lockTest = async (device: TestDevice) => {
+    try {
+      await api.lockTest(device.name);
+      setToast(`Lock ${nameOf(device)} within 2 minutes, then leave it for 6.`);
+    } catch (e) {
+      setToast(e instanceof Error ? e.message : "Couldn't start it");
+    }
+    await refresh();
+  };
+
   const stopForced = async () => {
     try {
       await api.forceTestStop();
@@ -359,7 +399,8 @@ export default function Devices() {
           <LabArrivalsCard />
           <Stack spacing={2} sx={{ mb: 3 }}>
             {view.devices.map((d) => (
-              <DeviceCard key={`${d.kind}:${d.name ?? ""}`} device={d} view={view} onForce={(pc) => setAsking({ device: pc.name, minutes: null })} onStop={() => void stopForced()} onLink={(pc, link) => void setLink(pc.name, link)} />
+              <DeviceCard key={`${d.kind}:${d.name ?? ""}`} device={d} view={view} onForce={(pc) => setAsking({ device: pc.name, minutes: null })} onStop={() => void stopForced()}
+                onLink={(pc, link) => void setLink(pc.name, link)} onLockTest={(pc) => void lockTest(pc)} />
             ))}
           </Stack>
           <SectionLabel>Testing on PCs</SectionLabel>

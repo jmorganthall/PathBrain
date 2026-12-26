@@ -221,7 +221,7 @@ function withPages(s, page, kind = () => ({ frame_ms: 17, status: 200, blocked: 
       setTimeout(() => c.done(5, { status: "complete" }), 1);
     },
   };
-  s.lab.SETTLE_MS = 1;
+  s.lab.SETTINGS.settle_ms = [1, 0, 1];
   s.store.sites = ["reddit.com", "wikipedia.org", "youtube.com"];
 }
 const until = async (ok) => { for (let i = 0; i < 400 && !ok(); i++) await new Promise((r) => setTimeout(r, 20)); };
@@ -269,19 +269,24 @@ test("bot checks and sign-in pages are recognised, ordinary pages are not", () =
 test("the lock test measures just after the lock and again later, and never asks PathBrain", async () => {
   const s = sandbox();
   s.env.idle = "locked";
-  s.lab.LOCK_SECOND_PASS_MS = 50;
+  s.lab.SETTINGS.lock_second_pass_ms = [50, 0, 50];
   withPages(s, (host) => ({ record: rec(host, 1), hidden: false }));
   s.send({ type: "pb-lock-test" });
-  await until(() => s.store.lab_lock_test && s.store.lab_lock_test.lines.length === 2);
-  assert.match(s.store.lab_lock_test.lines[0], /^Just locked: 3 of 3 pages timed, one load each\. A frame every 17 ms/);
-  assert.match(s.store.lab_lock_test.lines[0], /This browser can measure while the computer is locked\.$/);
-  assert.match(s.store.lab_lock_test.lines[1], /^Locked for a while: 3 of 3/);
+  await until(() => s.store.lab_lock_test && s.store.lab_lock_test.lines.length === 4);
+  const lines = s.store.lab_lock_test.lines;
+  assert.match(lines[0], /^Just locked, as tests run: 3 of 3 pages timed, one load each\. A frame every 17 ms/);
+  assert.match(lines[0], /This browser can measure while the computer is locked\.$/);
+  assert.match(lines[1], /^Just locked, plain background tab, for comparison: 3 of 3/);
+  assert.match(lines[2], /^Locked for a while, as tests run: 3 of 3/);
+  assert.equal(s.env.did.filter(([what]) => what === "attach").length, 2, "developer tools only in their own part");
+  await s.settle();
+  assert.equal(s.env.awake, null);
   assert.equal(s.calls.length, 0);
 });
 
 test("the lock test counts nothing if the computer is never locked", async () => {
   const s = sandbox();
-  s.lab.LOCK_WAIT_MS = 10;
+  s.lab.SETTINGS.lock_wait_ms = [10, 0, 10];
   s.send({ type: "pb-lock-test" });
   await until(() => /wasn't locked/.test(JSON.stringify(s.store.lab_lock_test || {})));
   assert.match(s.store.lab_lock_test.lines[0], /nothing was tested/);
@@ -308,7 +313,7 @@ function forced(page) {
   s.store.lab = { enabled: true, device: "PC" };
   s.env.idle = "active";
   s.env.json = { open: true, window_id: 4, forced: true, sites: ["reddit.com", "wikipedia.org"], loads_per_site: 1 };
-  s.lab.FORCED_ASK_MS = 10;
+  s.lab.SETTINGS.forced_ask_ms = [10, 0, 10];
   withPages(s, page);
   return s;
 }
@@ -384,7 +389,8 @@ test("the test tab opens behind the one in use, in the PathBrain group, and is k
   withPages(s, (host) => ({ record: rec(host, 1), hidden: false }));
   const T = require("../lib/testtab.js");
   const ids = [];
-  assert.equal(await T.open(s.chrome, async (id) => ids.push(id)), 5);
+  const view = { width: 1280, height: 800 };
+  assert.equal(await T.open(s.chrome, async (id) => ids.push(id), { view }), 5);
   assert.deepEqual(ids, [5]);
   const did = s.env.did;
   assert.deepEqual(did[0], ["tab", { windowId: 1, url: "about:blank", active: false }]);
@@ -393,7 +399,7 @@ test("the test tab opens behind the one in use, in the PathBrain group, and is k
   assert.deepEqual(did.filter(([what]) => what === "command").map((d) => d[2]),
     ["Emulation.setFocusEmulationEnabled", "Emulation.setDeviceMetricsOverride", "Page.enable", "Page.startScreencast"]);
   s.env.groups = [{ id: 3 }];
-  await T.open(s.chrome, async () => {});
+  await T.open(s.chrome, async () => {}, { view });
   assert.deepEqual(did.filter(([what]) => what === "group")[1][1], { tabIds: [5], groupId: 3 }); // joins the one there
 });
 
@@ -402,7 +408,7 @@ test("the computer is kept awake for a round and no longer, and a load it slept 
   let during = null;
   withPages(s, (host) => { during = s.env.awake; return { record: rec(host, 1), hidden: false }; });
   s.store.lab_sites = ["wikipedia.org"];
-  s.lab.SLEEP_GAP_MS = -1; // any gap at all counts as sleep
+  s.lab.SETTINGS.sleep_gap_ms = [-1, -1, -1]; // any gap at all counts as sleep
   s.send({ type: "pb-lab-check" });
   await until(() => s.store.lab_status && /timed/.test(s.store.lab_status.message));
   assert.match(s.store.lab_status.message, /went to sleep during it/);
@@ -414,7 +420,7 @@ test("with no window open the test tab gets one, not focused", async () => {
   const s = sandbox();
   withPages(s, (host) => ({ record: rec(host, 1), hidden: false }));
   s.env.noWindow = true;
-  await require("../lib/testtab.js").open(s.chrome, async () => {});
+  await require("../lib/testtab.js").open(s.chrome, async () => {}, { view: { width: 1280, height: 800 } });
   assert.deepEqual(s.env.did[0], ["window", { url: "about:blank", focused: false }]);
 });
 
@@ -503,4 +509,35 @@ test("without access to its folder it asks its owner instead", async () => {
   assert.equal(s.store.update_status.state, "waiting");
   assert.equal(s.installs, 0);
   assert.ok(s.calls.some((c) => c.url.includes("/api/lab/ping") || c.url.endsWith("/api/lab/machine")), "it still does its other work");
+});
+
+test("one way of the lock test failing doesn't stop the other, and PathBrain hears both", async () => {
+  const s = sandbox();
+  s.env.idle = "locked";
+  s.lab.SETTINGS.lock_second_pass_ms = [50, 0, 50];
+  withPages(s, (host) => ({ record: rec(host, 1), hidden: true, frame_ms: 17 }));
+  s.chrome.debugger.attach = async () => { throw new Error("Cannot attach."); };
+  s.store.upload = { server: "http://pb.lan:8000", token: "t" };
+  s.store.lab = { enabled: true, device: "PC" };
+  s.env.json = { open: false, lock_test: true }; // pressed on the Devices page
+  s.listeners.alarm({ name: "pathbrain-lab" });
+  const sent = () => s.calls.filter((c) => c.url.endsWith("/api/lab/lock-test")).map((c) => JSON.parse(c.init.body));
+  await until(() => sent().some((b) => b.done));
+  const { device, lines } = sent().find((b) => b.done);
+  assert.equal(device, "PC");
+  assert.match(lines[0], /as tests run: failed\. Cannot attach/);
+  assert.match(lines[1], /0 of 3 pages timed, one load each\. 3 not counted: reddit\.com \(the page was hidden\)/);
+  assert.match(lines[2], /^Locked for a while/);
+  assert.equal(s.calls.filter((c) => /samples/.test(c.url)).length, 0, "nothing counts as a measurement");
+});
+
+test("PathBrain's numbers are used, and odd ones fall back to the built-in ones", async () => {
+  const s = forced((host) => ({ record: rec(host, 1), hidden: false }));
+  Object.assign(s.env.json, { forced: false, settings: { view_width: 1600, settle_ms: 7, page_timeout_ms: 90000, busy_cpu_pct: "5" } });
+  s.env.idle = "idle";
+  s.listeners.alarm({ name: "pathbrain-lab" });
+  await until(() => posts(s, "/api/lab/samples").length);
+  assert.equal(s.env.did.find((d) => d[2] === "Emulation.setDeviceMetricsOverride")[3].width, 1600);
+  const S = s.lab.settings(s.store.lab_settings);
+  assert.deepEqual([S.view_width, S.view_height, S.page_timeout_ms, S.busy_cpu_pct], [1600, 800, 25000, 60]);
 });

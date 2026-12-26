@@ -1,5 +1,7 @@
 "use strict";
 const test = require("node:test");
+const fs = require("node:fs");
+const path = require("node:path");
 const assert = require("node:assert");
 const L = require("../lib/lab.js");
 
@@ -54,9 +56,16 @@ test("the popup says what is missing on a computer that can't test", () => {
   const upload = { server: "http://pb.lan:8000", token: "t" };
   const lab = { enabled: true, device: "PC" };
   assert.equal(L.setupProblem({ upload, lab, allowed: true }), null);
-  assert.match(L.setupProblem({ upload: null, lab: null, allowed: false }), /address and token/);
-  assert.match(L.setupProblem({ upload: { server: upload.server, token: "" }, lab, allowed: true }), /address and token/);
+  assert.match(L.setupProblem({ upload: null, lab: null, allowed: false }), /press Connect this browser/);
+  assert.match(L.setupProblem({ upload: { server: upload.server, token: "" }, lab, allowed: true }), /press Connect this browser/);
   assert.match(L.setupProblem({ upload, lab, allowed: false }), /isn't allowed/);
   assert.match(L.setupProblem({ upload, lab: null, allowed: true }), /Lab mode is off/);
   assert.match(L.setupProblem({ upload, lab: { enabled: true, device: " " }, allowed: true }), /no name/);
+});
+
+test("PathBrain and the extension agree on every number, its usual value and its limits", () => {
+  const python = fs.readFileSync(path.join(__dirname, "../../backend/pathbrain/domain/lab.py"), "utf8");
+  const theirs = Object.fromEntries(Array.from(python.split("class PageSettings")[1].split("\nclass ")[0]
+    .matchAll(/^    (\w+): int = Field\(default=(\d+), ge=(\d+), le=(\d+)\)/gm), (m) => [m[1], m.slice(2).map(Number)]));
+  assert.deepEqual(theirs, L.SETTINGS);
 });

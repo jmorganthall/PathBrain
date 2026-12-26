@@ -159,15 +159,15 @@ PathBrain didn't answer for is kept and sent again. Lab records never go into th
 **Test it now** on the options page loads each site PathBrain tests once and shows their timings,
 without starting anything in PathBrain. PathBrain's list is on its dashboard's Test PC card; a site must also be on this
 extension's list to be timed. When a site passes through another page first (a redirect or a
-bot check), only the final page is timed. 
+bot check), only the final page is timed.
 
 Every load is sent with what was wrong with it, if anything: the network dropped, the page never
-arrived, the computer slept, a bot check, a site error (4xx or 5xx), a sign-in page, not finished in 25 seconds, the
+arrived, the computer slept, a bot check, a site error (4xx or 5xx), a sign-in page, not finished in time (25 seconds), the
 page was hidden, the screen drew less often than every 50 ms, a missing first or largest paint, or
 the processor at least 60% busy. PathBrain keeps those loads, leaves them out of the results and
 counts them by profile. A load that is only slow is a result and counts.
 
- **Test while locked** checks that this computer can still
+**Test while locked** (also a button on PathBrain's Devices page) checks that this computer can still
 measure with its screen locked and its display off. `start-lab-browser.cmd` starts the separate profile, in Edge
 (or Chrome: `start-lab-browser.cmd chrome`). Setup steps and the occlusion flags Windows needs are in
 `docs/plan-loaded-ab.md`.

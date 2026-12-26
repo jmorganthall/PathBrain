@@ -17,6 +17,7 @@ import type {
   DevicesView,
   ForcedTest,
   PcLink,
+  LockTest,
   LabArrivals,
   LabLoads,
   QueuePlacement,
@@ -728,6 +729,7 @@ export const api = {
     ),
   setPcLink: (device: string | null, link: PcLink | null) =>
     request<void>("/devices/link", { method: "PUT", body: JSON.stringify({ device, link }) }),
+  lockTest: (device: string | null) => request<LockTest>("/devices/lock-test", { method: "POST", body: JSON.stringify({ device }) }),
   forceTestStop: () => request<ForcedTest | null>("/devices/force/stop", { method: "POST" }),
   labStatus: () => request<LabStatus>("/lab/status"),
   labArrivals: () => request<LabArrivals>("/lab/arrivals"),

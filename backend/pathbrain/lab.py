@@ -82,7 +82,7 @@ def current_window(session: Session, config: dict, *, device: str | None = None,
     if not cfg.enabled:
         return LabWindow(open=False, reason="lab_off")
     # Closed or open, the desktop learns which sites this lab tests, so its own test uses them.
-    closed = functools.partial(LabWindow, open=False, sites=list(cfg.sites))
+    closed = functools.partial(LabWindow, open=False, sites=list(cfg.sites), settings=cfg.pages)
     now = now or datetime.now(timezone.utc)
     row = session.execute(
         select(Run, effective_fingerprint().label("fp")).where(Run.status == RunStatus.RUNNING)
@@ -102,7 +102,7 @@ def current_window(session: Session, config: dict, *, device: str | None = None,
         return closed(reason="profile_unknown")
     return LabWindow(open=True, window_id=run.id, fingerprint=fp,
                      sites=list(cfg.sites), loads_per_site=turn.loads_per_site or cfg.loads_per_site,
-                     reason="run_in_progress", forced=turn.forced)
+                     reason="run_in_progress", forced=turn.forced, settings=cfg.pages)
 
 
 def store_batch(session: Session, batch: LabBatch) -> LabStored:
