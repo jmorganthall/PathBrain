@@ -595,6 +595,15 @@ def _crowned_by_ring(session) -> bool:
         return False
 
 
+def _lab_decides(session) -> bool:
+    """Whether the desktop lab decides the crown (``lab.decides_crown``). It judges only
+    profiles raced back to back with the crown, so the crown has to be the one defending."""
+    from .config_store import get_config
+    from .lab import lab_config
+
+    return lab_config(get_config(session)).decides_crown
+
+
 def title_seed(session) -> tuple[str, str | None] | None:
     """Where the title's chain starts under a methodology that crowns by the ring:
     ``(the sitting crown's fingerprint, when the Verdict last decided it)``, else ``None``.
@@ -1897,16 +1906,16 @@ def select_incumbent(
     ``(fingerprint, reason)``.
     """
     pooled_fp = field.get("best_fingerprint")
-    if _crowned_by_ring(session):
-        # The methodology crowns by the ring (one chain): the crown Auto-apply follows is
-        # what stands in the ring, and only a challenger's win against it moves it. The
+    if _crowned_by_ring(session) or _lab_decides(session):
+        # The methodology crowns by the ring, or the lab does (one chain): the crown Auto-apply
+        # follows is what stands in the ring, and only a challenger's win against it moves it. The
         # fused ranking still orders the rivals (`_fused_target`); it never names the defender.
         from .verdict import crown_fingerprint
 
         crown_fp = crown_fingerprint(session)
         profiles = {p["fingerprint"]: p for p in field.get("profiles", [])}
         if crown_fp in profiles and _reachable(profiles[crown_fp].get("settings"), baseline):
-            return crown_fp, "the crown defends (the methodology crowns by the ring)"
+            return crown_fp, "the crown defends (only a head-to-head win moves it)"
         if crown_fp is not None:
             log.info("Duel: the crown (%s) cannot be set from the live environment — the belt defends", crown_fp)
     if fused is None:

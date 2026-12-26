@@ -1,6 +1,6 @@
-"""The lab deciding the crown (`verdict._lab`): off by default; when on, the paint
-intersection picks, and with too little desktop data the sitting crown is held, never the
-ring's pick."""
+"""The lab deciding the crown (`verdict._lab`): off by default; when on, a profile takes the
+crown only by beating it back to back, a tie is reported as a tie, and with too little desktop
+data the sitting crown is held, never the ring's pick."""
 from __future__ import annotations
 
 from datetime import timedelta
@@ -13,7 +13,7 @@ from pathbrain.database import session_scope
 from pathbrain.domain.verdict import Verdict
 from pathbrain.models import Run, RunStatus, VerdictRecord
 
-from tests.test_lab import NOW, _window
+from tests.test_lab import NOW, _race, _window
 
 
 @pytest.fixture(autouse=True)
@@ -52,23 +52,101 @@ def test_off_by_default_the_ring_decides():
         assert verdict.current(s, None).fingerprint == "ring-pick"
 
 
+def _verdict():
+    with session_scope() as s:
+        save_config(s, {"lab": {"decides_crown": True}})
+        return verdict.current(s, None)
+
+
 def test_with_too_little_lab_data_the_sitting_crown_is_held():
     _sitting("sitting-crown")
-    _window("lone", NOW - timedelta(hours=1), lcp=400, fcp=200)  # one profile, one window
-    with session_scope() as s:
-        save_config(s, {"lab": {"decides_crown": True, "min_windows": 3}})
-        v = verdict.current(s, None)
+    _race("better", "sitting-crown", 3, {"fcp": 200, "lcp": 400}, {"fcp": 300, "lcp": 600})
+    v = _verdict()
     assert (v.fingerprint, v.source, v.policy) == ("sitting-crown", "lab_hold", "lab")
+    assert "3 back-to-back desktop pairs" in v.detail
 
 
-def test_with_enough_data_the_paint_intersection_picks():
+def test_a_profile_that_wins_its_paired_matches_wins_the_crown():
+    """The case the old rule got wrong: ``winner`` beats the crown in every pair, but was also
+    measured alone on a slow evening, so its 7-day median is the worse one."""
     _sitting("sitting-crown")
-    t0 = NOW - timedelta(hours=5)
-    for i in range(3):
-        # near: 2% slower largest paint, best first paint; far: best largest, 30% slower first.
-        _window("near", t0 + timedelta(minutes=10 * i), lcp=510, fcp=300)
-        _window("far", t0 + timedelta(minutes=10 * i + 5), lcp=500, fcp=390)
+    _race("winner", "sitting-crown", 10, {"fcp": 500, "lcp": 800}, {"fcp": 600, "lcp": 960})
+    for i in range(12):
+        _window("winner", NOW - timedelta(hours=16, minutes=-10 * i), fcp=1500, lcp=3000)
+    v = _verdict()
+    assert (v.fingerprint, v.source, v.policy) == ("winner", "lab", "lab")
+    assert "largest paint 18% better (10 of 10)" in v.detail
+    # Now that it holds the crown, the same evidence keeps it there.
+    _sitting("winner")
+    assert (_verdict().fingerprint, _verdict().source) == ("winner", "lab")
+
+
+def test_a_tie_is_reported_as_a_tie_with_its_size():
+    _sitting("sitting-crown")
+    t0 = NOW - timedelta(hours=20)
+    for i in range(12):  # 20% apart every time, but it goes both ways
+        fast, slow = {"fcp": 500 + i, "lcp": 800 + i}, {"fcp": 610 + i, "lcp": 980 + i}
+        a, b = (fast, slow) if i % 2 else (slow, fast)
+        _window("rival", t0 + timedelta(minutes=10 * i), **a)
+        _window("sitting-crown", t0 + timedelta(minutes=10 * i + 5), **b)
+    v = _verdict()
+    assert (v.fingerprint, v.source) == ("sitting-crown", "lab_tie")
+    assert "not settled against" in v.detail and "6 of 12, not settled" in v.detail
+
+
+def test_a_trade_off_moves_nothing_and_says_what_each_side_gives_up():
+    _sitting("sitting-crown")
+    _race("rival", "sitting-crown", 10, {"fcp": 500, "lcp": 800, "cls": 0.2}, {"fcp": 600, "lcp": 800, "cls": 0.1})
+    v = _verdict()
+    assert (v.fingerprint, v.source) == ("sitting-crown", "lab_tie")
+    assert "trades off with" in v.detail
+    assert "first paint 18% worse" in v.detail and "layout shift 71% better" in v.detail
+
+
+def test_loaded_windows_never_move_the_crown():
+    _sitting("sitting-crown")
+    _race("rival", "sitting-crown", 10, {"fcp": 500, "lcp": 800, "probe": 20}, {"fcp": 600, "lcp": 960, "probe": 60})
+    v = _verdict()
+    assert (v.fingerprint, v.source) == ("sitting-crown", "lab_hold")
+
+
+def test_the_crown_passes_along_a_chain_and_stays_put_in_a_circle():
+    _sitting("c")
+    fast, mid, slow = ({"fcp": f, "lcp": 2 * f} for f in (400, 500, 600))
+    _race("b", "c", 10, mid, slow, hours_ago=22)
+    _race("a", "b", 10, fast, mid, hours_ago=18)
+    assert _verdict().fingerprint == "a"  # a beat b, who beat the crown
+    _race("c", "a", 10, fast, mid, hours_ago=14)
+    v = _verdict()
+    assert (v.fingerprint, v.source) == ("c", "lab_tie") and "circle" in v.detail
+
+
+def test_a_crown_nobody_raced_passes_only_to_a_lone_unbeaten_winner():
+    _sitting("sitting-crown")
+    _race("x", "y", 10, {"fcp": 400, "lcp": 800}, {"fcp": 500, "lcp": 1000})
+    assert _verdict().fingerprint == "x"
+    _race("p", "q", 10, {"fcp": 400, "lcp": 800}, {"fcp": 500, "lcp": 1000}, hours_ago=15)
+    v = _verdict()  # x and p are both unbeaten and never met
+    assert (v.fingerprint, v.source) == ("sitting-crown", "lab_hold")
+
+
+def test_sqm_off_cannot_take_the_crown_unless_the_methodology_allows_it():
+    from pathbrain.methodology import current_judgement
+    from pathbrain.settings_profile import SQM_OFF_FINGERPRINT
+
+    _sitting("sitting-crown")
+    _race(SQM_OFF_FINGERPRINT, "sitting-crown", 10, {"fcp": 400, "lcp": 800}, {"fcp": 500, "lcp": 1000})
     with session_scope() as s:
-        save_config(s, {"lab": {"decides_crown": True, "min_windows": 3}})
-        v = verdict.current(s, None)
-    assert (v.fingerprint, v.source, v.policy) == ("near", "lab", "lab")
+        allowed = current_judgement(s).allow_unshaped_crown
+    assert _verdict().fingerprint == (SQM_OFF_FINGERPRINT if allowed else "sitting-crown")
+
+
+def test_the_crown_defends_in_the_ring_while_the_lab_decides():
+    from pathbrain import duel
+
+    _sitting("sitting-crown")
+    field = {"best_fingerprint": "pooled-best", "profiles": [
+        {"fingerprint": fp, "settings": [], "overall": 50.0} for fp in ("pooled-best", "sitting-crown")]}
+    with session_scope() as s:
+        save_config(s, {"lab": {"decides_crown": True}})
+        assert duel.select_incumbent(s, field, None, {}, fused=False)[0] == "sitting-crown"

@@ -1828,10 +1828,11 @@ export type AiStreamEvent =
 // ── Crown follower ("Follow best") ─────────────────────────────────────────────────
 
 // What named a Verdict's crown: "ring" (every methodology, S20), or "pooled" on a fresh
-// install before the ring has decided anything. Older checks and Verdict rows may name a
+// install before the ring has decided anything. When the desktop lab decides: "lab" (won back
+// to back), "lab_tie" (met often enough, nobody won) or "lab_hold" (too little to judge). Older checks and Verdict rows may name a
 // crowning policy that has since been removed ("fused", "duel", "math", "lcp_first",
 // "fcp_first"), so the field stays a string.
-export type CrownSource = "ring" | "pooled" | string;
+export type CrownSource = "ring" | "pooled" | "lab" | "lab_tie" | "lab_hold" | string;
 
 // One crown against the field's fastest median FCP and fastest median LCP, leg by leg
 // (`pooled_field.leg_gaps`). Positive delta = slower. `clear` = the gap is past twice the

@@ -18,9 +18,10 @@ class Verdict:
 
     * ``fingerprint`` — the crown; ``None`` when nothing can be named yet.
     * ``source`` — what named it: ``ring``, or ``pooled`` on a fresh install before the ring
-      has decided anything. Older Verdict rows name the crowning policies that decided them
+      has decided anything; ``lab``, ``lab_tie`` or ``lab_hold`` when the desktop lab decides
+      (`verdict._lab`). Older Verdict rows name the crowning policies that decided them
       then (``fused``, ``duel``, ``math``, ``lcp_first``, ``fcp_first``).
-    * ``policy`` — ``ring`` (`crowning.RING_POLICY`); older rows name the crowning policy
+    * ``policy`` — ``ring`` (`crowning.RING_POLICY`) or ``lab``; older rows name the crowning policy
       that was in force.
     * ``detail`` — one human sentence on why this profile, in the words the UI shows.
     * ``duel_champion`` — the ring's latest fresh champion, or ``None``.
