@@ -38,3 +38,14 @@ test("requests carry the bearer token and never cookies", () => {
   assert.strictEqual(post.headers["Content-Type"], "application/json");
   assert.strictEqual(post.body, '{"a":1}');
 });
+
+test("the ask says who is asking and leaves out what it doesn't know", () => {
+  assert.strictEqual(L.windowUrl("http://pb:8000"), "http://pb:8000/api/lab/window");
+  assert.strictEqual(L.windowUrl("http://pb:8000", { device: "My PC", idle: "idle", measuring: undefined }),
+    "http://pb:8000/api/lab/window?device=My+PC&idle=idle");
+});
+
+test("a round is kept only when another try could work", () => {
+  for (const s of [0, 401, 403, 404, 500, 503]) assert.strictEqual(L.roundSettled(s), false, String(s));
+  for (const s of [200, 413, 422]) assert.strictEqual(L.roundSettled(s), true, String(s));
+});

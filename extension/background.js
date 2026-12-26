@@ -18,7 +18,15 @@ async function granted(sites) {
   return out;
 }
 
-async function syncRegistration() {
+// One at a time: installing writes the site list, which asks for a second sync while the
+// first is still registering, and Chrome refuses the same script id twice.
+let syncing = Promise.resolve();
+function syncRegistration() {
+  syncing = syncing.then(registerRecorder).catch(() => {});
+  return syncing;
+}
+
+async function registerRecorder() {
   const { sites } = await chrome.storage.local.get({ sites: [] });
   const live = await granted(sites || []);
   try {
@@ -168,6 +176,7 @@ async function runRound(urls) {
   const win = await chrome.windows.create({ url: "about:blank", focused: false, state: "normal",
     width: 1280, height: 900 });
   labTabId = win.tabs[0].id;
+  await chrome.storage.local.set({ lab_window_open: win.id });
   try {
     await sleep(500);
     for (const url of urls) {
@@ -180,7 +189,57 @@ async function runRound(urls) {
   } finally {
     labTabId = null;
     labRecords = null;
-    try { await chrome.windows.remove(win.id); } catch (_e) { /* already closed */ }
+    await closeLabWindow();
+  }
+}
+
+/** Close the lab's window, including one left open by a worker Chrome stopped mid-round. */
+async function closeLabWindow() {
+  const { lab_window_open } = await chrome.storage.local.get({ lab_window_open: null });
+  if (lab_window_open === null) return;
+  try { await chrome.windows.remove(lab_window_open); } catch (_e) { /* already closed */ }
+  await chrome.storage.local.set({ lab_window_open: null });
+}
+
+async function askForWindow(origin, token, info) {
+  const about = { version: chrome.runtime.getManifest().version, clock: new Date().toISOString() };
+  return fetch(L.windowUrl(origin, Object.assign(about, info)),
+    Object.assign(L.authInit(token, "GET"), { signal: AbortSignal.timeout(U.UPLOAD_TIMEOUT_MS) }));
+}
+
+/** Post the round waiting in storage. It stays there until PathBrain gives a final answer. */
+async function sendRound(origin, token) {
+  const { lab_pending } = await chrome.storage.local.get({ lab_pending: null });
+  if (!lab_pending) return;
+  let status = 0;
+  try {
+    status = (await fetch(L.samplesUrl(origin), Object.assign(L.authInit(token, "POST", lab_pending),
+      { signal: AbortSignal.timeout(U.UPLOAD_TIMEOUT_MS) }))).status;
+  } catch (_e) { /* no answer */ }
+  const n = lab_pending.records.length;
+  if (L.roundSettled(status)) await chrome.storage.local.set({ lab_pending: null });
+  await setLabStatus(status === 200
+    ? `Measured ${n} page load(s) for test window ${lab_pending.window_id}.`
+    : L.roundSettled(status)
+      ? `PathBrain refused the round for window ${lab_pending.window_id} (${status}).`
+      : `Couldn't send ${n} page load(s) for window ${lab_pending.window_id}; will try again.`);
+}
+
+/** The options page's "Test it now": load the listed sites once and show the timings here. */
+async function labCheck() {
+  if (labBusy) { await setLabStatus("A round is already running."); return; }
+  labBusy = true;
+  try {
+    const { sites } = await chrome.storage.local.get({ sites: [] });
+    const urls = L.roundPlan(await granted(sites), 1).slice(0, 5);
+    await setLabStatus(`Testing ${urls.length} site(s)…`);
+    const got = (await runRound(urls)).filter((r) => r.fcp_ms !== null && !r.hidden_before_paint);
+    await setLabStatus(`Test: ${got.length} of ${urls.length} pages timed. ` + got.map((r) =>
+      `${r.host} FCP ${Math.round(r.fcp_ms)} ms, LCP ${r.lcp_ms === null ? "none" : Math.round(r.lcp_ms) + " ms"}`).join("; "));
+  } catch (_e) {
+    await setLabStatus("The test failed part-way.");
+  } finally {
+    labBusy = false;
   }
 }
 
@@ -190,26 +249,28 @@ async function labTick() {
   if (!lab || !lab.enabled || !U.configured(upload)) return;
   const origin = U.normalizeServer(upload.server);
   if (!(await chrome.permissions.contains({ origins: [U.originPattern(origin)] }))) return;
+  await closeLabWindow();
+  await sendRound(origin, upload.token);
+  const idle = await chrome.idle.queryState(L.IDLE_SECONDS);
+  const info = { device: lab.device, idle };
   let window;
   try {
-    const res = await fetch(L.windowUrl(origin), L.authInit(upload.token, "GET"));
+    const res = await askForWindow(origin, upload.token, info);
     if (!res.ok) { await setLabStatus(`PathBrain answered ${res.status} when asked for a test window.`); return; }
     window = await res.json();
   } catch (_e) {
     await setLabStatus("Couldn't reach PathBrain to ask for a test window.");
     return;
   }
-  const idleState = await chrome.idle.queryState(L.IDLE_SECONDS);
-  if (!L.shouldRun({ labEnabled: true, idleState, window, lastWindowId: lab_last_window })) return;
+  if (labBusy || !L.shouldRun({ labEnabled: true, idleState: idle, window, lastWindowId: lab_last_window })) return;
   labBusy = true;
   try {
+    // Say the round is starting, so PathBrain keeps this profile applied until it is in.
+    await askForWindow(origin, upload.token, Object.assign({ measuring: window.window_id }, info));
     const records = await runRound(L.roundPlan(window.sites, window.loads_per_site));
-    await chrome.storage.local.set({ lab_last_window: window.window_id });
-    const res = await fetch(L.samplesUrl(origin),
-      L.authInit(upload.token, "POST", L.batchBody(window.window_id, lab.device, records)));
-    await setLabStatus(res.ok
-      ? `Measured ${records.length} page load(s) for test window ${window.window_id}.`
-      : `PathBrain refused the round for window ${window.window_id} (${res.status}).`);
+    await chrome.storage.local.set({ lab_last_window: window.window_id,
+      lab_pending: L.batchBody(window.window_id, lab.device, records) });
+    await sendRound(origin, upload.token);
   } catch (_e) {
     await setLabStatus("A test round failed part-way; it will try the next window.");
   } finally {
@@ -219,7 +280,9 @@ async function labTick() {
 
 async function ensureLabAlarm() {
   const have = await chrome.alarms.get(LAB_ALARM);
-  if (!have) chrome.alarms.create(LAB_ALARM, { periodInMinutes: 1, delayInMinutes: 1 });
+  if (!have || have.periodInMinutes !== L.ASK_EVERY_MIN) {
+    chrome.alarms.create(LAB_ALARM, { periodInMinutes: L.ASK_EVERY_MIN, delayInMinutes: L.ASK_EVERY_MIN });
+  }
 }
 
 chrome.alarms.onAlarm.addListener((a) => {
@@ -236,17 +299,17 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
       store(msg.record);
     }
   } else if (msg.type === "pb-upload-now") uploadNow();
+  else if (msg.type === "pb-lab-check") labCheck();
 });
-chrome.runtime.onStartup.addListener(ensureAlarm);
-chrome.runtime.onStartup.addListener(ensureLabAlarm);
+// Every time the worker starts (install, browser start, any event), so a timer can't be missing.
+ensureAlarm();
+ensureLabAlarm();
 // First install: start from the default list. An update or reload keeps the user's edits
 // (including an emptied list), because the key then already exists.
 chrome.runtime.onInstalled.addListener(async () => {
   const have = await chrome.storage.local.get("sites");
   if (!Array.isArray(have.sites)) await chrome.storage.local.set({ sites: R.DEFAULT_SITES.slice() });
   await syncRegistration();
-  await ensureAlarm();
-  await ensureLabAlarm();
 });
 chrome.runtime.onStartup.addListener(syncRegistration);
 chrome.permissions.onAdded.addListener(syncRegistration);

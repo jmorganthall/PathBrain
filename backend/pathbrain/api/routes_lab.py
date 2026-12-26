@@ -6,13 +6,16 @@ with no token set they answer 404. The summary is an ordinary read, like the res
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from .. import lab
+from .. import desktop, lab
+from ..config import get_settings
 from ..config_store import get_config
 from ..database import get_session
-from ..domain.lab import HeadToHead, LabBatch, LabStored, LabSummary, LabWindow, Standings
+from ..domain.lab import HeadToHead, LabBatch, LabStatus, LabStored, LabSummary, LabWindow, Standings
 from .routes_field import _token_ok
 
 router = APIRouter()
@@ -23,8 +26,14 @@ SAMPLES_PATH = "/api/lab/samples"
 
 @router.api_route("/lab/window", methods=["GET"], dependencies=[Depends(_token_ok)],
                   response_model=LabWindow)
-def lab_window(session: Session = Depends(get_session)) -> LabWindow:
-    """Is a profile live for testing right now? Asked by the extension every minute."""
+def lab_window(device: str | None = Query(default=None, max_length=64),
+               idle: str | None = Query(default=None, max_length=16),
+               version: str | None = Query(default=None, max_length=32),
+               clock: datetime | None = None, measuring: int | None = None,
+               session: Session = Depends(get_session)) -> LabWindow:
+    """Is it the desktop's turn to measure? Asked by the extension every 30 seconds, and once
+    more with ``measuring`` as it starts a round. Each ask is also its check-in."""
+    desktop.check_in(device=device, idle=idle, measuring=measuring, version=version, clock=clock)
     return lab.current_window(session, get_config(session))
 
 
@@ -32,9 +41,20 @@ def lab_window(session: Session = Depends(get_session)) -> LabWindow:
 def lab_samples(batch: LabBatch, session: Session = Depends(get_session)) -> LabStored:
     """Append one round of page loads for the window it measured."""
     try:
-        return lab.store_batch(session, batch)
+        stored = lab.store_batch(session, batch)
     except lab.BatchRefused as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    cfg = lab.lab_config(get_config(session))
+    desktop.round_stored(batch.window_id, stored.stored, len(cfg.sites) * cfg.loads_per_site,
+                         batch.device)
+    return stored
+
+
+@router.api_route("/lab/status", methods=["GET"], response_model=LabStatus)
+def lab_status(session: Session = Depends(get_session)) -> LabStatus:
+    """Is the test desktop connected, in use, ready or measuring?"""
+    return desktop.status(lab.lab_config(get_config(session)),
+                          token_set=bool(get_settings().field_ingest_token.get_secret_value()))
 
 
 @router.api_route("/lab/summary", methods=["GET"], response_model=LabSummary)

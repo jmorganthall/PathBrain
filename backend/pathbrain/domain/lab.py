@@ -2,15 +2,16 @@
 load the extension measured there, and the per-profile summary."""
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 from sqlalchemy.types import JSON, TypeDecorator
 
 
 class LabConfig(BaseModel):
     """The ``lab`` config section. ``sites`` must also be on the extension's site list on
-    the desktop; ``max_window_minutes`` keeps a wedged run from holding a window open."""
+    the desktop. A run past ``max_window_minutes`` opens no window."""
 
     enabled: bool = False
     sites: list[str] = Field(default_factory=lambda: [
@@ -31,7 +32,8 @@ class LongTasks(BaseModel):
     model_config = ConfigDict(extra="forbid")
     count: int = 0
     total_ms: float = 0
-    tbt_ms: float = 0
+    #: The extension's own name for it; ``tbt_ms`` is what this field was called before.
+    blocking_ms: float = Field(default=0, validation_alias=AliasChoices("blocking_ms", "tbt_ms"))
     window_ms: float = 0
 
 
@@ -67,6 +69,44 @@ class LabWindow(BaseModel):
     sites: list[str] = Field(default_factory=list)
     loads_per_site: int = 0
     reason: str = ""
+
+
+class LabCheckIn(BaseModel):
+    """The desktop's latest ask for a window (`pathbrain.desktop`)."""
+
+    at: datetime
+    device: Optional[str] = None
+    idle: Optional[str] = None  # chrome.idle: active, idle or locked. None: an old extension
+    version: Optional[str] = None
+    clock_skew_s: Optional[float] = None  # desktop clock minus the NAS's. None: not sent
+
+
+class LabTurn(BaseModel):
+    """The desktop's turn in one run (`desktop.give_turn`)."""
+
+    run_id: int
+    started: bool = False
+    done: bool = False
+
+
+class LabRound(BaseModel):
+    """The latest round the desktop posted."""
+
+    at: datetime
+    window_id: int
+    loads: int
+    expected: int
+    device: Optional[str] = None
+
+
+class LabStatus(BaseModel):
+    """What the test desktop is doing right now."""
+
+    state: Literal["no_token", "off", "never_seen", "gone", "in_use", "ready", "measuring"]
+    enabled: bool
+    check_in: Optional[LabCheckIn] = None  # None: nothing heard since PathBrain started
+    last_round: Optional[LabRound] = None  # None: no round since PathBrain started
+    clock_skewed: bool = False
 
 
 class LabBatch(BaseModel):

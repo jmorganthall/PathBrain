@@ -2,10 +2,11 @@
 
 The NAS's headless Chromium is a weak instrument: a busy NAS moved scores about 30 times
 more than the profiles did. The lab moves the measuring to a wired desktop. The field
-recorder extension, in lab mode, asks PathBrain every minute whether a profile is live for
-testing (:func:`current_window`). PathBrain answers with the run in progress, because a run
-is exactly the stretch of time where one profile is applied and checked: the runner reads
-the firewall's fingerprint at the start and fails the run if it moved by the end. The
+recorder extension, in lab mode, asks PathBrain every 30 seconds whether a profile is live for
+testing (:func:`current_window`). PathBrain answers with the run in progress once
+it is the desktop's turn in it (`desktop.give_turn`), because a run is exactly the stretch of
+time where one profile is applied and checked: the runner reads the firewall's fingerprint
+at the start and fails the run if it moved by the end. The
 desktop loads the lab sites in a window of its own, then posts what each load measured
 (:func:`store_batch`).
 
@@ -23,6 +24,7 @@ from statistics import median
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import desktop
 from .background_load import condition_of
 from .domain.lab import (
     DEFAULT_RULE,
@@ -66,7 +68,7 @@ def _as_utc(dt: datetime | None) -> datetime | None:
 
 
 def current_window(session: Session, config: dict, *, now: datetime | None = None) -> LabWindow:
-    """The run in progress, if the lab is on and a run is measuring a known profile."""
+    """The run in progress, if the lab is on and it is the desktop's turn in that run."""
     cfg = lab_config(config)
     if not cfg.enabled:
         return LabWindow(open=False, reason="lab_off")
@@ -78,6 +80,8 @@ def current_window(session: Session, config: dict, *, now: datetime | None = Non
     run, fp = (row[0], row[1]) if row is not None else (None, None)
     if run is None or run.started_at is None:
         return LabWindow(open=False, reason="no_run")
+    if desktop.turn_run_id() != run.id:
+        return LabWindow(open=False, reason="nas_measuring")
     if now - _as_utc(run.started_at) > timedelta(minutes=cfg.max_window_minutes):
         return LabWindow(open=False, reason="run_too_old")
     if not fp:
@@ -161,7 +165,7 @@ _FROM_RECORD = {
     "first_paint": lambda r: r.fcp_ms,
     "time_to_first_byte": lambda r: r.ttfb_ms,
     "layout_shift": lambda r: r.cls,
-    "blocking_time": lambda r: r.long_tasks.tbt_ms if r.long_tasks else None,
+    "blocking_time": lambda r: r.long_tasks.blocking_ms if r.long_tasks else None,
     "long_task_time": lambda r: r.long_tasks.total_ms if r.long_tasks else None,
     "long_task_count": lambda r: r.long_tasks.count if r.long_tasks else None,
 }

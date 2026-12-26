@@ -9,6 +9,7 @@ import type {
   BaselineConfig,
   BaselineTest,
   BenchmarkConfig,
+  LabStatus,
   BrowserClient,
   ConfigSnapshot,
   DiscoverResponse,
@@ -676,6 +677,9 @@ export const api = {
 
   // The self-update ledger: every attempt and whether the build actually changed.
   updateLog: (limit = 10) => request<UpdateLog>(`/update/log?limit=${limit}`),
+
+  // The test desktop (the lab extension)
+  labStatus: () => request<LabStatus>("/lab/status"),
 
   // Config
   config: () => request<BenchmarkConfig>("/config"),

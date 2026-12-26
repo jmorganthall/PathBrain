@@ -74,6 +74,10 @@
   }
 
   $("labform").addEventListener("submit", saveLab);
+  $("labcheck").addEventListener("click", () => {
+    chrome.runtime.sendMessage({ type: "pb-lab-check" });
+    say("A window opens, loads up to five of your sites once, and closes. Leave it uncovered.");
+  });
   $("add").addEventListener("submit", (e) => {
     e.preventDefault();
     addSite($("site").value).then(() => { $("site").value = ""; });

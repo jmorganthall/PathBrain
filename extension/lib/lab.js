@@ -1,8 +1,8 @@
 /*
  * PathBrain Field Recorder — lab mode helpers (pure; tested in test/lab.test.js).
  *
- * In lab mode the extension is PathBrain's test machine: once a minute it asks PathBrain
- * whether a profile is live for testing (GET /api/lab/window). When one is, and nobody is
+ * In lab mode the extension is PathBrain's test machine: every 30 seconds it asks PathBrain
+ * whether it is this computer's turn to measure (GET /api/lab/window). When one is, and nobody is
  * using this computer, it loads the lab sites in a window of its own, collects the record
  * each load makes, and posts the round (POST /api/lab/samples). PathBrain switches the
  * settings; this computer does the measuring.
@@ -12,15 +12,24 @@
 
   const WINDOW_PATH = "/api/lab/window";
   const SAMPLES_PATH = "/api/lab/samples";
+  /** How often to ask (Chrome's floor for an alarm is 30 s). Each ask is also a check-in. */
+  const ASK_EVERY_MIN = 0.5;
   /** Run a round only after this long with no keyboard or mouse input here. */
   const IDLE_SECONDS = 300;
-  /** Give up waiting for one page to finish loading after this long. */
-  const PAGE_TIMEOUT_MS = 30000;
+  /** Give up waiting for one page after this long. Under 30 s: Chrome stops a service worker
+   *  that has had no event for that long, which would end the round with it. */
+  const PAGE_TIMEOUT_MS = 25000;
   /** After the load event, wait this long so late paints (LCP) land before the page is left. */
   const SETTLE_MS = 3000;
   const MAX_LOADS = 60;
 
-  function windowUrl(origin) { return origin + WINDOW_PATH; }
+  /** The ask, carrying what PathBrain shows about this computer. No token in the address. */
+  function windowUrl(origin, info) {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(info || {})) if (v !== null && v !== undefined && v !== "") q.set(k, String(v));
+    const text = q.toString();
+    return origin + WINDOW_PATH + (text ? "?" + text : "");
+  }
   function samplesUrl(origin) { return origin + SAMPLES_PATH; }
 
   /**
@@ -49,6 +58,12 @@
     return idleState === "idle" || idleState === "locked";
   }
 
+  /** Is an answer to a posted round final? Only no answer, a server error or a token problem
+   *  is worth another try; anything else would be refused again. */
+  function roundSettled(status) {
+    return status !== 0 && status < 500 && ![401, 403, 404].includes(status);
+  }
+
   /** The upload body for one round. ``device`` is trimmed and capped; empty becomes null. */
   function batchBody(windowId, device, records) {
     const name = typeof device === "string" ? device.trim().slice(0, 64) : "";
@@ -69,8 +84,8 @@
     return init;
   }
 
-  const api = { WINDOW_PATH, SAMPLES_PATH, IDLE_SECONDS, PAGE_TIMEOUT_MS, SETTLE_MS, MAX_LOADS,
-    windowUrl, samplesUrl, roundPlan, shouldRun, batchBody, authInit };
+  const api = { WINDOW_PATH, SAMPLES_PATH, ASK_EVERY_MIN, IDLE_SECONDS, PAGE_TIMEOUT_MS, SETTLE_MS, MAX_LOADS,
+    windowUrl, samplesUrl, roundPlan, shouldRun, roundSettled, batchBody, authInit };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.PathBrainLab = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
