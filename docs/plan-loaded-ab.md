@@ -45,6 +45,27 @@ PathBrain switches settings and keeps the books. A wired desktop does the measur
 8. **Not wired to Auto-apply.** Auto-apply still follows the ring's Verdict. Pointing it at
    the lab rule is part of the switch-over and needs a yes.
 
+## The self-test: is a gap bigger than the noise?
+
+`GET /api/lab/self-test`, or as plain text on the NAS:
+
+    docker exec pathbrain python scripts/lab_self_test.py --days 30
+
+It reads runs already on record and writes nothing. For each metric, in milliseconds where
+the metric has them, and for the NAS browser and the desktop separately:
+
+- **One profile against itself:** 19 of 20 back-to-back rounds differ by less than this.
+- **Best to worst profile:** the distance the profile scatter shows. If it is several times
+  the line above, the scatter is showing real differences.
+- **Smallest gap a match reliably shows**, for 1 to 40 rounds.
+- **The match:** the fastest first paint profile against the fastest largest paint profile
+  (or `--a` and `--b`), paired round by round, and whether each gap is past the noise.
+- **Desktop page loads:** how many planned loads counted, and why the others didn't.
+
+It needs 20 same-profile rounds. Ring nights supply them (its reference profile recurs), and
+so does **Test current profile**, which never writes the firewall. Runs with background load
+are left out: the question is ordinary page loading.
+
 ## Field records (everyday browsing)
 
 The extension's field mode stays as is, on your everyday browser: the before/after check on
