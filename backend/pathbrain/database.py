@@ -361,6 +361,9 @@ def _migrate(eng=None) -> None:
         "benchmark_results": {
             "raw": "JSON",
         },
+        "lab_samples": {
+            "link": "VARCHAR(8)",
+        },
         "portable_runs": {
             "home_detection": "VARCHAR(16)",
             "egress_ip": "VARCHAR(96)",

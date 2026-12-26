@@ -27,7 +27,7 @@ from statistics import median
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import desktop
+from . import desktop, pc_links
 from .background_load import condition_of
 from .domain.lab import (
     PAIR_GAP_MINUTES,
@@ -107,9 +107,11 @@ def store_batch(session: Session, batch: LabBatch) -> LabStored:
     if known is None:
         raise BatchRefused(f"no run {batch.window_id}")
     now = datetime.now(timezone.utc)
+    links = pc_links.current(session)
+    link = links[batch.device] if batch.device in links else None
     for seq, rec in enumerate(batch.records):
         session.add(LabSample(received_at=now, run_id=batch.window_id, device=batch.device,
-                              seq=seq, record=rec))
+                              link=link, seq=seq, record=rec))
     session.commit()
     log.info("Lab: stored %d load(s) for run %s from %s", len(batch.records), batch.window_id,
              batch.device or "an unnamed device")
@@ -217,7 +219,7 @@ def window_readings(session: Session, fingerprints: set[str] | None, *, days: in
         .join(Run, LabSample.run_id == Run.id)
         .where(Run.status == RunStatus.COMPLETE, LabSample.received_at >= since)
     ).all()
-    runs: dict[int, tuple[Run, str, str | None]] = {}
+    runs: dict[int, tuple[Run, str, LabSample]] = {}
     values: dict[int, dict[str, dict[str, list[float]]]] = defaultdict(
         lambda: defaultdict(lambda: defaultdict(list)))
     for sample, run, fp in rows:
@@ -226,17 +228,17 @@ def window_readings(session: Session, fingerprints: set[str] | None, *, days: in
         rec = sample.record
         if why_not_counted(rec, run, fp):
             continue
-        runs[run.id] = (run, fp, sample.device)
+        runs[run.id] = (run, fp, sample)
         for m, read in _FROM_RECORD.items():
             v = read(rec)
             if v is not None:
                 values[run.id][_site_of(rec.host, sites)][m].append(float(v))
     out: list[WindowReading] = []
-    for run_id, (run, fp, device) in runs.items():
+    for run_id, (run, fp, sample) in runs.items():
         probe = [ms for _t, ms in run.background_load.probe_ms] if run.background_load else []
         out.append(WindowReading(
             window_id=run_id, fingerprint=fp, condition=condition_of(run.background_load),
-            started_at=as_utc(run.started_at), device=device,
+            started_at=as_utc(run.started_at), device=sample.device, link=sample.link,
             sites={site: {m: median(v) for m, v in by_metric.items()}
                    for site, by_metric in values[run_id].items()},
             slowest={site: {slow: max(by_metric[m]) for m, slow in zip(PAINTS, SLOW_PAINTS)
@@ -299,14 +301,14 @@ def _enough_pairs(questions: int) -> int:
 
 def _pair_up(readings: list[WindowReading], a: str, b: str) -> list[tuple[WindowReading, WindowReading]]:
     """Back-to-back windows of a and b, each window used once, as (a's, b's). ``readings``
-    is oldest first and all under one condition. Both must come from the same PC: across two
-    machines the gap would be the machines', not the profiles'."""
+    is oldest first and all under one condition. Both must come from the same PC, connected the
+    same way: otherwise the gap would be the machines' or the cable's, not the profiles'."""
     mine = [r for r in readings if r.fingerprint in (a, b)]
     pairs: list[tuple[WindowReading, WindowReading]] = []
     i = 0
     while i < len(mine) - 1:
         x, y = mine[i], mine[i + 1]
-        if (x.fingerprint != y.fingerprint and x.device == y.device and set(x.sites) & set(y.sites)
+        if (x.fingerprint != y.fingerprint and (x.device, x.link) == (y.device, y.link) and set(x.sites) & set(y.sites)
                 and y.started_at - x.started_at <= timedelta(minutes=PAIR_GAP_MINUTES)):
             pairs.append((x, y) if x.fingerprint == a else (y, x))
             i += 2
