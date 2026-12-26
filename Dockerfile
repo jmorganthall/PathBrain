@@ -30,6 +30,8 @@ COPY backend/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY backend/ ./backend/
+# The browser extension, served as a download (`extension_package`).
+COPY extension/ ./extension/
 COPY --from=frontend /frontend/dist ./frontend/dist
 
 # Stamp the commit this image was built from (CI passes --build-arg GIT_SHA=$github.sha)

@@ -337,6 +337,11 @@ def _loop(stop: threading.Event) -> None:
             relief = resource_guard.relieve(**resource_guard.default_relievers())
             hold_scheduled = bool(relief.get("hold_scheduled"))
 
+            # A Run now session ends when its desktop goes silent, or in time for the night.
+            from . import run_now
+
+            run_now.watch()
+
             # The nightly schedules are checked BEFORE the busy gate below, because they
             # do not need the pipeline free: both engines take the coordination lock on
             # their own thread and queue behind whatever is running. Checking them after

@@ -7,11 +7,11 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from pydantic import SecretStr
 
-from pathbrain import lab
+from pathbrain import desktop, lab
 from pathbrain.config import get_settings
 from pathbrain.config_store import save_config
 from pathbrain.database import session_scope
-from pathbrain.domain.lab import LabBatch
+from pathbrain.domain.lab import LabBatch, LabTurn
 from pathbrain.models import LabSample, Run, RunStatus
 
 TOKEN = "lab-test-token-3c1d"
@@ -26,6 +26,14 @@ def _no_running_runs():
     with session_scope() as s:
         s.query(Run).filter(Run.status == RunStatus.RUNNING).update({"status": RunStatus.FAILED})
         s.commit()
+    desktop.reset()
+    yield
+    desktop.reset()
+
+
+def _turn(run_id):
+    """It is the desktop's turn in this run."""
+    desktop._turn = LabTurn(run_id=run_id)
 
 
 @pytest.fixture()
@@ -50,7 +58,7 @@ def _run(status=RunStatus.RUNNING, fp="fp-a", started=None, finished=None) -> in
 def _rec(host="www.wikipedia.org", fcp=200.0, lcp=400.0, at=None, hidden=False) -> dict:
     return {"v": 1, "host": host, "recorded_at": (at or NOW).isoformat(), "nav_type": "navigate",
             "ttfb_ms": 50.0, "fcp_ms": fcp, "lcp_ms": lcp, "cls": 0.0,
-            "long_tasks": {"count": 0, "total_ms": 0, "tbt_ms": 0, "window_ms": 10000},
+            "long_tasks": {"count": 0, "total_ms": 0, "blocking_ms": 0, "window_ms": 10000},
             "hidden_before_paint": hidden}
 
 
@@ -68,6 +76,9 @@ def test_the_window_needs_the_token(client, token):
 def test_a_running_run_opens_a_window_with_its_profile(client, token):
     _lab_on(sites=["wikipedia.org"], loads_per_site=3)
     rid = _run(fp="fp-live")
+    waiting = client.get("/api/lab/window", headers=AUTH).json()
+    assert waiting["open"] is False and waiting["reason"] == "nas_measuring"
+    _turn(rid)
     body = client.get("/api/lab/window", headers=AUTH).json()
     assert body["open"] is True and body["window_id"] == rid and body["fingerprint"] == "fp-live"
     assert body["sites"] == ["wikipedia.org"] and body["loads_per_site"] == 3
@@ -76,11 +87,12 @@ def test_a_running_run_opens_a_window_with_its_profile(client, token):
 def test_a_stale_or_unread_run_opens_nothing():
     cfg = {"lab": {"enabled": True, "max_window_minutes": 30}}
     stale = _run(started=NOW - timedelta(hours=2))
+    _turn(stale)
     with session_scope() as s:
         assert lab.current_window(s, cfg, now=NOW).reason == "run_too_old"
         s.get(Run, stale).status = RunStatus.FAILED
         s.commit()
-    _run(fp=None)
+    _turn(_run(fp=None))
     with session_scope() as s:
         assert lab.current_window(s, cfg, now=NOW).reason == "profile_unknown"
 
@@ -127,8 +139,9 @@ def test_the_summary_is_readable(client):
     assert r.status_code == 200 and r.json()["days"] == 3
 
 
-def _window(fp, start, lcp, fcp, probe=None) -> int:
-    """A completed run of profile ``fp`` with one counted load and, optionally, a probe."""
+def _window(fp, start, lcp=400, fcp=200, cls=0.0, probe=None, sites=None) -> int:
+    """A completed run of profile ``fp``. ``sites`` maps a host to (fcp, lcp, cls); without it,
+    one wikipedia load. ``probe`` makes it a run under the household load."""
     from pathbrain.domain.background_load import LoadReport
 
     rid = _run(RunStatus.COMPLETE, fp, start, start + timedelta(minutes=4))
@@ -137,57 +150,126 @@ def _window(fp, start, lcp, fcp, probe=None) -> int:
             s.get(Run, rid).background_load = LoadReport(enabled=True, recipe_id="r1", delivered=True,
                                                          probe_ms=[(1.0, probe), (2.0, probe)])
             s.commit()
+        loads = sites or {"www.wikipedia.org": (fcp, lcp, cls)}
         lab.store_batch(s, LabBatch(window_id=rid, records=[
-            _rec(fcp=fcp, lcp=lcp, at=start + timedelta(minutes=1))]))
+            {**_rec(host=host, fcp=f, lcp=lc, at=start + timedelta(minutes=1)), "cls": shift}
+            for host, (f, lc, shift) in loads.items()]))
     return rid
 
 
-def test_head_to_head_counts_each_metric_under_a_metric_order_rule():
-    t0 = NOW - timedelta(hours=3)
-    a, b = "h2h-a", "h2h-b"
-    # Pair 1: a wins largest paint, b wins first paint and latency -> a wins the pair.
-    _window(a, t0, lcp=500, fcp=300, probe=40)
-    _window(b, t0 + timedelta(minutes=5), lcp=600, fcp=250, probe=20)
-    # Pair 2: largest paint ties -> first paint decides, for b.
-    _window(b, t0 + timedelta(minutes=20), lcp=550, fcp=200)
-    _window(a, t0 + timedelta(minutes=25), lcp=550, fcp=260)
-    # A lone window far later pairs with nothing.
-    _window(a, t0 + timedelta(hours=2), lcp=100, fcp=100)
+def _race(a, b, n, a_kw, b_kw, hours_ago=20):
+    """n back-to-back pairs, 10 minutes apart, each a little different, as real loads are."""
+    t0 = NOW - timedelta(hours=hours_ago)
+    for i in range(n):
+        for fp, kw, minute in ((a, a_kw, 0), (b, b_kw, 5)):
+            moved = {k: v + i if k in ("fcp", "lcp") else v * (1 + i / 100) if k == "cls" and fp == a else v
+                     for k, v in kw.items()}
+            _window(fp, t0 + timedelta(minutes=10 * i + minute), **moved)
+
+
+def _h2h(a, b, **kw):
     with session_scope() as s:
-        h = lab.head_to_head(s, a, b, days=1,
-                             rule=("largest_paint", "first_paint", "latency_under_load"))
-    assert h.pairs == 2 and h.a_wins == 1 and h.b_wins == 1 and h.ties == 0
-    by = {m.metric: m for m in h.metrics}
-    assert (by["largest_paint"].a_wins, by["largest_paint"].b_wins, by["largest_paint"].ties) == (1, 0, 1)
-    assert (by["first_paint"].a_wins, by["first_paint"].b_wins) == (0, 2)
-    # Latency only measured in pair 1, so only one result there.
-    assert (by["latency_under_load"].a_wins, by["latency_under_load"].b_wins) == (0, 1)
-    assert by["largest_paint"].median_gap == 50.0  # (600-500, 550-550) -> median 50
-    assert [r.decided_by for r in h.results] == ["largest_paint", "first_paint"]
-    # Every lab metric is won separately and kept with the pair's raw medians.
-    assert by["time_to_first_byte"].ties == 2 and h.results[0].a_metrics["largest_paint"] == 500
+        return lab.head_to_head(s, a, b, days=2, **kw)
 
 
-def test_the_paint_intersection_rule_picks_the_side_nearest_both_bests():
-    t0 = NOW - timedelta(hours=6)
-    a, b = "int-a", "int-b"
-    # a wins largest paint by 2% but loses first paint by 30%: b is nearer the best of both.
-    _window(a, t0, lcp=510, fcp=390)
-    _window(b, t0 + timedelta(minutes=5), lcp=520, fcp=300)
+def _by(h):
+    return {m.metric: m for m in h.metrics}
+
+
+def test_what_the_extension_really_sends_is_accepted(client, token):
+    """The recorder names a page's blocking time ``blocking_ms``. PathBrain knew it only as
+    ``tbt_ms`` and refused every upload; the real extension code writes this record."""
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    if shutil.which("node") is None:
+        pytest.skip("node is not installed")
+    record_js = Path(__file__).resolve().parents[2] / "extension" / "lib" / "record.js"
+    made = subprocess.run(["node", "-e", (
+        f"const R=require({json.dumps(str(record_js))});"
+        "console.log(JSON.stringify(R.buildRecord({url:'https://www.reddit.com/',"
+        "navigation:{type:'navigate',responseStart:40},fcp:200,lcp:400,shifts:[],"
+        "longTasks:[{startTime:10,duration:120}],hiddenBeforePaint:false},['reddit.com'])))")],
+        capture_output=True, text=True, check=True)
+    rid = _run()
+    r = client.post("/api/lab/samples", headers=AUTH,
+                    json={"window_id": rid, "records": [json.loads(made.stdout)]})
+    assert r.status_code == 200, r.text
     with session_scope() as s:
-        h = lab.head_to_head(s, a, b, days=1)  # default rule: paint intersection, then latency
-        st = lab.standings(s, days=1)
-    assert h.rule == ["paint_intersection", "latency_under_load"]
-    assert h.results[0].winner == "b" and h.results[0].decided_by == "paint_intersection"
-    order = [p.fingerprint for p in st.profiles if p.fingerprint in (a, b)]
-    assert order == [b, a]
+        assert s.query(LabSample).filter_by(run_id=rid).one().record.long_tasks.blocking_ms == 70
 
 
-def test_a_rule_naming_an_unknown_metric_is_refused(client):
-    assert client.get("/api/lab/head-to-head?a=x&b=y&rule=vibes").status_code == 422
-    assert client.get("/api/lab/standings").status_code == 200
+def test_each_metric_is_judged_on_its_own_and_a_split_is_a_trade_off():
+    # Faster first paint against steadier layout: each clearly better on something.
+    _race("tr-a", "tr-b", 10, {"fcp": 500, "lcp": 800, "cls": 0.2}, {"fcp": 600, "lcp": 800, "cls": 0.1})
+    h = _h2h("tr-a", "tr-b")
+    m = _by(h)
+    assert (m["first_paint"].call, m["largest_paint"].call, m["layout_shift"].call) == ("a", "unclear", "b")
+    assert h.outcome == "trade_off" and h.winner is None
+    said = lab.describe(h, "tr-a")
+    assert "first paint 18% better (10 of 10)" in said and "layout shift 71% worse" in said
 
 
-def test_head_to_head_is_readable(client):
+def test_a_paint_split_goes_to_the_side_clearly_nearer_both_bests():
+    # b gives up 2% on largest paint and gains 30% on first paint.
+    _race("int-a", "int-b", 10, {"fcp": 390, "lcp": 510}, {"fcp": 300, "lcp": 520})
+    h = _h2h("int-a", "int-b")
+    m = _by(h)
+    assert (m["first_paint"].call, m["largest_paint"].call) == ("b", "a")
+    assert h.outcome == "won" and h.winner == "b" and h.paint_distance_pct < 0
+
+
+def test_a_site_is_only_compared_with_itself():
+    """a loads both sites faster, but skipped the slow one half the time. Pooled medians call
+    b faster; site by site a wins every pair."""
+    _lab_on(sites=["wikipedia.org", "youtube.com"])
+    t0 = NOW - timedelta(hours=20)
+    for i in range(10):
+        both = {"www.wikipedia.org": (100 + i, 200 + i, 0), "www.youtube.com": (900 + i, 1900 + i, 0)}
+        slower = {"en.wikipedia.org": (120 + i, 240 + i, 0), "www.youtube.com": (990 + i, 2090 + i, 0)}
+        _window("site-a", t0 + timedelta(minutes=10 * i),
+                sites=both if i % 2 else {"www.youtube.com": both["www.youtube.com"]})
+        _window("site-b", t0 + timedelta(minutes=10 * i + 5), sites=slower)
+    h = _h2h("site-a", "site-b")
+    lcp = _by(h)["largest_paint"]
+    assert h.winner == "a" and (lcp.a_wins, lcp.b_wins) == (10, 0)
+    assert set(lcp.sites) == {"wikipedia.org", "youtube.com"} and all(g > 0 for g in lcp.sites.values())
+    assert h.results[0].sites == ["youtube.com"]  # only the site both sides loaded
+
+
+def test_loaded_and_ordinary_windows_never_mix():
+    _race("cond-a", "cond-b", 10, {"fcp": 200, "lcp": 400}, {"fcp": 260, "lcp": 520})
+    _race("cond-a", "cond-b", 10, {"fcp": 900, "lcp": 1900, "probe": 90},
+          {"fcp": 700, "lcp": 1500, "probe": 40}, hours_ago=10)
+    # An ordinary window next to a loaded one is not a pair.
+    _window("cond-a", NOW - timedelta(hours=3), lcp=1)
+    _window("cond-b", NOW - timedelta(hours=3) + timedelta(minutes=5), lcp=2, probe=40)
+    ordinary, loaded = _h2h("cond-a", "cond-b"), _h2h("cond-a", "cond-b", condition="load:r1")
+    assert (ordinary.winner, ordinary.pairs) == ("a", 10)
+    assert (loaded.winner, loaded.pairs) == ("b", 10)
+    assert _by(loaded)["latency_under_load"].b_wins == 10
+    assert _by(ordinary)["latency_under_load"].pairs == 0
+
+
+def test_the_smoothness_measure_is_swapped_by_one_setting(client):
+    _race("sm-a", "sm-b", 10, {"cls": 0.3}, {"cls": 0.1})
+    assert _h2h("sm-a", "sm-b").judged_on == ["first_paint", "largest_paint", "layout_shift"]
+    assert _h2h("sm-a", "sm-b").winner == "b"
+    assert _h2h("sm-a", "sm-b", smoothness="none").winner is None
+    with session_scope() as s:
+        save_config(s, {"lab": {"smoothness_metric": "blocking_time"}})
+    try:
+        h = _h2h("sm-a", "sm-b")  # the same pairs, re-judged
+        assert h.judged_on[-1] == "blocking_time" and h.winner is None
+    finally:
+        with session_scope() as s:
+            save_config(s, {"lab": {"smoothness_metric": "layout_shift"}})
+    assert client.get("/api/lab/head-to-head?a=x&b=y&smoothness=vibes").status_code == 422
+
+
+def test_the_lab_reads_answer(client):
     r = client.get("/api/lab/head-to-head?a=x&b=y&days=2")
-    assert r.status_code == 200 and r.json()["pairs"] == 0
+    assert r.status_code == 200 and r.json()["pairs"] == 0 and r.json()["outcome"] == "too_few_pairs"
+    assert client.get("/api/lab/matchups?condition=load:r1").json()["condition"] == "load:r1"

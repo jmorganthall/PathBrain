@@ -157,6 +157,13 @@
     return isAllowed(rec.host, sites);
   }
 
+  /** Median gap between frame times (ms), or null when fewer than three frames were drawn. */
+  function frameInterval(times) {
+    if (!times || times.length < 3) return null;
+    const gaps = times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b);
+    return roundMs(gaps[Math.floor(gaps.length / 2)]);
+  }
+
   /** Append, keeping at most ``max`` newest records. Pure: returns a new array. */
   function appendCapped(records, rec, max) {
     const out = (records || []).concat([rec]);
@@ -167,7 +174,7 @@
   const api = {
     RECORD_VERSION, MAX_RECORDS, BLOCKING_THRESHOLD_MS, LOAD_WINDOW_MS, DEFAULT_SITES,
     hostnameOf, normalizeSite, isAllowed, matchPatterns,
-    cumulativeLayoutShift, longTaskSummary, buildRecord, isValidRecord, appendCapped,
+    cumulativeLayoutShift, longTaskSummary, buildRecord, isValidRecord, frameInterval, appendCapped,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.PathBrainRecord = api;

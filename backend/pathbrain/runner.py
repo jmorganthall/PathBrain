@@ -1379,6 +1379,23 @@ def execute_run(run_id: int, *, teardown: bool = True) -> None:
                 run.iterations_completed = i + 1
                 session.commit()  # surface progress to pollers
 
+            # The test desktop's turn (`desktop`): with the NAS done, a ready desktop measures
+            # the same profile while this run still holds it. Nothing is pending on this
+            # session here, so the desktop's upload is never blocked by it.
+            from . import desktop as _desktop
+            from .lab import lab_config as _lab_config
+
+            turn = _desktop.give_turn(run_id, _lab_config(config),
+                                      stopped=lambda: _stop_reason(run_id) is not None,
+                                      beat=coordinator.beat)
+            if turn == "stopped":
+                run.status = RunStatus.FAILED
+                run.error = (f"{(_stop_reason(run_id) or CANCELLED_PREFIX).rstrip('.')}. Stopped while "
+                             "the test desktop was measuring; nothing from this run was scored.")
+                run.finished_at = datetime.now(timezone.utc)
+                session.commit()
+                return
+
             # Per-plugin display aggregation (median central value + per-metric stats).
             # Store the raw observations per iteration as the immutable source of truth.
             for plugin in plugins:

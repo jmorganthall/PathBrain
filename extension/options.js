@@ -37,12 +37,13 @@
     }
     $("upstate").textContent = parts.join(" ");
     $("count").textContent = `${records.length} record${records.length === 1 ? "" : "s"} stored (newest ${R.MAX_RECORDS} kept).`;
-    const { lab, lab_status } = await chrome.storage.local.get({ lab: null, lab_status: null });
+    const { lab, lab_status, lab_lock_test } = await chrome.storage.local.get({ lab: null, lab_status: null, lab_lock_test: null });
     $("labon").checked = !!(lab && lab.enabled);
     if (lab && lab.device && document.activeElement !== $("device")) $("device").value = lab.device;
     const labParts = [lab && lab.enabled ? "This browser is PathBrain's test machine." : "Lab mode is off."];
     if (lab_status && lab_status.at) labParts.push(`Last ${new Date(lab_status.at).toLocaleString()}: ${lab_status.message}`);
     $("labstate").textContent = labParts.join(" ");
+    $("lockstate").textContent = lab_lock_test ? [`Lock test, ${new Date(lab_lock_test.at).toLocaleString()}`].concat(lab_lock_test.lines).join("\n") : "";
   }
 
   async function saveLab(event) {
@@ -73,7 +74,17 @@
     say(`Stopped recording ${site}. Its earlier records are kept until you clear them.`);
   }
 
+  // A copy downloaded from PathBrain knows its address; offer it until one is saved.
+  fetch(chrome.runtime.getURL("pathbrain.json")).then((r) => r.json()).then(({ server }) => {
+    if (!$("server").value && U.normalizeServer(server)) $("server").value = U.normalizeServer(server);
+  }).catch(() => { /* not a downloaded copy */ });
+
   $("labform").addEventListener("submit", saveLab);
+  $("labcheck").addEventListener("click", () => {
+    chrome.runtime.sendMessage({ type: "pb-lab-check" });
+    say("A window opens, loads up to five of your sites once, and closes. Leave it uncovered.");
+  });
+  $("locktest").addEventListener("click", () => chrome.runtime.sendMessage({ type: "pb-lock-test" }));
   $("add").addEventListener("submit", (e) => {
     e.preventDefault();
     addSite($("site").value).then(() => { $("site").value = ""; });
