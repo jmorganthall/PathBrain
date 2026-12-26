@@ -31,7 +31,7 @@ class LabConfig(BaseModel):
     #: Three, so one odd load cannot move a site's median (the median of two is their average).
     loads_per_site: int = 3
     max_window_minutes: float = 30
-    #: The device name of the only PC that may measure. None means any ready PC may.
+    #: The device name of the only PC that may measure. None means the best one that is free.
     device: Optional[str] = Field(default=None, max_length=64)
     #: When True, the lab's paired matches decide the Verdict (`lab.decide`), so Auto-apply
     #: follows them. Until they name a winner the sitting crown is held: no switch, no
@@ -128,6 +128,10 @@ class LabWindow(BaseModel):
     reason: str = ""
     #: A person pressed Force test now for this PC: measure at once, even while it is in use.
     forced: bool = False
+    #: Nothing is being measured and this PC's specs are due (`pc_rank`): send a report now.
+    report_due: bool = False
+    #: This PathBrain takes each page load as it finishes (``POST /api/lab/load``).
+    live: bool = True
     #: Only for a desktop in Run now: is there still a session for it to measure?
     run_now: Optional[Literal["running", "queued", "ended"]] = None
 
@@ -176,6 +180,16 @@ class LabRound(BaseModel):
     loads: int
     expected: int
     device: Optional[str] = None
+
+
+class LiveRound(BaseModel):
+    """The round being measured now, load by load. For showing only: what counts is the
+    finished round, stored whole, so one that stops part-way leaves nothing behind."""
+
+    run_id: int
+    device: Optional[str] = None  # None means the PC's extension was given no name
+    expected: int  # pages in the round
+    records: list[LabRecord] = Field(default_factory=list)
 
 
 class LabStatus(BaseModel):
@@ -228,6 +242,8 @@ class LabSummary(BaseModel):
 LAB_METRICS = ("largest_paint", "first_paint", "latency_under_load", "time_to_first_byte",
                "layout_shift", "blocking_time", "long_task_time", "long_task_count")
 PAINTS = ("first_paint", "largest_paint")
+#: Two rounds further apart than this are not a pair.
+PAIR_GAP_MINUTES = 30
 #: Each paint's slowest load of a site in a round, beside its median above.
 SLOW_PAINTS = ("first_paint_slowest", "largest_paint_slowest")
 
@@ -274,6 +290,7 @@ class LabArrival(BaseModel):
     state: Literal["counted", "waiting", "left_out"]
     reason: Optional[str] = None  # why it was left out
     under_load: bool = False  # measured with the line kept busy, so judged separately
+    live: bool = False  # its round is still going: shown, not stored yet
 
 
 class LabArrivals(BaseModel):
@@ -282,7 +299,8 @@ class LabArrivals(BaseModel):
     status: LabStatus
     testing: bool  # a test is running, on the NAS or the PC
     testing_profile: Optional[str] = None
-    #: Pages in one round. The extension sends a round in one go, when it is finished.
+    #: Pages in one round. They are stored together when it is finished; an up-to-date
+    #: extension also shows each one as it finishes (``live``).
     round_loads: int
     loads_today: int  # in the last 24 hours, counted or not
     smoothness_metric: Optional[SmoothnessMetric] = None

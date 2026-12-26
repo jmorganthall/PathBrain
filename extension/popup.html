@@ -4,17 +4,19 @@
   <meta charset="utf-8">
   <title>PathBrain</title>
   <style>
-    :root { color-scheme: light dark; --fg: #1b1b1f; --muted: #5f6368; --bg: #fff; --accent: #0b57d0; --on: #fff; }
-    @media (prefers-color-scheme: dark) { :root { --fg: #e6e6ea; --muted: #a0a4ab; --bg: #1c1c1f; --accent: #8ab4f8; --on: #1b1b1f; } }
+    :root { color-scheme: light dark; --fg: #1b1b1f; --muted: #5f6368; --bg: #fff; --accent: #0b57d0; --on: #fff; --warn: #b06000; }
+    @media (prefers-color-scheme: dark) { :root { --fg: #e6e6ea; --muted: #a0a4ab; --bg: #1c1c1f; --accent: #8ab4f8; --on: #1b1b1f; --warn: #fdd663; } }
     body { font: 14px/1.5 system-ui, "Segoe UI", sans-serif; color: var(--fg); background: var(--bg); width: 280px; margin: 0; padding: 16px; }
     h1 { font-size: 16px; margin: 0 0 8px; }
     p { margin: 0 0 12px; } .note { color: var(--muted); }
     button { font: inherit; width: 100%; padding: 8px 12px; border-radius: 6px; border: 1px solid var(--accent); cursor: pointer; background: var(--accent); color: var(--on); }
+    #setup { padding: 8px 12px; border: 1px solid var(--warn); border-radius: 6px; }
     button.stop { background: transparent; color: var(--accent); }
     a { color: var(--accent); }
   </style>
 </head>
 <body>
+  <p id="setup" role="alert" hidden></p>
   <h1 id="title">Run now</h1>
   <p id="count" role="status"></p>
   <p id="message" class="note"></p>
@@ -22,6 +24,8 @@
   <p class="note" id="about">Starts a head-to-head session right away. It switches your firewall between
     profiles until you press Stop or come back to this PC, then puts your settings back.</p>
   <a id="settings" href="options.html">Settings</a>
+  <script src="lib/upload.js"></script>
+  <script src="lib/lab.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

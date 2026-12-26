@@ -9,7 +9,7 @@ from __future__ import annotations
 from sqlalchemy import distinct, func, select
 from sqlalchemy.orm import Session
 
-from . import desktop, extension_package, forced_test
+from . import desktop, extension_package, forced_test, pc_rank
 from .domain.devices import DevicesView, TestDevice
 from .domain.lab import LAB_METRICS, LabConfig
 from .lab import METRIC_WORDS, as_utc
@@ -45,6 +45,7 @@ def view(session: Session, cfg: LabConfig, *, token_set: bool) -> DevicesView:
                    func.count(LabSample.id)).group_by(LabSample.device)):
         pcs[name] = TestDevice(kind="pc", name=name, state="gone", cannot_force=forced_test.OFFLINE, last_measured=as_utc(last),
                                tests=tests, pages=pages, measures=measures)
+    ranks = {r.device: r for r in pc_rank.ranks(session)}
     up = desktop.next_up(cfg.device) if cfg.enabled and token_set else None
     for seen, state, _round, skewed in desktop.connected():
         known = pcs[seen.device] if seen.device in pcs else TestDevice(
@@ -55,9 +56,10 @@ def view(session: Session, cfg: LabConfig, *, token_set: bool) -> DevicesView:
             "cannot_force": forced_test.refusal(seen.device, cfg),
             "joins_next_test": up is not None and up.device == seen.device})
     for name, pc in pcs.items():
+        pc.rank = ranks[name] if name in ranks else None
         pc.last_forced = forced_test.latest_result(session, name, cfg)
     return DevicesView(
-        devices=[_server(session), *sorted(pcs.values(), key=lambda d: (d.state == "gone", d.name or ""))],
+        devices=[_server(session), *sorted(pcs.values(), key=lambda d: (d.state == "gone", d.rank.place if d.rank else len(pcs) + 1, d.name or ""))],
         pc_testing_on=cfg.enabled, token_set=token_set, chosen=cfg.device, decides_crown=cfg.decides_crown,
         extension_version=extension_package.version(), forced=forced_test.current(),
         forced_seconds=forced_test.about_seconds(cfg))

@@ -30,6 +30,8 @@
   const RUN_NOW_ASK_MS = 5000;
   /** During a forced round, how often to tell PathBrain how far it is and hear a Stop. */
   const FORCED_ASK_MS = 2000;
+  /** Where each page load goes as it finishes, to show; the round still goes whole at its end. */
+  const LOAD_PATH = "/api/lab/load";
   const FORCE_STOP_PATH = "/api/lab/force/stop";
   /** A page drawn less often than this (normal is about 17 ms at 60 Hz) isn't timed. */
   const MAX_FRAME_MS = 50;
@@ -115,6 +117,20 @@
     return out.join(" ");
   }
 
+  /**
+   * What stops this computer from being a test PC, in words, or null when it is set up. Removing
+   * the extension to update it deletes all of this, and nothing else would say so.
+   */
+  function setupProblem({ upload, lab, allowed }) {
+    if (!upload || !upload.server || !upload.token) {
+      return "Not connected to PathBrain: no address and token are saved. Add them in Settings.";
+    }
+    if (!allowed) return "Not connected: this browser isn't allowed to reach PathBrain's address. Save it again in Settings.";
+    if (!lab || !lab.enabled) return "Lab mode is off, so this PC isn't testing or checking in. Turn it on in Settings.";
+    if (!String(lab.device || "").trim()) return "This PC has no name, so PathBrain can't tell it apart. Add one in Settings.";
+    return null;
+  }
+
   /** The upload body for one round. ``device`` is trimmed and capped; empty becomes null. */
   function batchBody(windowId, device, records) {
     const name = typeof device === "string" ? device.trim().slice(0, 64) : "";
@@ -135,8 +151,8 @@
     return init;
   }
 
-  const api = { WINDOW_PATH, SAMPLES_PATH, ASK_EVERY_MIN, IDLE_SECONDS, PAGE_TIMEOUT_MS, SETTLE_MS, MAX_LOADS, RUN_NOW_PATH, AWAY_SECONDS, RUN_NOW_ASK_MS, FORCED_ASK_MS, FORCE_STOP_PATH,
-    MAX_FRAME_MS, LOCK_WAIT_MS, LOCK_SECOND_PASS_MS, presence, usable, passSummary,
+  const api = { WINDOW_PATH, SAMPLES_PATH, ASK_EVERY_MIN, IDLE_SECONDS, PAGE_TIMEOUT_MS, SETTLE_MS, MAX_LOADS, RUN_NOW_PATH, AWAY_SECONDS, RUN_NOW_ASK_MS, FORCED_ASK_MS, FORCE_STOP_PATH, LOAD_PATH,
+    MAX_FRAME_MS, LOCK_WAIT_MS, LOCK_SECOND_PASS_MS, presence, usable, passSummary, setupProblem,
     windowUrl, samplesUrl, roundPlan, shouldRun, roundSettled, batchBody, authInit };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.PathBrainLab = api;

@@ -49,3 +49,14 @@ test("a round is kept only when another try could work", () => {
   for (const s of [0, 401, 403, 404, 500, 503]) assert.strictEqual(L.roundSettled(s), false, String(s));
   for (const s of [200, 413, 422]) assert.strictEqual(L.roundSettled(s), true, String(s));
 });
+
+test("the popup says what is missing on a computer that can't test", () => {
+  const upload = { server: "http://pb.lan:8000", token: "t" };
+  const lab = { enabled: true, device: "PC" };
+  assert.equal(L.setupProblem({ upload, lab, allowed: true }), null);
+  assert.match(L.setupProblem({ upload: null, lab: null, allowed: false }), /address and token/);
+  assert.match(L.setupProblem({ upload: { server: upload.server, token: "" }, lab, allowed: true }), /address and token/);
+  assert.match(L.setupProblem({ upload, lab, allowed: false }), /isn't allowed/);
+  assert.match(L.setupProblem({ upload, lab: null, allowed: true }), /Lab mode is off/);
+  assert.match(L.setupProblem({ upload, lab: { enabled: true, device: " " }, allowed: true }), /no name/);
+});

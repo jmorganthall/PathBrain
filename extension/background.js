@@ -3,10 +3,11 @@
  * the keeper of the content-script registration: the recorder runs only on allow-listed
  * hosts the user has granted.
  */
-importScripts("lib/record.js", "lib/upload.js", "lib/lab.js");
+importScripts("lib/record.js", "lib/upload.js", "lib/lab.js", "lib/machine.js");
 const R = globalThis.PathBrainRecord;
 const U = globalThis.PathBrainUpload;
 const L = globalThis.PathBrainLab;
+const M = globalThis.PathBrainMachine;
 const SCRIPT_ID = "pathbrain-recorder";
 
 async function granted(sites) {
@@ -174,7 +175,7 @@ function navigate(tabId, url, timeoutMs) {
   });
 }
 
-async function runRound(urls, { forced = false, onPage = () => {} } = {}) {
+async function runRound(urls, { forced = false, onPage = () => {}, onLoads = null } = {}) {
   labRecords = [];
   // A normal, unfocused window: a minimized or hidden tab never paints, so it would
   // record no FCP/LCP. It closes again when the round ends. A forced round opens in front,
@@ -183,6 +184,7 @@ async function runRound(urls, { forced = false, onPage = () => {} } = {}) {
     width: 1280, height: 900 });
   labTabId = win.tabs[0].id;
   await chrome.storage.local.set({ lab_window_open: win.id });
+  let told = 0;
   try {
     await sleep(500);
     for (const [i, url] of urls.entries()) {
@@ -195,6 +197,8 @@ async function runRound(urls, { forced = false, onPage = () => {} } = {}) {
       if (labStop) throw new Error("stopped");
       await navigate(labTabId, "about:blank", 5000); // leaving the page sends its record
       await sleep(300);
+      // Between two pages, with a blank one open, and finished before the next page starts.
+      if (onLoads && labRecords.length > told) { await onLoads(labRecords.slice(told)); told = labRecords.length; }
     }
     return labRecords.slice();
   } finally {
@@ -213,7 +217,7 @@ async function closeLabWindow() {
 }
 
 async function askForWindow(origin, token, info) {
-  const about = { version: chrome.runtime.getManifest().version, can_force: true, clock: new Date().toISOString() };
+  const about = { version: chrome.runtime.getManifest().version, can_force: true, can_report: true, clock: new Date().toISOString() };
   return fetch(L.windowUrl(origin, Object.assign(about, info)),
     Object.assign(L.authInit(token, "GET"), { signal: AbortSignal.timeout(U.UPLOAD_TIMEOUT_MS) }));
 }
@@ -258,7 +262,7 @@ async function stopForced(tell) {
 }
 
 /** One forced round. Every 2 seconds it says how far it is and hears whether it was stopped. */
-async function forcedRound(origin, token, info, window) {
+async function forcedRound(origin, token, info, window, onLoads) {
   const urls = L.roundPlan(window.sites, window.loads_per_site);
   let page = 0;
   const say = async () => {
@@ -272,7 +276,7 @@ async function forcedRound(origin, token, info, window) {
   await setForced({ on: true, page: 0, pages: urls.length });
   const timer = setInterval(say, L.FORCED_ASK_MS);
   try {
-    return await runRound(urls, { forced: true, onPage: (n) => { page = n; setForced({ page: n }); } });
+    return await runRound(urls, { forced: true, onLoads, onPage: (n) => { page = n; setForced({ page: n }); } });
   } finally {
     clearInterval(timer);
     labForced = false;
@@ -422,6 +426,29 @@ async function lockTest() {
   }
 }
 
+/** Show PathBrain the page loads just finished. Not kept: the whole round follows at its end. */
+async function tellLoads(origin, token, windowId, device, loads) {
+  const good = loads.filter(L.usable).map((g) => g.record);
+  if (!good.length) return;
+  try {
+    await fetch(origin + L.LOAD_PATH, Object.assign(L.authInit(token, "POST", L.batchBody(windowId, device, good)),
+      { signal: AbortSignal.timeout(3000) }));
+  } catch (_e) { /* only the live view misses them */ }
+}
+
+/** This computer's specs and its connection to PathBrain, so the best PC gets picked. */
+async function sendReport(origin, token, device) {
+  labBusy = true;
+  try {
+    const ask = (path) => fetch(origin + path, Object.assign(L.authInit(token, "GET"), { signal: AbortSignal.timeout(U.UPLOAD_TIMEOUT_MS) }));
+    const report = await M.report({ system: chrome.system, ask, now: () => performance.now(), pause: sleep,
+      device: L.batchBody(0, device, []).device, version: chrome.runtime.getManifest().version });
+    await fetch(origin + M.MACHINE_PATH, Object.assign(L.authInit(token, "POST", report), { signal: AbortSignal.timeout(U.UPLOAD_TIMEOUT_MS) }));
+  } catch (_e) { /* PathBrain asks again */ } finally {
+    labBusy = false;
+  }
+}
+
 let labAsking = false;
 let labNext = null;
 
@@ -460,14 +487,16 @@ async function askAndMeasure() {
     await setLabStatus("Couldn't reach PathBrain to ask for a test window.");
     return;
   }
+  if (window.report_due && !labBusy) { await sendReport(origin, upload.token, info.device); return; }
   if (labBusy || !L.shouldRun({ labEnabled: true, idleState: idle, window, lastWindowId: lab_last_window })) return;
   labBusy = true;
   labStop = false;
   try {
     // Say the round is starting, so PathBrain keeps this profile applied until it is in.
     await askForWindow(origin, upload.token, Object.assign({ measuring: window.window_id }, info));
-    const got = window.forced ? await forcedRound(origin, upload.token, info, window)
-      : await runRound(L.roundPlan(window.sites, window.loads_per_site));
+    const onLoads = window.live ? (loads) => tellLoads(origin, upload.token, window.window_id, info.device, loads) : null;
+    const got = window.forced ? await forcedRound(origin, upload.token, info, window, onLoads)
+      : await runRound(L.roundPlan(window.sites, window.loads_per_site), { onLoads });
     const records = got.filter(L.usable).map((g) => g.record);
     labDropped = got.length - records.length;
     await chrome.storage.local.set({ lab_last_window: window.window_id,

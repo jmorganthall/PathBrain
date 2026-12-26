@@ -5059,6 +5059,7 @@ export interface LabArrival {
   smoothness: number | null;
   state: "counted" | "waiting" | "left_out";
   reason: string | null;
+  live: boolean; // its round is still going
   under_load: boolean;
 }
 
@@ -5075,6 +5076,15 @@ export interface LabArrivals {
 }
 
 /** One machine that can run tests: the server itself, or a PC with the extension. */
+/** Where a PC stands among those that have reported their specs, and what that rests on. */
+export interface PcRank {
+  device: string | null;
+  place: number;
+  of: number;
+  score: number;
+  why: string[];
+}
+
 export interface TestDevice {
   kind: "server" | "pc";
   name: string | null;
@@ -5088,6 +5098,7 @@ export interface TestDevice {
   extension_version: string | null;
   cannot_force: string | null;
   last_forced: ForcedResult | null;
+  rank: PcRank | null; // null: the server, or it has not reported its specs yet
   clock_skew_s: number | null;
 }
 
