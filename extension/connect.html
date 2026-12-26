@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connect to PathBrain</title>
+  <style>
+    :root { color-scheme: light dark; --fg: #1b1b1f; --muted: #5f6368; --line: #747780; --bg: #fff; --accent: #0b57d0; --on: #fff; --bad: #b3261e; }
+    @media (prefers-color-scheme: dark) { :root { --fg: #e6e6ea; --muted: #a0a4ab; --line: #8e9199; --bg: #1c1c1f; --accent: #8ab4f8; --on: #1b1b1f; --bad: #f2b8b5; } }
+    body { font: 16px/1.5 system-ui, "Segoe UI", sans-serif; color: var(--fg); background: var(--bg); max-width: 420px; margin: 15vh auto 0; padding: 0 24px; }
+    h1 { font-size: 24px; line-height: 1.25; margin: 0 0 8px; }
+    p { margin: 0 0 24px; } .note { color: var(--muted); font-size: 14px; margin: 16px 0 0; }
+    label { display: block; font-size: 14px; margin: 0 0 4px; }
+    input { box-sizing: border-box; width: 100%; padding: 10px 12px; margin: 0 0 16px; font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 8px; }
+    button { width: 100%; padding: 12px; font: inherit; font-weight: 600; border: 0; border-radius: 8px; background: var(--accent); color: var(--on); cursor: pointer; }
+    button:disabled { opacity: .6; cursor: default; }
+    input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    #problem { color: var(--bad); margin: 16px 0 0; }
+  </style>
+</head>
+<body>
+  <h1>Connect this browser to PathBrain</h1>
+  <p>It will time how fast your test sites load when you&#8217;re not using this computer.</p>
+  <form id="form">
+    <div id="where" hidden>
+      <label for="server">PathBrain&#8217;s address</label>
+      <input id="server" type="text" autocomplete="off" placeholder="http://192.168.1.10:8000">
+    </div>
+    <label for="name">Name for this computer</label>
+    <input id="name" type="text" maxlength="64" autocomplete="off" required>
+    <button id="go" type="submit">Connect</button>
+  </form>
+  <p id="problem" role="alert" hidden></p>
+  <p class="note" id="about"></p>
+  <script src="lib/record.js"></script>
+  <script src="lib/upload.js"></script>
+  <script src="lib/connect.js"></script>
+  <script src="connect.js"></script>
+</body>
+</html>

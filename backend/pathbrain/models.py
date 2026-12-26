@@ -1383,6 +1383,20 @@ class PcLinkSetting(Base):
     link: Mapped[str | None] = mapped_column(String(8), nullable=True)
 
 
+class PcKey(Base):
+    """One browser's key to PathBrain, made when it was connected (`pc_keys`). Revoked, never deleted."""
+
+    __tablename__ = "pc_keys"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    device: Mapped[str] = mapped_column(String(64), index=True)
+    # SHA-256 of the key. The key itself is random and is kept only by the extension.
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    # When it was disconnected or replaced. None means it still works.
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class BlindSessionStatus(str, enum.Enum):
     PENDING = "pending"
     RUNNING = "running"

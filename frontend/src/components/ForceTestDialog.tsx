@@ -30,19 +30,19 @@ export default function ForceTestDialog({ name, seconds, action = "Force test no
   const minutes = Math.max(1, Math.round(seconds / 60));
   return (
     <Dialog open onClose={onCancel} maxWidth="sm" fullWidth>
-      <DialogTitle>Interrupt {name} to test now?</DialogTitle>
+      <DialogTitle>Test now on {name}?</DialogTitle>
       <DialogContent>
-        <Typography variant="body2">This will disrupt anyone using {name}.</Typography>
+        <Typography variant="body2">It runs even if someone is using {name}. Their own tab stays in front.</Typography>
         <Box component="ul" sx={{ pl: 2.5, my: 1.5, typography: "body2", "& li": { mb: 0.5 } }}>
-          <li>A browser window opens in front of what they're doing and loads pages for about {minutes} {minutes === 1 ? "minute" : "minutes"}.</li>
-          <li>Using the PC during the test spoils the results. Pages that get covered, clicked or scrolled don't count.</li>
+          <li>A tab group named PathBrain opens in their browser and loads pages for about {minutes} {minutes === 1 ? "minute" : "minutes"}. The browser shows a bar saying PathBrain is debugging it. That's expected.</li>
+          <li>Heavy use, such as a video call or a download, can spoil the results. Pages loaded while the PC is very busy don't count.</li>
           <li>Firewall settings don't change. It measures the ones in use now.</li>
           <li>Results show on this page but don't pick a winner.</li>
-          <li>To stop it, press Stop here or close the window on {name}.</li>
+          <li>To stop it, press Stop here, or on {name} close the PathBrain tab group or press Cancel on that bar.</li>
         </Box>
         {waits && (
           <Alert severity="warning">
-            PathBrain is busy{queue.blocked_by ? ` with ${queue.blocked_by}` : ""}. The window opens when that ends. If it
+            PathBrain is busy{queue.blocked_by ? ` with ${queue.blocked_by}` : ""}. The test starts when that ends. If it
             takes more than 10 minutes, the test is dropped.
           </Alert>
         )}

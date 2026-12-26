@@ -91,7 +91,7 @@ services:
       # Keep the token in a .env file.
       WATCHTOWER_URL: "${WATCHTOWER_URL:-}"
       WATCHTOWER_TOKEN: "${WATCHTOWER_TOKEN:-}"
-      # Field recorder ingest token (secret, from .env). Empty = ingest off.
+      # Not needed: connect a PC on the Devices page. A shared token here (from .env) also lets PCs in.
       PATHBRAIN_FIELD_INGEST_TOKEN: "${PATHBRAIN_FIELD_INGEST_TOKEN:-}"
     volumes:
       - pathbrain-data:/data

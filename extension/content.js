@@ -17,10 +17,12 @@
 
   const obs = { fcp: null, lcp: null, shifts: [], longTasks: [], resources: [], hiddenBeforePaint: document.visibilityState === "hidden" };
   let sent = false;
-  // Lab rounds only (background.js drops what they flag): was the page hidden before it was
-  // left, and how far apart the screen was drawing. Neither is part of the record.
+  // Lab rounds only (lib/lab.js turns these into flags): was the page hidden before it was
+  // left, and how far apart the screen was drawing.
   let hidden = obs.hiddenBeforePaint;
+  // Null: the page was left before the lab asked, so it was only passed through (a redirect).
   let frameMs = null;
+  const FRAME_WAIT_MS = 1500;
   let touched = false; // someone typed, clicked or scrolled here
   // Read up front: a page that is going away is gone before an async read answers, and its
   // record with it. Until the list arrives nothing is sent.
@@ -67,14 +69,22 @@
     return performance.getEntriesByType("visibility-state").some((e) => e.name === "hidden");
   }
 
+  /** What kind of page this turned out to be: yes/no answers and a status, never its content. */
+  function pageKind() {
+    const nav = performance.getEntriesByType("navigation")[0];
+    return { status: (nav && nav.responseStatus) || null, blocked: R.looksBlocked(document.title)
+      || !!document.querySelector("#challenge-form, #challenge-running, form[action*='captcha' i]"),
+      sign_in: R.looksLikeSignIn(location.hostname + location.pathname) };
+  }
+
   // Asked by the lab once the page has settled, so counting frames can't affect its timings.
   chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     if (!msg || msg.type !== "pb-frames") return undefined;
     const at = [];
-    const done = () => { if (reply) { frameMs = R.frameInterval(at); reply(frameMs); reply = null; } };
+    const done = () => { if (reply) { frameMs = R.frameInterval(at) ?? FRAME_WAIT_MS; reply(Object.assign(pageKind(), { frame_ms: frameMs })); reply = null; } };
     const step = (t) => { at.push(t); if (at.length > 10) done(); else requestAnimationFrame(step); };
     requestAnimationFrame(step);
-    setTimeout(done, 1500);
+    setTimeout(done, FRAME_WAIT_MS);
     return true; // answered later
   });
 

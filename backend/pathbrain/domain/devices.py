@@ -44,6 +44,16 @@ class MachineReportJSON(TypeDecorator):
         return MachineReport.model_validate(value)
 
 
+class LockTest(BaseModel):
+    """What Test while locked found on one PC, in words (`lock_test`)."""
+
+    model_config = ConfigDict(extra="forbid")
+    device: Optional[str] = Field(default=None, max_length=64)  # None: the extension has no name set
+    at: datetime
+    lines: list[str] = Field(max_length=40)
+    done: bool = False
+
+
 class PcRank(BaseModel):
     """Where a PC stands among those that have reported, and what that rests on."""
 
@@ -74,14 +84,23 @@ class TestDevice(BaseModel):
     updates: Optional[SelfUpdate] = None  # None means the server, not heard from, or too old to say
     #: None: Force test now works on it. Otherwise why not, in words.
     cannot_force: Optional[str] = None
+    can_lock_test: bool = False  # connected, with an extension that knows how (0.7.4 and later)
+    lock_test: Optional[LockTest] = None  # None means not run since PathBrain started
     last_forced: Optional[ForcedResult] = None  # None means it never finished a forced test
+    #: It was connected with Connect this browser, so it has a key of its own to take back.
+    has_key: bool = False
     link: Optional[PcLink] = None  # as set by a person. None means the server, or not set
     rank: Optional[PcRank] = None  # None means the server, or it hasn't reported its specs yet
+    locked_ok: Optional[bool] = None  # `LabCheckIn.locked_ok`. None: not known yet, or the server
     clock_skew_s: Optional[float] = None  # set only when it is off by enough to lose page loads
 
 
 #: The lengths that measure on a PC at once instead of waiting for it to be idle.
 ShortMinutes = Literal[1, 5]
+
+
+class PcName(BaseModel):
+    device: str = Field(min_length=1, max_length=64)
 
 
 class LinkChoice(BaseModel):
@@ -159,10 +178,11 @@ class ForceAnswer(BaseModel):
 class DevicesView(BaseModel):
     devices: list[TestDevice]
     pc_testing_on: bool
-    #: Without an upload token on the server no PC can connect.
+    #: Is any PC let in: connected on this page, or by the token in the server's settings?
     token_set: bool
     #: The only PC that may measure (``lab.device``). None means the best one that is free.
     chosen: Optional[str] = None
+    sites: list[str]  # what the PCs load, so a browser can be allowed them all as it connects
     decides_crown: bool = False
     extension_version: Optional[str] = None  # the one this build ships. None: not in this install
     forced: Optional[ForcedTest] = None  # None means none was asked for since PathBrain started

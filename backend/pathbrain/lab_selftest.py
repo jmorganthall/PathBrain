@@ -143,8 +143,9 @@ def _nas_readings(session: Session, since: datetime, version: str,
 
 
 def _machine(w: lab.WindowReading) -> str:
-    """The PC and how it was connected: a laptop on a cable and on Wi-Fi is never one machine."""
-    return f"{w.device or ''}|{w.link or ''}"
+    """The PC, how it was connected and how it loaded its pages: a laptop on a cable and on Wi-Fi
+    is never one machine."""
+    return f"{w.device or ''}|{w.link or ''}|{w.way or ''}"
 
 
 def _desktop_readings(session: Session, days: int, now: datetime) -> list[_Reading]:

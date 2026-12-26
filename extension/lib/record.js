@@ -209,6 +209,16 @@
     return isAllowed(rec.host, sites);
   }
 
+  /** A bot check or block page, by its title. */
+  function looksBlocked(title) {
+    return /just a moment|verify (you are|that you)|are you (a )?(human|robot)|not a robot|access denied|unusual traffic|been blocked|captcha/i.test(title || "");
+  }
+
+  /** A sign-in or consent page, by its host and path. */
+  function looksLikeSignIn(address) {
+    return /(^|[./_-])(login|log-in|signin|sign-in|consent|checkpoint)([./_-]|$)/i.test(address || "");
+  }
+
   /**
    * The record without its lists. Full records run to several KB, and the browser gives the
    * extension 10 MB, so only the ones about to be uploaded are kept whole.
@@ -236,7 +246,7 @@
   const api = {
     RECORD_VERSION, MAX_RECORDS, BLOCKING_THRESHOLD_MS, LOAD_WINDOW_MS, DEFAULT_SITES,
     hostnameOf, normalizeSite, isAllowed, matchPatterns,
-    MAX_RESOURCES, cumulativeLayoutShift, longTaskSummary, resourceEnds, buildRecord, isValidRecord, slim, frameInterval, appendCapped,
+    MAX_RESOURCES, cumulativeLayoutShift, longTaskSummary, resourceEnds, buildRecord, isValidRecord, slim, frameInterval, looksBlocked, looksLikeSignIn, appendCapped,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.PathBrainRecord = api;

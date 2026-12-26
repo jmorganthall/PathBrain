@@ -75,13 +75,13 @@ own FCP/LCP, so this version doesn't try.
 
 ## Install in Edge (load unpacked)
 
-1. On PathBrain's dashboard, on the Test PC card, press **Download the extension** and unzip it
-   somewhere it can stay. (Or copy this `extension/` folder.) The download has PathBrain's
-   address filled in, never the token.
+1. On PathBrain's Devices page, press **Connect this browser**, then **Download**, and unzip it
+   somewhere it can stay. The download has PathBrain's address filled in, never a key.
 2. In Edge, go to `edge://extensions`.
 3. Turn on **Developer mode** (toggle on the left side of the page, or at the bottom).
 4. Click **Load unpacked** and pick the `extension` folder (the one containing `manifest.json`).
-5. Click the extension's toolbar button, then **Settings** (or **Details → Extension options**), to open its options page.
+5. PathBrain opens. Press **Connect**, and **Allow** in the browser's prompt.
+   The rest is optional: the toolbar button's **Settings** has the list of sites.
 6. Check the list. The seven default sites are already on it; remove any you don't want, or add
    one (e.g. `example.com`) and click **Allow** in Edge's prompt.
 7. Reload any open tabs on those sites. From then on each full page load on them is recorded.
@@ -89,7 +89,7 @@ own FCP/LCP, so this version doesn't try.
 If Edge's per-extension **Site access** is set to "On click", recording won't run; leave it at
 "On specific sites" (the default).
 
-### Automatic updates
+### Automatic updates (optional)
 
 In **Settings**, under **Automatic updates**, press **Choose the folder**, pick the folder you chose
 with Load unpacked and press **Allow**. The extension checks that it really runs from that folder and
@@ -118,24 +118,27 @@ Lab mode setting. The toolbar popup says so when any of them is missing.
 Edge may show a "developer mode extensions" notice at startup; that is expected for unpacked
 extensions.
 
-## Uploading to PathBrain
+## Connecting to PathBrain
 
-Optional, and off until you set it up.
+Press **Connect this browser** on PathBrain's Devices page. The first time, it shows how to add the
+extension; once added, the extension opens that page itself. Then its own page (`connect.html`) asks
+for a name and **Connect**, and the browser asks once to allow PathBrain's address and the test sites.
+Nothing is copied by hand and nothing needs setting on the server.
 
-1. On the PathBrain server, set `PATHBRAIN_FIELD_INGEST_TOKEN` in `.env` to a long random
-   value (for example `openssl rand -hex 24`), and recreate the container. With no token set,
-   PathBrain refuses all uploads.
-2. On the extension's options page, under **Upload to PathBrain**, enter the PathBrain address
-   (for example `http://192.168.2.6:8000`) and the same token, then **Save**. Edge asks to
-   allow that one address.
+PathBrain makes each PC a key of its own (`POST /api/lab/connect`), keeps only its hash, and takes it
+back with **Disconnect** on the Devices page. It gives a key only to a request whose `Origin` is this
+extension's, which no website can fake. PathBrain has no login, so someone on the home network who
+builds such a request by hand could get one too; it allows sending measurements and starting a test,
+which anyone who can open PathBrain can already do.
+
+A PC set up earlier with the shared `PATHBRAIN_FIELD_INGEST_TOKEN` keeps working. **Connect by hand**
+in Settings still takes an address and that token.
 
 The service worker sends waiting records every 5 minutes, in batches of 200, in the background.
 A page never waits on an upload, and the page script never talks to the network. A batch
-leaves the outbox only when PathBrain accepts it; if PathBrain is down or refuses the token,
-the batch stays and is tried again on the next round. The options page shows how many are
-waiting and the result of the last try. **Send now** tries straight away. **Stop uploading**
-forgets the address and token. Records made before uploading was set up are sent too (the
-outbox keeps the newest 5,000).
+leaves the outbox only when PathBrain accepts it; otherwise it stays and is tried again on the next
+round. **Send records now** in Settings tries straight away. **Disconnect** there forgets the address
+and key; records then wait (the newest 5,000).
 
 ### Extension ID
 
@@ -153,15 +156,41 @@ from, ideally a wired desktop, used for nothing else. Every 5 seconds the servic
 PathBrain `GET /api/lab/window` (same address and token as uploading); PathBrain's dashboard
 shows that check-in. In each run PathBrain finishes its own loads first, then gives this
 computer a turn with the same profile still applied. If this computer has had no keyboard or
-mouse input for 5 minutes, it opens an unfocused window, loads each lab site twice, closes the
-window and posts the records with the run's id to `POST /api/lab/samples`. A round
+mouse input for 5 minutes, it opens a tab group named PathBrain in the browser window already open, loads each
+lab site there, closes it and posts the records with the run's id to `POST /api/lab/samples`. A round
 PathBrain didn't answer for is kept and sent again. Lab records never go into the field outbox.
-**Test it now** on the options page loads up to five sites and shows their timings, without
-PathBrain. A load is dropped if its page was hidden at any point or the
-screen was drawing less often than every 50 ms. **Test while locked** checks that this computer can still
+**Test it now** on the options page loads each site PathBrain tests once and shows their timings,
+without starting anything in PathBrain. PathBrain's list is on its dashboard's Test PC card; a site must also be on this
+extension's list to be timed. When a site passes through another page first (a redirect or a
+bot check), only the final page is timed.
+
+Every load is sent with what was wrong with it, if anything: the network dropped, the page never
+arrived, the computer slept, a bot check, a site error (4xx or 5xx), a sign-in page, not finished in time (25 seconds), the
+page was hidden, the screen drew less often than every 50 ms, a missing first or largest paint, or
+the processor at least 60% busy. PathBrain keeps those loads, leaves them out of the results and
+counts them by profile. A load that is only slow is a result and counts.
+
+**Test while locked** (also a button on PathBrain's Devices page) checks that this computer can still
 measure with its screen locked and its display off. `start-lab-browser.cmd` starts the separate profile, in Edge
 (or Chrome: `start-lab-browser.cmd chrome`). Setup steps and the occlusion flags Windows needs are in
 `docs/plan-loaded-ab.md`.
+
+### The test tab
+
+`lib/testtab.js` opens one muted background tab in a tab group named **PathBrain**, in the browser window
+last used, and never switches the tab being looked at. With no window open there is nowhere to put
+it, so it opens one, not focused, and closes it afterwards.
+
+A background tab isn't drawn, so on its own it records no FCP or LCP. The browser's inspect tools
+(the `debugger` permission) tell this one tab to act as if it were in front, give it a fixed
+1280 by 800 page, and take a tiny picture of each frame, which is thrown away. Without the
+pictures the browser stops drawing part-way through a heavy page and LCP comes out wrong. While
+the tools are attached, the browser shows a bar saying PathBrain is debugging it. The extension uses them on its own
+test tab only.
+
+Closing the tab or the group, or pressing **Cancel** on the bar, ends the round and drops it.
+PathBrain gets a fresh round in the next run. Loads carry `way: "tab"`, and PathBrain never pairs them
+with loads from before 0.8.0, which came from a window of their own.
 
 ### Run now
 
@@ -175,9 +204,10 @@ only joined goes on. The icon and the popup show how many rounds have been colle
 ### Force test now
 
 On PathBrain's Devices page, **Force test now** starts one round here at once, even while you are
-using this computer. The page asks you to confirm first. A window opens in front, loads each lab
-site twice and closes. Typing, clicking or scrolling in it, or covering it, spoils that page and it
-isn't counted. To stop it, close the window, press **Stop** in the toolbar popup, or press Stop in
+using this computer. The page asks you to confirm first. A tab group named PathBrain opens
+behind the tab in use, loads each lab site and closes. Typing, clicking or scrolling in that tab
+spoils the page, and so does a very busy PC; such pages aren't counted. To stop it, close the group, press Cancel
+on the browser's debugging bar, press **Stop** in the toolbar popup, or press Stop in
 PathBrain. It measures the firewall settings as they are and never changes them. PathBrain keeps
 the results apart from the idle ones.
 

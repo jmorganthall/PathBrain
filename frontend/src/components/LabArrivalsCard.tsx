@@ -73,7 +73,7 @@ function doing({ status, testing, testing_profile, round_loads, arrivals }: LabA
     case "off":
       return "Testing on PCs is off. Turn on \"Use PCs in tests\" on the Devices page.";
     case "no_token":
-      return "PathBrain has no upload token, so a PC can't connect. The Devices page says how to set one.";
+      return "No PC is connected yet. On the Devices page, press Connect this browser.";
   }
 }
 
@@ -197,7 +197,7 @@ export default function LabArrivalsCard({ onChanged }: { onChanged?: (version: s
         {failed && <Alert severity="warning" sx={{ mt: 1 }}>PathBrain isn&apos;t answering, so this may be old. Still trying.</Alert>}
         {round && round.loads < round.expected && (
           <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-            The last round sent {round.loads} of {round.expected} loads. The extension doesn&apos;t send a page that was hidden, drew too slowly or didn&apos;t finish loading.
+            {round.loads} of {round.expected} loads in the last round counted. The list says why for each one left out. Extensions before 0.8.0 don&apos;t send those.
           </Typography>
         )}
         {arrivals.length === 0 ? (

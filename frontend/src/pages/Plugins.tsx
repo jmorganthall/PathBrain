@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { Link as RouterLink } from "react-router-dom";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -23,7 +24,6 @@ import type {
   UpdateConnectionTest,
   UpdateLog,
 } from "../api/types";
-import ExtensionDownload from "../components/ExtensionDownload";
 import Loading from "../components/Loading";
 import PageHeader from "../components/PageHeader";
 import { fmtDateTime } from "../utils/format";
@@ -316,7 +316,9 @@ function BrowserExtension() {
             This install doesn't include the extension.
           </Alert>
         ) : (
-          <ExtensionDownload />
+          <Button size="small" variant="outlined" component={RouterLink} to="/devices" sx={{ mt: 1.5 }}>
+            Connect a PC
+          </Button>
         )}
       </CardContent>
     </Card>

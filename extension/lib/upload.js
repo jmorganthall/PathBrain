@@ -83,8 +83,8 @@
   function classify(status) {
     if (status === 200) return { ok: true, keep: false, message: "Uploaded." };
     if (status === 0) return { ok: false, keep: true, message: "PathBrain didn't answer; will try again." };
-    if (status === 401 || status === 403) return { ok: false, keep: true, message: "PathBrain refused the token; check it on this page." };
-    if (status === 404) return { ok: false, keep: true, message: "Ingest is off on PathBrain (no token set there), or the address is wrong." };
+    if (status === 401 || status === 403) return { ok: false, keep: true, message: "This browser isn't connected any more. Connect it again." };
+    if (status === 404) return { ok: false, keep: true, message: "This browser isn't connected any more, or PathBrain's address changed. Connect it again." };
     if (status === 413 || status === 422) return { ok: false, keep: true, message: `PathBrain refused the batch (HTTP ${status}).` };
     return { ok: false, keep: true, message: `PathBrain answered HTTP ${status}; will try again.` };
   }

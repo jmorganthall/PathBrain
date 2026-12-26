@@ -21,6 +21,48 @@ SmoothnessMetric = Literal["layout_shift", "blocking_time", "long_task_time", "l
 LabRule = Literal["typical", "typical_and_slow"]
 
 
+#: Why the extension says a load is no fair measurement (``FLAGS`` in ``extension/lib/lab.js``),
+#: and how PathBrain words it. Never "slow": a slow load is a result.
+LoadFlag = Literal["asleep", "offline", "no_page", "site_error", "blocked", "sign_in", "timeout", "hidden",
+                   "touched", "slow_drawing", "no_first_paint", "no_largest_paint", "busy_pc"]
+FLAG_WORDS: dict[LoadFlag, str] = {
+    "asleep": "the PC went to sleep during it",
+    "offline": "the network dropped",
+    "no_page": "the site's page never arrived",
+    "site_error": "the site answered with an error",
+    "blocked": "a bot check or block page",
+    "sign_in": "a sign-in or consent page",
+    "timeout": "the page never finished loading",
+    "hidden": "the page was hidden while it drew",
+    "touched": "someone typed, clicked or scrolled in it",
+    "slow_drawing": "the screen was drawing too slowly",
+    "no_first_paint": "no first paint was recorded",
+    "no_largest_paint": "no largest paint was recorded",
+    "busy_pc": "the PC was busy with other work",
+}
+
+
+class PageSettings(BaseModel):
+    """How a PC loads pages: the ``lab.pages`` config, sent with every `LabWindow`, so changing a
+    number needs no new extension version. What each one does is said at ``SETTINGS`` in
+    ``extension/lib/lab.js``, which has the same values and limits."""
+
+    idle_seconds: int = Field(default=300, ge=15, le=86400)
+    away_seconds: int = Field(default=60, ge=15, le=3600)
+    page_timeout_ms: int = Field(default=25000, ge=1000, le=28000)
+    settle_ms: int = Field(default=3000, ge=0, le=20000)
+    leave_page_ms: int = Field(default=5000, ge=500, le=20000)
+    view_width: int = Field(default=1280, ge=320, le=3840)
+    view_height: int = Field(default=800, ge=320, le=2160)
+    max_frame_ms: int = Field(default=50, ge=17, le=1000)
+    busy_cpu_pct: int = Field(default=60, ge=1, le=101)
+    sleep_gap_ms: int = Field(default=10000, ge=3000, le=60000)
+    ask_every_ms: int = Field(default=5000, ge=1000, le=25000)
+    forced_ask_ms: int = Field(default=2000, ge=1000, le=20000)
+    lock_wait_ms: int = Field(default=120000, ge=10000, le=600000)
+    lock_second_pass_ms: int = Field(default=150000, ge=0, le=1800000)
+
+
 class LabConfig(BaseModel):
     """The ``lab`` config section. ``sites`` must also be on the extension's site list on
     the desktop. A run past ``max_window_minutes`` opens no window."""
@@ -43,6 +85,7 @@ class LabConfig(BaseModel):
     #: smoothness is not judged and the two paints decide alone.
     smoothness_metric: Optional[SmoothnessMetric] = "layout_shift"
     rule: LabRule = "typical"
+    pages: PageSettings = Field(default_factory=PageSettings)
 
 
 class LongTasks(BaseModel):
@@ -103,6 +146,11 @@ class LabRecord(BaseModel):
     cls: Optional[float] = None
     long_tasks: Optional[LongTasks] = None
     hidden_before_paint: bool = False
+    #: Empty: nothing wrong with it (or an extension from before 0.8.0, which sent none).
+    flags: list[LoadFlag] = Field(default_factory=list, max_length=20)
+    #: How it was measured: a background tab kept drawing by the browser's inspect tools. None
+    #: means a window of its own (extensions before 0.8.0). The two are never paired.
+    way: Optional[Literal["tab"]] = None
     # Record version 2. None means the record is older, or was trimmed while it waited.
     started_at: Optional[str] = None
     response_end_ms: Optional[float] = None
@@ -126,6 +174,8 @@ class LabWindow(BaseModel):
     sites: list[str] = Field(default_factory=list)
     loads_per_site: int = 0
     reason: str = ""
+    #: None only while the lab is off.
+    settings: Optional[PageSettings] = None
     #: A person pressed Force test now for this PC: measure at once, even while it is in use.
     forced: bool = False
     #: Nothing is being measured and this PC's specs are due (`pc_rank`): send a report now.
@@ -134,8 +184,26 @@ class LabWindow(BaseModel):
     live: bool = True
     #: Only for a desktop in Run now: is there still a session for it to measure?
     run_now: Optional[Literal["running", "queued", "ended"]] = None
+    #: Somebody pressed Test while locked for this PC on the Devices page: start it now.
+    lock_test: bool = False
     #: Nothing is being measured and this PathBrain ships this later version of the extension.
     extension_update: Optional[str] = None
+
+
+class ConnectAsk(BaseModel):
+    """A browser's extension asking to become a test PC, after someone pressed Connect in it."""
+
+    model_config = ConfigDict(extra="forbid")
+    device: str = Field(min_length=1, max_length=64)
+    #: The name this same extension used until now. None: it was never connected.
+    was: Optional[str] = Field(default=None, max_length=64)
+    #: The person said the name belongs to this very PC, whose extension was installed anew.
+    same_pc: bool = False
+
+
+class Connected(BaseModel):
+    device: str
+    token: str  # shown this once; PathBrain keeps only its hash
 
 
 class ExtensionFile(BaseModel):
@@ -165,7 +233,10 @@ class LabCheckIn(BaseModel):
     idle: Optional[str] = None  # chrome.idle: active, idle or locked; or run_now. None: an old extension
     version: Optional[str] = None
     clock_skew_s: Optional[float] = None  # desktop clock minus the NAS's. None: not sent
+    #: Can this browser measure while its computer is locked? None: it hasn't found out yet.
+    locked_ok: Optional[bool] = None
     can_force: bool = False  # does its extension know forced tests (0.7.1 and later)?
+    can_lock_test: bool = False  # does its extension know the three-way lock test (0.7.4 and later)?
     updates: Optional[SelfUpdate] = None  # None: an extension from before 0.7.3
 
 
@@ -230,6 +301,8 @@ class LabStatus(BaseModel):
     clock_skewed: bool = False
     #: Do lab results pick the crown (``lab.decides_crown``)? Auto-apply writes that profile.
     decides_crown: bool = False
+    #: The sites each round loads (``lab.sites``).
+    sites: list[str] = Field(default_factory=list)
     #: The extension this build ships. None: it isn't in this install.
     extension_version: Optional[str] = None
 
@@ -285,10 +358,14 @@ class WindowReading(BaseModel):
     condition: Optional[str] = None  # None means an ordinary (unloaded) link
     started_at: datetime
     device: Optional[str] = None  # the PC that measured it. None means it had no name
+    way: Optional[Literal["tab"]] = None  # `LabRecord.way`, the same for a whole round
     link: Optional[PcLink] = None  # how that PC was connected. None means nobody had set it
     sites: dict[str, dict[str, float]] = Field(default_factory=dict)
     #: Per site, `SLOW_PAINTS`. A site loaded once has none: one load has no slow side.
     slowest: dict[str, dict[str, float]] = Field(default_factory=dict)
+    #: Per site and metric, each counted load by its place in the round (0 is the site's
+    #: first), so a pair can leave out both halves of a bad load (`lab._matched`).
+    passes: dict[str, dict[str, dict[int, float]]] = Field(default_factory=dict)
     latency_under_load: Optional[float] = None  # None means no latency probe ran
 
 
@@ -364,6 +441,15 @@ class SiteSpread(BaseModel):
     left_out: list[LeftOut] = Field(default_factory=list)
 
 
+class ProfileLoads(BaseModel):
+    """How often loads failed under one profile. A profile that causes failures is a finding."""
+
+    fingerprint: str
+    name: str
+    loads: int  # stored, counted or not
+    left_out: list[LeftOut] = Field(default_factory=list)  # most common first
+
+
 class LabLoads(BaseModel):
     """Every stored load behind the lab's results, one metric at a time."""
 
@@ -373,6 +459,7 @@ class LabLoads(BaseModel):
     metrics: list[str]
     condition: Optional[str] = None  # None means an ordinary (unloaded) link
     rows: list[SiteSpread] = Field(default_factory=list)
+    profiles: list[ProfileLoads] = Field(default_factory=list)  # most often left out first
 
 
 class MetricMatch(BaseModel):
