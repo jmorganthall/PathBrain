@@ -160,6 +160,27 @@ class LabWindow(BaseModel):
     live: bool = True
     #: Only for a desktop in Run now: is there still a session for it to measure?
     run_now: Optional[Literal["running", "queued", "ended"]] = None
+    #: Nothing is being measured and this PathBrain ships this later version of the extension.
+    extension_update: Optional[str] = None
+
+
+class ExtensionFile(BaseModel):
+    path: str
+    text: str
+
+
+class ExtensionFiles(BaseModel):
+    """The extension this build ships, for an installed copy to replace itself with."""
+
+    version: str
+    #: The published commit this build is from. The extension checks every file against it on GitHub.
+    commit: str
+    files: list[ExtensionFile]
+
+
+#: Can an extension install new versions by itself: ``on``, ``ask`` (its browser wants a click) or
+#: ``none`` (never set up).
+SelfUpdate = Literal["on", "ask", "none"]
 
 
 class LabCheckIn(BaseModel):
@@ -173,6 +194,7 @@ class LabCheckIn(BaseModel):
     #: Can this browser measure while its computer is locked? None: it hasn't found out yet.
     locked_ok: Optional[bool] = None
     can_force: bool = False  # does its extension know forced tests (0.7.1 and later)?
+    updates: Optional[SelfUpdate] = None  # None: an extension from before 0.7.3
 
 
 class LabRunNow(BaseModel):
@@ -193,11 +215,16 @@ class LabTurn(BaseModel):
     run_id: int
     device: Optional[str] = None  # None means the PC's extension was given no name
     forced: bool = False
+    loads_per_site: int = 0  # how often its round loads each site
     page: int = 0  # pages loaded so far, as a forced round reports them
     pages: int = 0  # pages in the round. 0: not reported
     started: bool = False
     done: bool = False
     abandoned: bool = False
+
+
+#: How a test PC is connected, set by a person (`pc_links`).
+PcLink = Literal["wired", "wifi"]
 
 
 class LabRound(BaseModel):
@@ -208,6 +235,7 @@ class LabRound(BaseModel):
     loads: int
     expected: int
     device: Optional[str] = None
+    link: Optional[PcLink] = None  # None means nobody has set how the PC is connected
 
 
 class LiveRound(BaseModel):
@@ -288,6 +316,7 @@ class WindowReading(BaseModel):
     started_at: datetime
     device: Optional[str] = None  # the PC that measured it. None means it had no name
     way: Optional[Literal["tab"]] = None  # `LabRecord.way`, the same for a whole round
+    link: Optional[PcLink] = None  # how that PC was connected. None means nobody had set it
     sites: dict[str, dict[str, float]] = Field(default_factory=dict)
     #: Per site, `SLOW_PAINTS`. A site loaded once has none: one load has no slow side.
     slowest: dict[str, dict[str, float]] = Field(default_factory=dict)
@@ -303,6 +332,8 @@ class LabLoad(BaseModel):
     run_id: int
     at: datetime
     value: float
+    device: Optional[str] = None  # None means the PC's extension was given no name
+    link: Optional[PcLink] = None  # None means nobody had set how the PC was connected
     outlier: bool = False  # far from this profile's other loads of the site; it still counts
 
 

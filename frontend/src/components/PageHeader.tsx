@@ -24,6 +24,7 @@ export default function PageHeader({
   lead,
   more,
   actions,
+  actionsStayRight = false,
   below,
   compact = false,
 }: {
@@ -35,6 +36,8 @@ export default function PageHeader({
   more?: ReactNode;
   /** Buttons/controls for the whole page. */
   actions?: ReactNode;
+  /** Keep them at the top right on a phone too: for a single icon, which fits beside the title. */
+  actionsStayRight?: boolean;
   /** Anything that must sit directly under the lead (a status chip row, a filter). */
   below?: ReactNode;
   /** Tighter bottom margin for pages whose first card is itself a header. */
@@ -43,9 +46,9 @@ export default function PageHeader({
   return (
     <Box sx={{ mb: compact ? 1.5 : 2.5 }}>
       <Stack
-        direction={{ xs: "column", sm: "row" }}
+        direction={actionsStayRight ? "row" : { xs: "column", sm: "row" }}
         justifyContent="space-between"
-        alignItems={{ xs: "flex-start", sm: "center" }}
+        alignItems={actionsStayRight ? "center" : { xs: "flex-start", sm: "center" }}
         spacing={1}
         useFlexGap
       >

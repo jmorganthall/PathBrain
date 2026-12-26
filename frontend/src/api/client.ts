@@ -16,6 +16,7 @@ import type {
   BlindStarted,
   DevicesView,
   ForcedTest,
+  PcLink,
   LabArrivals,
   LabLoads,
   QueuePlacement,
@@ -721,10 +722,12 @@ export const api = {
 
   // The test desktop (the lab extension)
   devices: () => request<DevicesView>("/devices"),
-  forceTest: (device: string | null) =>
+  forceTest: (device: string | null, minutes: number | null = null) =>
     startingJob(
-      request<{ test: ForcedTest } & QueuePlacement>("/devices/force", { method: "POST", body: JSON.stringify({ device }) }),
+      request<{ test: ForcedTest } & QueuePlacement>("/devices/force", { method: "POST", body: JSON.stringify({ device, minutes }) }),
     ),
+  setPcLink: (device: string | null, link: PcLink | null) =>
+    request<void>("/devices/link", { method: "PUT", body: JSON.stringify({ device, link }) }),
   forceTestStop: () => request<ForcedTest | null>("/devices/force/stop", { method: "POST" }),
   labStatus: () => request<LabStatus>("/lab/status"),
   labArrivals: () => request<LabArrivals>("/lab/arrivals"),

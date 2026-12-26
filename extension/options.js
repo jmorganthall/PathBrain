@@ -3,6 +3,7 @@
   "use strict";
   const R = globalThis.PathBrainRecord;
   const U = globalThis.PathBrainUpload;
+  const V = globalThis.PathBrainUpdate;
   const $ = (id) => document.getElementById(id);
   const say = (text) => { $("status").textContent = text; };
 
@@ -65,6 +66,47 @@
     say(`Added ${add.join(", ")}.`);
   }
 
+  const STEPS = {
+    none: ["Off. Choose the folder this extension is in. The browser then asks to edit files there: press Allow.", "Choose the folder"],
+    ask: ["One step left. Press Finish, then choose Allow on every visit.", "Finish"],
+    on: ["On. New versions install themselves.", "Check for an update now"],
+  };
+  let access = "none";
+
+  async function renderUpdates() {
+    access = await V.access();
+    [$("upsteps").textContent, $("upbutton").textContent] = STEPS[access];
+    const { update_status: last } = await chrome.storage.local.get({ update_status: null });
+    const waiting = last && last.state === "waiting" ? `Version ${last.version} is ready. ` : "";
+    $("upversion").textContent = `This is version ${chrome.runtime.getManifest().version}. ${waiting}${last && (access !== "on" || !waiting) ? last.message : ""}`.trim();
+  }
+
+  /** The button does the next step. Both browser prompts must come from the click itself. */
+  async function updateStep() {
+    if (access === "on") { chrome.runtime.sendMessage({ type: "pb-update-now" }); return; }
+    if (access === "ask") {
+      const dir = await V.folder();
+      if ((await dir.requestPermission({ mode: "readwrite" })) === "granted") chrome.runtime.sendMessage({ type: "pb-update-now" });
+      await renderUpdates();
+      return;
+    }
+    let dir;
+    try { dir = await window.showDirectoryPicker({ id: "pathbrain", mode: "readwrite" }); } catch (_e) { return; /* closed */ }
+    try {
+      if (!(await V.isOurs(dir, chrome.runtime.getURL))) {
+        $("upversion").textContent = `"${dir.name}" isn't the folder this extension runs from. Pick the one with manifest.json in it that you chose with Load unpacked.`;
+        return;
+      }
+    } catch (e) {
+      $("upversion").textContent = `The browser couldn't write to "${dir.name}": ${e.message}`;
+      return;
+    }
+    await V.saveFolder(dir);
+    // The browser offers "every visit" only for a folder used before a reload, so reload; this page comes back.
+    await chrome.storage.local.set({ update_setup: true });
+    chrome.runtime.reload();
+  }
+
   async function saveLab(event) {
     event.preventDefault();
     const enabled = $("labon").checked;
@@ -100,6 +142,7 @@
 
   $("addlabsites").addEventListener("click", addLabSites);
   $("labform").addEventListener("submit", saveLab);
+  $("upbutton").addEventListener("click", updateStep);
   $("labcheck").addEventListener("click", () => {
     chrome.runtime.sendMessage({ type: "pb-lab-check" });
     say("A tab group named PathBrain opens, loads each test site once, and closes. Your own tab stays in front.");
@@ -159,6 +202,9 @@
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   });
-  chrome.storage.onChanged.addListener((changes, area) => { if (area === "local") render(); });
-  render();
+  chrome.storage.onChanged.addListener((changes, area) => { if (area === "local") { render(); renderUpdates(); } });
+  Promise.all([render(), renderUpdates()]).then(() => {
+    // The lists above are filled in by now, so the section has reached its place.
+    if (location.hash) document.querySelector(location.hash).scrollIntoView();
+  });
 })();

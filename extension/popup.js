@@ -19,8 +19,20 @@
     $("setup").textContent = problem || "";
   }
 
+  /** Which version this is, and a new one that can't install itself yet. */
+  async function showUpdate() {
+    const { update_status: last } = await chrome.storage.local.get({ update_status: null });
+    const mine = chrome.runtime.getManifest().version;
+    const byItself = !!last && last.state === "ok" && last.version === mine && last.message.startsWith("Updated");
+    $("version").textContent = `Version ${mine}${byItself ? `, updated itself ${new Date(last.at).toLocaleString()}` : ""}.`;
+    const show = !!last && (last.state === "waiting" || last.state === "failed");
+    $("update").hidden = !show;
+    $("update").textContent = show ? `${last.version ? `Version ${last.version} is ready. ` : ""}${last.message} See Automatic updates in Settings.` : "";
+  }
+
   async function render() {
     await showSetup();
+    await showUpdate();
     const { lab_run, lab_status, lab_forced } = await chrome.storage.local.get({ lab_run: null, lab_status: null, lab_forced: null });
     forced = !!(lab_forced && lab_forced.on);
     $("about").hidden = forced;

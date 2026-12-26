@@ -5028,9 +5028,20 @@ export interface LabStatus {
   extension_version: string | null;
 }
 
+/** What "Start a test" would do for one length, as things stand now. */
+export interface TestPlan {
+  minutes: number;
+  start: "session" | "quick" | "confirm" | "unavailable";
+  device: string | null;
+  loads: number | null; // null: not known yet
+  what: string;
+}
+
 /** The latest Force test now since PathBrain started. */
 export interface ForcedTest {
   device: string | null;
+  minutes: number | null; // null: one full round
+  round: number;
   state: "queued" | "starting" | "measuring" | "done" | "stopped" | "failed";
   message: string;
   asked_at: string;
@@ -5041,6 +5052,7 @@ export interface ForcedTest {
 /** A PC's latest finished forced test; never compared with idle results. */
 export interface ForcedResult {
   run_id: number;
+  title: string;
   at: string;
   note: string;
   sites: { site: string; loads: number; timings: { label: string; ms: number }[] }[];
@@ -5085,7 +5097,10 @@ export interface PcRank {
   of: number;
   score: number;
   why: string[];
+  looks: PcLink | null; // how it seems to be connected, a guess
 }
+
+export type PcLink = "wired" | "wifi";
 
 export interface TestDevice {
   kind: "server" | "pc";
@@ -5098,8 +5113,11 @@ export interface TestDevice {
   pages: number | null;
   measures: string[];
   extension_version: string | null;
+  /** Can its extension install new versions itself? null: the server, not heard from, or too old to say. */
+  updates: "on" | "ask" | "none" | null;
   cannot_force: string | null;
   last_forced: ForcedResult | null;
+  link: PcLink | null; // as set by a person; null: the server, or not set
   rank: PcRank | null; // null: the server, or it has not reported its specs yet
   /** Can its browser measure while it is locked? null: not known yet. */
   locked_ok: boolean | null;
@@ -5116,6 +5134,7 @@ export interface DevicesView {
   extension_version: string | null;
   forced: ForcedTest | null;
   forced_seconds: number;
+  plans: TestPlan[];
 }
 
 // ── The results table (GET /results-table) ──────────────────────────────────────────────

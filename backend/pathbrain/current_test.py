@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import select
 
-from . import coordinator
+from . import coordinator, desktop
 from .database import session_scope
 from .logging_config import get_logger
 from .session_runtime import describe_failure
@@ -30,6 +30,10 @@ from .runner import CHUNK_ITERATIONS, run_chunk, teardown_plugins
 from .settings_profile import fingerprint, normalize, summarize
 
 log = get_logger("current_test")
+
+#: A test this short does one pass on the NAS between the PC's rounds, and its time counts from
+#: when the PC starts: with the usual five passes first, the PC would hardly get a turn.
+SHORT_S = 300
 
 # One test at a time. Module state coordinates with the driver thread and carries the
 # cooperative cancel flag (the row only records durable state).
@@ -112,7 +116,9 @@ def _drive(ct_id: int) -> None:
                 ct.started_at = datetime.now(timezone.utc)
                 duration_s = ct.duration_s
                 label = ct.target_label or "current settings"
-            deadline = time.monotonic() + duration_s
+            began = time.monotonic()
+            deadline = began + duration_s
+            short = duration_s <= SHORT_S
             iterations_run = 0
             # Keep collecting until the clock runs out or the user cancels. Each chunk is
             # persisted as its own run, so a stop at any point keeps prior chunks' data.
@@ -120,10 +126,13 @@ def _drive(ct_id: int) -> None:
                 run_id, ok, completed = run_chunk(
                     label=f"test-current · {label}",
                     notes=f"Test-current #{ct_id}: {duration_s // 60} min on the live profile",
-                    iterations=CHUNK_ITERATIONS,
+                    iterations=1 if short else CHUNK_ITERATIONS,
                     teardown=False,  # keep Chromium warm across chunks; closed in the finally
                     job_group=f"current_test-{ct_id}",  # group chunks under the parent job
                 )
+                pc_began = desktop.round_began()
+                if short and not run_ids and pc_began is not None and pc_began >= began:
+                    deadline = pc_began + duration_s
                 run_ids.append(run_id)
                 iterations_run += completed
                 with session_scope() as session:

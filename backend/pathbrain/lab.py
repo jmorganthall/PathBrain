@@ -28,7 +28,7 @@ from statistics import median
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import desktop
+from . import desktop, pc_links
 from .background_load import condition_of
 from .domain.lab import (
     FLAG_WORDS,
@@ -101,7 +101,7 @@ def current_window(session: Session, config: dict, *, device: str | None = None,
     if not fp:
         return closed(reason="profile_unknown")
     return LabWindow(open=True, window_id=run.id, fingerprint=fp,
-                     sites=list(cfg.sites), loads_per_site=cfg.loads_per_site,
+                     sites=list(cfg.sites), loads_per_site=turn.loads_per_site or cfg.loads_per_site,
                      reason="run_in_progress", forced=turn.forced)
 
 
@@ -111,9 +111,11 @@ def store_batch(session: Session, batch: LabBatch) -> LabStored:
     if known is None:
         raise BatchRefused(f"no run {batch.window_id}")
     now = datetime.now(timezone.utc)
+    links = pc_links.current(session)
+    link = links[batch.device] if batch.device in links else None
     for seq, rec in enumerate(batch.records):
         session.add(LabSample(received_at=now, run_id=batch.window_id, device=batch.device,
-                              seq=seq, record=rec))
+                              link=link, seq=seq, record=rec))
     session.commit()
     log.info("Lab: stored %d load(s) for run %s from %s", len(batch.records), batch.window_id,
              batch.device or "an unnamed device")
@@ -133,7 +135,7 @@ def why_not_counted(rec: LabRecord, run: Run, fingerprint: str | None) -> str | 
     recorded inside it, the page was visible while it painted, and the extension flagged
     nothing else wrong (`FLAG_WORDS`). Being slow is never a reason: a slow load is a result."""
     if run.status == RunStatus.FORCED:
-        return "a forced test: someone may have been using the PC"
+        return "a forced test or quick check: not used to pick a winner"
     if run.status != RunStatus.COMPLETE or not fingerprint:
         return "its test did not complete"
     at = _parse(rec.recorded_at)
@@ -270,7 +272,7 @@ def window_readings(session: Session, fingerprints: set[str] | None, *, days: in
         probe = [ms for _t, ms in run.background_load.probe_ms] if run.background_load else []
         out.append(_with_loads(WindowReading(
             window_id=run_id, fingerprint=fp, condition=condition_of(run.background_load),
-            started_at=as_utc(run.started_at), device=sample.device, way=sample.record.way,
+            started_at=as_utc(run.started_at), device=sample.device, link=sample.link, way=sample.record.way,
             latency_under_load=median(probe) if probe else None), values[run_id]))
     return sorted(out, key=lambda w: w.started_at)
 
@@ -328,14 +330,14 @@ def _enough_pairs(questions: int) -> int:
 
 def _pair_up(readings: list[WindowReading], a: str, b: str) -> list[tuple[WindowReading, WindowReading]]:
     """Back-to-back windows of a and b, each window used once, as (a's, b's). ``readings``
-    is oldest first and all under one condition. Both must come from the same PC: across two
-    machines the gap would be the machines', not the profiles'."""
+    is oldest first and all under one condition. Both must come from the same PC, connected the
+    same way: otherwise the gap would be the machines' or the cable's, not the profiles'."""
     mine = [r for r in readings if r.fingerprint in (a, b)]
     pairs: list[tuple[WindowReading, WindowReading]] = []
     i = 0
     while i < len(mine) - 1:
         x, y = _matched(mine[i], mine[i + 1])
-        if (x.fingerprint != y.fingerprint and (x.device, x.way) == (y.device, y.way) and set(x.sites) & set(y.sites)
+        if (x.fingerprint != y.fingerprint and (x.device, x.link, x.way) == (y.device, y.link, y.way) and set(x.sites) & set(y.sites)
                 and y.started_at - x.started_at <= timedelta(minutes=PAIR_GAP_MINUTES)):
             pairs.append((x, y) if x.fingerprint == a else (y, x))
             i += 2

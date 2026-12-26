@@ -22,6 +22,7 @@ class Load:
     run_id: int
     day: date
     values: dict[Measure, float]
+    machine: str = ""  # the PC and how it was connected. PathBrain's own browser has just one
 
 
 class SiteLoad(BaseModel):

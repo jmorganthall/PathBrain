@@ -2,16 +2,18 @@
 never written, Stop works from both sides, and nothing it measured reaches a result."""
 from __future__ import annotations
 
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from pydantic import SecretStr
 
-from pathbrain import coordinator, desktop, forced_test, job_queue, lab, lab_loads
+from pathbrain import coordinator, desktop, forced_test, job_queue, lab, lab_loads, test_plans
 from pathbrain.config import get_settings
 from pathbrain.config_store import save_config
 from pathbrain.database import session_scope
+from pathbrain.domain.lab import LabConfig
 from pathbrain.models import FirewallWrite, LabSample, Run, RunStatus, Score
 
 TOKEN = "forced-test-token"
@@ -153,3 +155,90 @@ def test_settings_that_change_during_it_drop_it(client, monkeypatch):
     assert forced_test.current().state == "failed"
     with session_scope() as s:
         assert s.get(Run, rid).status == RunStatus.FAILED
+
+
+def _rounds(monkeypatch, *more):
+    """Script whether the test goes on after each round (the page's estimates still use the rule)."""
+    rule, left = forced_test.another, iter(more)
+    monkeypatch.setattr(forced_test, "another", lambda *a: next(left, False)
+                        if threading.current_thread().name == "pathbrain-forced-test" else rule(*a))
+
+
+def _round(client, each) -> int:
+    """The PC does the round that is open now."""
+    _wait(lambda: _ask(client)["open"])
+    window = _ask(client)
+    rid = window["window_id"]
+    assert window["loads_per_site"] == each
+    _ask(client, measuring=rid)
+    assert client.get("/api/lab/arrivals").json()["round_loads"] == 2 * each
+    plan = client.get("/api/devices").json()["plans"][0]
+    assert plan["start"] == "unavailable" and "measuring now" in plan["what"]
+    assert client.post("/api/lab/samples", headers=AUTH, json={
+        "window_id": rid, "device": "PC", "records": [_rec("reddit.com", 100 + rid)]}).status_code == 200
+    _wait(lambda: desktop.turn_run_id() != rid)
+    return rid
+
+
+def test_a_quick_check_repeats_short_rounds_and_reads_as_one_test(client, monkeypatch):
+    with session_scope() as s:
+        save_config(s, {"lab": {"loads_per_site": 3}})
+    _rounds(monkeypatch, True)
+    _ask(client, idle="idle", can_force=False)  # free, so even an older extension can do it
+    assert client.post("/api/devices/force", json={"device": "PC", "minutes": 1}).status_code == 202
+    rounds = [_round(client, 1), _round(client, 1)]
+    _wait(lambda: not forced_test.active())
+    body = client.get("/api/devices").json()
+    assert body["forced"]["state"] == "done" and body["forced"]["round"] == 2
+    result = _pc(client)["last_forced"]
+    assert result["title"] == "Quick check" and result["sites"][0]["loads"] == 2
+    with session_scope() as s:
+        assert {s.get(Run, r).status for r in rounds} == {RunStatus.FORCED}
+        assert lab.window_readings(s, None) == []
+
+
+def test_stopping_a_later_round_keeps_the_earlier_one(client, monkeypatch):
+    _rounds(monkeypatch, True, True)
+    _ask(client)
+    assert client.post("/api/devices/force", json={"device": "PC", "minutes": 5}).status_code == 202
+    first = _round(client, 1)
+    _wait(lambda: _ask(client)["open"])
+    client.post("/api/devices/force/stop")
+    _wait(lambda: not forced_test.active())
+    assert client.get("/api/devices").json()["forced"]["state"] == "stopped"
+    assert _pc(client)["last_forced"]["run_id"] == first
+
+
+def test_only_the_offered_short_lengths_are_accepted(client):
+    _ask(client)
+    assert client.post("/api/devices/force", json={"device": "PC", "minutes": 60}).status_code == 422
+
+
+def test_each_length_says_what_it_would_do(client, monkeypatch):
+    monkeypatch.setattr(test_plans, "estimate_ms", lambda _s: 30_000.0)
+
+    def plans():
+        return {p["minutes"]: p for p in client.get("/api/devices").json()["plans"]}
+
+    nobody = plans()
+    assert nobody[1]["start"] == "unavailable" and nobody[5]["start"] == "session" and nobody[5]["loads"] == 0
+    _ask(client)  # in use
+    used = plans()
+    assert [used[m]["start"] for m in (1, 5, 30)] == ["confirm", "confirm", "session"]
+    assert "asks you first" in used[1]["what"] and "nobody has used it" in used[30]["what"]
+    _ask(client, can_force=False)
+    old = plans()
+    assert old[1]["start"] == "unavailable" and "NAS only" in old[5]["what"]
+    _ask(client, idle="idle")
+    free = plans()
+    assert [free[m]["start"] for m in (1, 5, 30)] == ["quick", "session", "session"]
+    assert "count from when it starts" in free[5]["what"]
+    assert all(p["loads"] > 0 for p in free.values())
+
+
+def test_how_many_rounds_fit():
+    cfg = LabConfig()  # five sites, three loads each
+    assert test_plans._short_loads(1, cfg) == 10  # two passes over five sites
+    assert test_plans._short_loads(5, cfg) == 45  # three full rounds
+    assert test_plans._session_loads(5, cfg, 30.0) == 45  # 90 s on the PC, 30 s on the NAS, in turns
+    assert test_plans._session_loads(30, cfg, None) is None
