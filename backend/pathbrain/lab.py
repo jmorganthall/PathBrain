@@ -17,7 +17,10 @@ Off by default (``config["lab"]["enabled"]``). Nothing here touches the firewall
 """
 from __future__ import annotations
 
+from collections import defaultdict
+from collections.abc import Collection, Mapping
 from datetime import datetime, timedelta, timezone
+from itertools import combinations
 from statistics import median
 
 from sqlalchemy import select
@@ -25,20 +28,18 @@ from sqlalchemy.orm import Session
 
 from .background_load import condition_of
 from .domain.lab import (
-    DEFAULT_RULE,
     LAB_METRICS,
-    PAINT_INTERSECTION,
-    RULE_STEPS,
-    Standing,
-    Standings,
+    PAINTS,
     HeadToHead,
     LabBatch,
     LabConfig,
+    LabDecision,
     LabStored,
     LabSummary,
     LabSummaryRow,
     LabWindow,
-    MetricTally,
+    Matchups,
+    MetricMatch,
     PairResult,
     WindowReading,
 )
@@ -151,35 +152,49 @@ def summary(session: Session, *, days: int = 7, now: datetime | None = None) -> 
     return LabSummary(days=days, rows=out)
 
 
-#: Back-to-back means the second window started within this long of the first one ending.
+#: Back-to-back means the second window started within this long of the first one starting.
 PAIR_GAP_MINUTES = 30
+#: The condition that decides the crown: an ordinary link with no background load. Loaded
+#: windows are judged too, on request, but separately: they never reach the crown.
+CROWN_CONDITION = None
 
 
-#: How each lab metric is read from one page load (the extension's record, raw).
+#: How each per-page lab metric is read from one page load (the extension's record, raw).
 _FROM_RECORD = {
     "largest_paint": lambda r: r.lcp_ms,
     "first_paint": lambda r: r.fcp_ms,
     "time_to_first_byte": lambda r: r.ttfb_ms,
     "layout_shift": lambda r: r.cls,
-    "blocking_time": lambda r: r.long_tasks.tbt_ms if r.long_tasks else None,
+    "blocking_time": lambda r: r.long_tasks.blocking_ms if r.long_tasks else None,
     "long_task_time": lambda r: r.long_tasks.total_ms if r.long_tasks else None,
     "long_task_count": lambda r: r.long_tasks.count if r.long_tasks else None,
 }
 
 
+def _site_of(host: str, sites: list[str]) -> str:
+    """The lab site a page belongs to (www.wikipedia.org and en.wikipedia.org are both
+    wikipedia.org), or the host itself when it is on no configured site."""
+    return next((s for s in sites if host == s or host.endswith("." + s)), host)
+
+
 def window_readings(session: Session, fingerprints: set[str] | None, *, days: int = 7,
                     now: datetime | None = None) -> list[WindowReading]:
-    """Each completed run's median for every lab metric, oldest first. Only loads that count
+    """Each completed run's per-site medians, oldest first. Only loads that count
     (`summary`'s rules) go into a median. Read from raw every time, so nothing derived is
     stored that a later change could make stale."""
+    from .config_store import get_config
+
     now = now or datetime.now(timezone.utc)
     since = now - timedelta(days=days)
+    sites = lab_config(get_config(session)).sites
     rows = session.execute(
         select(LabSample, Run, effective_fingerprint().label("fp"))
         .join(Run, LabSample.run_id == Run.id)
         .where(Run.status == RunStatus.COMPLETE, LabSample.received_at >= since)
     ).all()
-    per_run: dict[int, tuple] = {}
+    runs: dict[int, tuple[Run, str]] = {}
+    values: dict[int, dict[str, dict[str, list[float]]]] = defaultdict(
+        lambda: defaultdict(lambda: defaultdict(list)))
     for sample, run, fp in rows:
         if not fp or (fingerprints is not None and fp not in fingerprints):
             continue
@@ -190,130 +205,278 @@ def window_readings(session: Session, fingerprints: set[str] | None, *, days: in
             continue
         if rec.hidden_before_paint:
             continue
-        _run, _fp, values = per_run.setdefault(run.id, (run, fp, {m: [] for m in _FROM_RECORD}))
+        runs[run.id] = (run, fp)
         for m, read in _FROM_RECORD.items():
             v = read(rec)
             if v is not None:
-                values[m].append(float(v))
+                values[run.id][_site_of(rec.host, sites)][m].append(float(v))
     out: list[WindowReading] = []
-    for run, fp, values in per_run.values():
-        medians = {m: round(median(v), 3) for m, v in values.items() if v}
+    for run_id, (run, fp) in runs.items():
         probe = [ms for _t, ms in run.background_load.probe_ms] if run.background_load else []
-        if probe:
-            medians["latency_under_load"] = round(median(probe), 2)
-        out.append(WindowReading(window_id=run.id, fingerprint=fp,
-                                 started_at=_as_utc(run.started_at).isoformat(), metrics=medians))
+        out.append(WindowReading(
+            window_id=run_id, fingerprint=fp, condition=condition_of(run.background_load),
+            started_at=_as_utc(run.started_at),
+            sites={site: {m: median(v) for m, v in by_metric.items()}
+                   for site, by_metric in values[run_id].items()},
+            latency_under_load=median(probe) if probe else None))
     return sorted(out, key=lambda w: w.started_at)
 
 
-class RuleRefused(ValueError):
-    """The rule names a metric the lab doesn't measure."""
+# ── Judging one matchup ───────────────────────────────────────────────────────────────
 
 
-def head_to_head(session: Session, a: str, b: str, *, days: int = 7,
-                 rule: tuple[str, ...] = DEFAULT_RULE, now: datetime | None = None) -> HeadToHead:
-    """Pair back-to-back windows of profiles a and b, and count who wins each metric.
+def _gap_pct(a: float, b: float) -> float:
+    """b minus a as a percent of their mean: positive means a was better. Symmetric, and it
+    holds for a metric that can be 0 (layout shift, blocking time)."""
+    return 200 * (b - a) / (a + b) if a + b > 0 else 0.0
 
-    Two windows pair when they belong to different profiles and the second started within
-    ``PAIR_GAP_MINUTES`` of the first; each window pairs once. A lower median wins; equal is
-    a tie; a metric either side didn't measure is left out of that pair. The pair goes to
-    the first metric in ``rule`` that someone won (default: largest paint, first paint,
-    latency under load). Every metric is won and kept separately whatever the rule says."""
-    unknown = [m for m in rule if m not in RULE_STEPS]
-    if unknown or not rule:
-        raise RuleRefused(f"unknown metric(s) in rule: {unknown}" if unknown else "empty rule")
-    readings = window_readings(session, {a, b}, days=days, now=now)
+
+def _paint_distance(a: Mapping[str, float], b: Mapping[str, float]) -> float | None:
+    """How much further b sits from the best of both paints than a does, on one site: each
+    side's percent behind the faster first and largest paint, combined as a distance."""
+    if any(m not in a or m not in b or min(a[m], b[m]) <= 0 for m in PAINTS):
+        return None
+    best = {m: min(a[m], b[m]) for m in PAINTS}
+    away = [sum(((side[m] - best[m]) / best[m] * 100) ** 2 for m in PAINTS) ** 0.5 for side in (a, b)]
+    return away[1] - away[0]
+
+
+def _over_sites(gaps: Collection[float]) -> float | None:
+    """One pair's gap: the median over its sites. A site where both sides were equal (no
+    layout shift on either) says nothing, so it does not drown the sites that differ."""
+    if not gaps:
+        return None
+    return median([g for g in gaps if g] or [0.0])
+
+
+def _clear(gaps: list[float], questions: int) -> str:
+    """Who is clearly better over these pairs: "a", "b" or "unclear".
+
+    The ring's own paired test (`duel.wilcoxon_p`) and its own correction for looking again
+    after every pair (`duel.peek_penalty`), with the methodology's alpha shared between the
+    ``questions`` asked of the same pairs and the two sides either could favour. Simulated on
+    equal profiles, checked after every pair up to 40, three measures name a false winner
+    about 1 time in 20."""
+    from .duel import peek_penalty, wilcoxon_p
+    from .methodology import verdict_rules
+
+    rules = verdict_rules()
+    peeks = max(1, len(gaps) - rules.wilcoxon_min_pairs)
+    limit = rules.paired_default_alpha / peek_penalty(peeks, rules) / (2 * questions)
+    if wilcoxon_p(gaps, 1, rules) <= limit:
+        return "a"
+    return "b" if wilcoxon_p(gaps, -1, rules) <= limit else "unclear"
+
+
+def _enough_pairs(questions: int) -> int:
+    """The fewest pairs that could settle anything: a clean sweep of this many is clear."""
+    return next(n for n in range(1, 100) if _clear([float(i + 1) for i in range(n)], questions) == "a")
+
+
+def _pair_up(readings: list[WindowReading], a: str, b: str) -> list[tuple[WindowReading, WindowReading]]:
+    """Back-to-back windows of a and b, each window used once, as (a's, b's). ``readings``
+    is oldest first and all under one condition."""
+    mine = [r for r in readings if r.fingerprint in (a, b)]
     pairs: list[tuple[WindowReading, WindowReading]] = []
     i = 0
-    while i < len(readings) - 1:
-        x, y = readings[i], readings[i + 1]
-        gap = datetime.fromisoformat(y.started_at) - datetime.fromisoformat(x.started_at)
-        if x.fingerprint != y.fingerprint and gap <= timedelta(minutes=PAIR_GAP_MINUTES):
+    while i < len(mine) - 1:
+        x, y = mine[i], mine[i + 1]
+        if (x.fingerprint != y.fingerprint and set(x.sites) & set(y.sites)
+                and y.started_at - x.started_at <= timedelta(minutes=PAIR_GAP_MINUTES)):
             pairs.append((x, y) if x.fingerprint == a else (y, x))
             i += 2
         else:
             i += 1
-    tallies = {m: MetricTally(metric=m) for m in LAB_METRICS}
-    gaps: dict[str, list[float]] = {m: [] for m in LAB_METRICS}
+    return pairs
+
+
+def _judge(pairs: list[tuple[WindowReading, WindowReading]], a: str, b: str, *, days: int,
+           condition: str | None, smoothness: str | None) -> HeadToHead:
+    """Judge a against b, each metric on its own.
+
+    In every pair, each site is compared only with itself; the pair's gap is the median over
+    its sites, and the paired test runs over the pairs. The crown's questions are first
+    paint, largest paint and smoothness, never blended. Whoever is clearly better on one and
+    clearly worse on none wins. When the two paints split, the one clearly nearer both bests
+    wins; any other split is a trade-off with no winner."""
+    judged_on = [*PAINTS, *([smoothness] if smoothness else [])]
+    pct: dict[str, list[float]] = defaultdict(list)
+    raw: dict[str, list[float]] = defaultdict(list)
+    by_site: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
+    distances: list[float] = []
     results: list[PairResult] = []
     for wa, wb in pairs:
-        winners: dict[str, str] = {}
-        for m in LAB_METRICS:
-            if m not in wa.metrics or m not in wb.metrics:
+        shared = sorted(set(wa.sites) & set(wb.sites))
+        found: dict[str, float] = {}
+        for m in _FROM_RECORD:
+            both = [(s, wa.sites[s][m], wb.sites[s][m]) for s in shared
+                    if m in wa.sites[s] and m in wb.sites[s]]
+            gap = _over_sites([_gap_pct(va, vb) for _s, va, vb in both])
+            if gap is None:
                 continue
-            va, vb = wa.metrics[m], wb.metrics[m]
-            gaps[m].append(vb - va)
-            t = tallies[m]
-            if va < vb:
-                t.a_wins += 1
-                winners[m] = "a"
-            elif vb < va:
-                t.b_wins += 1
-                winners[m] = "b"
-            else:
-                t.ties += 1
-                winners[m] = "tie"
-        decided, winners_call = None, "tie"
-        for step in rule:
-            if step == PAINT_INTERSECTION:
-                call = _intersection_call(wa, wb)
-            else:
-                call = winners[step] if step in winners else None
-            if call in ("a", "b"):
-                decided = step
-                winners_call = call
-                break
-        results.append(PairResult(
-            a_window=wa.window_id, b_window=wb.window_id, a_metrics=wa.metrics, b_metrics=wb.metrics,
-            metric_winners=winners, winner=winners_call if decided else "tie", decided_by=decided))
-    for m, t in tallies.items():
-        t.median_gap = round(median(gaps[m]), 3) if gaps[m] else None
+            found[m] = gap
+            raw[m].append(_over_sites([vb - va for _s, va, vb in both]) or 0.0)
+            for s, va, vb in both:
+                by_site[m][s].append(_gap_pct(va, vb))
+        if wa.latency_under_load is not None and wb.latency_under_load is not None:
+            found["latency_under_load"] = _gap_pct(wa.latency_under_load, wb.latency_under_load)
+            raw["latency_under_load"].append(wb.latency_under_load - wa.latency_under_load)
+        for m, gap in found.items():
+            pct[m].append(gap)
+        apart = _over_sites([d for d in (_paint_distance(wa.sites[s], wb.sites[s]) for s in shared)
+                             if d is not None])
+        if apart is not None:
+            distances.append(apart)
+        results.append(PairResult(a_window=wa.window_id, b_window=wb.window_id, sites=shared,
+                                  gaps_pct={m: round(g, 2) for m, g in found.items()}))
+    metrics = [MetricMatch(
+        metric=m, pairs=len(pct[m]), a_wins=sum(g > 0 for g in pct[m]), b_wins=sum(g < 0 for g in pct[m]),
+        ties=sum(g == 0 for g in pct[m]),
+        gap_pct=round(median(pct[m]), 2) if pct[m] else None,
+        gap=round(median(raw[m]), 3) if raw[m] else None,
+        sites={s: round(median(v), 2) for s, v in sorted(by_site[m].items())},
+        call=_clear(pct[m], len(judged_on))) for m in LAB_METRICS]
+
+    calls = {m.metric: m.call for m in metrics if m.metric in judged_on}
+    better = {call for call in calls.values() if call != "unclear"}
+    winner = better.pop() if len(better) == 1 else None
+    if winner:
+        outcome = "won"
+    elif better:
+        outcome = "trade_off"
+        nearest = _clear(distances, len(judged_on))
+        smooth = calls[smoothness] if smoothness else "unclear"
+        if nearest != "unclear" and calls["first_paint"] != calls["largest_paint"] \
+                and "unclear" not in (calls["first_paint"], calls["largest_paint"]) \
+                and smooth in ("unclear", nearest):
+            outcome, winner = "won", nearest
+    else:
+        outcome = "unclear" if len(pairs) >= _enough_pairs(len(judged_on)) else "too_few_pairs"
     return HeadToHead(
-        a=a, b=b, days=days, rule=list(rule), pairs=len(results),
-        a_wins=sum(r.winner == "a" for r in results), b_wins=sum(r.winner == "b" for r in results),
-        ties=sum(r.winner == "tie" for r in results),
-        metrics=[tallies[m] for m in LAB_METRICS], results=results,
-    )
+        a=a, b=b, days=days, condition=condition, judged_on=judged_on, pairs=len(pairs), outcome=outcome,
+        winner=winner, paint_distance_pct=round(median(distances), 2) if distances else None,
+        metrics=metrics, results=results)
 
 
-_PAINTS = ("largest_paint", "first_paint")
+class SmoothnessRefused(ValueError):
+    """The smoothness measure asked for is not one the lab reads from a page."""
 
 
-def _gap_pct(value: float, best: float) -> float:
-    return (value - best) / best * 100 if best > 0 else 0.0
+def _smoothness(session: Session, asked: str | None) -> str | None:
+    """The smoothness measure: the one asked for ("none" leaves smoothness out), else the
+    configured one."""
+    from .config_store import get_config
 
-
-def _intersection_call(wa: WindowReading, wb: WindowReading) -> str | None:
-    """Who sits closer to the faster largest paint and the faster first paint of the two?
-    ``None`` when either side is missing a paint."""
-    if any(m not in wa.metrics or m not in wb.metrics for m in _PAINTS):
+    if asked is None:
+        return lab_config(get_config(session)).smoothness_metric
+    if asked == "none":
         return None
-    best = {m: min(wa.metrics[m], wb.metrics[m]) for m in _PAINTS}
-    da = sum(_gap_pct(wa.metrics[m], best[m]) ** 2 for m in _PAINTS) ** 0.5
-    db = sum(_gap_pct(wb.metrics[m], best[m]) ** 2 for m in _PAINTS) ** 0.5
-    return "a" if da < db else "b" if db < da else "tie"
+    if asked not in _FROM_RECORD or asked in PAINTS:
+        raise SmoothnessRefused(f"the lab has no smoothness measure called {asked!r}")
+    return asked
 
 
-def standings(session: Session, *, days: int = 7, now: datetime | None = None) -> Standings:
-    """Every profile the lab measured, nearest first to the best-of-both point: the fastest
-    profile's largest paint together with the fastest profile's first paint. Each profile's
-    paints are the median of its windows' medians."""
-    per_fp: dict[str, list[WindowReading]] = {}
-    for w in window_readings(session, None, days=days, now=now):
-        if all(m in w.metrics for m in _PAINTS):
-            per_fp.setdefault(w.fingerprint, []).append(w)
-    if not per_fp:
-        return Standings(days=days)
-    med = {fp: {m: median(w.metrics[m] for w in ws) for m in _PAINTS} for fp, ws in per_fp.items()}
-    best = {m: min(v[m] for v in med.values()) for m in _PAINTS}
-    rows = []
-    for fp, v in med.items():
-        gl, gf = _gap_pct(v["largest_paint"], best["largest_paint"]), _gap_pct(v["first_paint"], best["first_paint"])
-        rows.append(Standing(
-            fingerprint=fp, windows=len(per_fp[fp]),
-            largest_paint_ms=round(v["largest_paint"], 1), first_paint_ms=round(v["first_paint"], 1),
-            largest_paint_gap_pct=round(gl, 2), first_paint_gap_pct=round(gf, 2),
-            distance_pct=round((gl ** 2 + gf ** 2) ** 0.5, 2)))
-    rows.sort(key=lambda r: r.distance_pct)
-    return Standings(days=days, best_largest_paint_ms=round(best["largest_paint"], 1),
-                     best_first_paint_ms=round(best["first_paint"], 1), profiles=rows)
+def head_to_head(session: Session, a: str, b: str, *, days: int = 7, condition: str | None = CROWN_CONDITION,
+                 smoothness: str | None = None, now: datetime | None = None) -> HeadToHead:
+    """Profile a against profile b over their back-to-back windows under one load
+    ``condition`` (None: an ordinary link), judged by `_judge`. Judged from raw on every
+    read, so another ``smoothness`` measure re-judges all past testing."""
+    readings = [r for r in window_readings(session, {a, b}, days=days, now=now) if r.condition == condition]
+    return _judge(_pair_up(readings, a, b), a, b, days=days, condition=condition,
+                  smoothness=_smoothness(session, smoothness))
+
+
+def matchups(session: Session, *, days: int = 7, condition: str | None = CROWN_CONDITION,
+             now: datetime | None = None) -> Matchups:
+    """Every two profiles that met back to back under ``condition``, each judged as in
+    `head_to_head`."""
+    smoothness = _smoothness(session, None)
+    readings = [r for r in window_readings(session, None, days=days, now=now) if r.condition == condition]
+    out = Matchups(days=days, condition=condition)
+    for a, b in combinations(sorted({r.fingerprint for r in readings}), 2):
+        pairs = _pair_up(readings, a, b)
+        if pairs:
+            out.matchups.append(_judge(pairs, a, b, days=days, condition=condition, smoothness=smoothness))
+    return out
+
+
+# ── The crown ─────────────────────────────────────────────────────────────────────────
+
+_WORDS = {"first_paint": "first paint", "largest_paint": "largest paint", "layout_shift": "layout shift",
+          "blocking_time": "blocking time", "long_task_time": "long task time",
+          "long_task_count": "long tasks"}
+
+
+def describe(h: HeadToHead, fp: str) -> str:
+    """How ``fp`` did in this matchup, one measure at a time with its size, so a tie is
+    never read as "no difference"."""
+    sign = 1 if fp == h.a else -1
+    parts = []
+    for m in h.metrics:
+        if m.metric not in h.judged_on or m.gap_pct is None:
+            continue
+        gap = m.gap_pct * sign
+        wins = m.a_wins if fp == h.a else m.b_wins
+        size = f"{abs(gap):.0f}% {'better' if gap > 0 else 'worse'}" if gap else "even"
+        parts.append(f"{_WORDS[m.metric]} {size} ({wins} of {m.pairs}"
+                     f"{'' if m.call != 'unclear' else ', not settled'})")
+    return ", ".join(parts)
+
+
+def decide(found: Matchups, sitting: str | None, names: Mapping[str, str],
+           barred: Collection[str] = ()) -> LabDecision:
+    """Who holds the crown, from paired matches alone.
+
+    The sitting crown defends: a profile takes the crown by beating it, then has to survive
+    anyone who beat *it*. A crown nobody met in the period cannot defend, so the one profile
+    that won and never lost takes over. A tie, a trade-off or a circle (a beat b, b beat c,
+    c beat a) moves nothing. ``barred`` profiles are left out (SQM off, when the methodology
+    keeps it off the crown)."""
+    met = [h for h in found.matchups if h.a not in barred and h.b not in barred]
+    beaten_by: dict[str, dict[str, HeadToHead]] = defaultdict(dict)
+    for h in met:
+        if h.winner:
+            win, lose = (h.a, h.b) if h.winner == "a" else (h.b, h.a)
+            beaten_by[lose][win] = h
+
+    def name(fp: str) -> str:
+        return names[fp] if fp in names else fp[:8]
+
+    def edge(h: HeadToHead, fp: str) -> float:
+        return (h.paint_distance_pct or 0.0) * (1 if fp == h.a else -1)
+
+    if not any(sitting in (h.a, h.b) for h in met):
+        unbeaten = {w for wins in beaten_by.values() for w in wins} - set(beaten_by)
+        if len(unbeaten) != 1:
+            why = ("no two profiles have a settled match" if not unbeaten else
+                   f"{len(unbeaten)} profiles are unbeaten and have not settled it between them")
+            return LabDecision(outcome="hold", fingerprint=sitting, detail=(
+                f"the crown has no ordinary-load desktop match in the last {found.days} days and {why}, "
+                "so it stays where it is"))
+        champion = unbeaten.pop()
+    else:
+        champion, seen = sitting, {sitting}
+        while beaten_by[champion]:
+            rivals = beaten_by[champion]
+            # Several beat it: prefer one no other rival beat, then the widest paint lead.
+            champion = max(rivals, key=lambda fp: (not set(beaten_by[fp]) & set(rivals),
+                                                   edge(rivals[fp], fp), fp))
+            if champion in seen:
+                return LabDecision(outcome="tie", fingerprint=sitting, tied_with=sorted(seen - {sitting}), detail=(
+                    "the profiles beat each other in a circle on the desktop lab, so the crown stays where it is"))
+            seen.add(champion)
+
+    mine = [h for h in met if champion in (h.a, h.b)]
+    against = {h.b if h.a == champion else h.a: h for h in mine}
+    tied = sorted(fp for fp, h in against.items() if h.outcome in ("unclear", "trade_off"))
+    # The profile it took the crown from leads the sentence, then its longest match.
+    won = sorted((fp for fp, h in against.items() if h.winner), key=lambda fp: (fp != sitting, -against[fp].pairs, fp))
+    said = [f"beat {name(fp)} back to back: {describe(against[fp], champion)}" for fp in won[:1]]
+    said += [f"{'trades off with' if against[fp].outcome == 'trade_off' else 'not settled against'} "
+             f"{name(fp)}: {describe(against[fp], champion)}" for fp in tied]
+    if not said:
+        return LabDecision(outcome="hold", fingerprint=champion, detail=(
+            f"the crown has at most {max(h.pairs for h in mine)} back-to-back desktop pairs against anyone, "
+            "too few to judge, so it stays where it is"))
+    return LabDecision(outcome="tie" if tied else "won", fingerprint=champion, tied_with=tied,
+                       detail="; ".join(said))

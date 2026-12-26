@@ -180,7 +180,9 @@ export default function TwoCrowns() {
               The all-history average and the head-to-head duels can disagree.{" "}
               {governing.source === "ring"
                 ? "The overnight ring decides the crown: Auto-apply follows the duel champion, and the rest are evidence."
-                : "The ring has decided nothing yet, so the overall crown stands in."}
+                : governing.source.startsWith("lab")
+                  ? `The desktop lab decides the crown: ${governing.detail}.`
+                  : "The ring has decided nothing yet, so the overall crown stands in."}
             </Typography>
           </Box>
           {agree && (
