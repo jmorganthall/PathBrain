@@ -459,13 +459,13 @@ function setUpdateStatus(version, message, state) {
 /**
  * Install the version PathBrain ships and reload. Never while this computer measures or still has
  * a round or records to send. ``asked``: its owner pressed the button, so an open settings page or an
- * earlier failure doesn't hold it back.
+ * earlier failure doesn't hold it back. True when it is about to reload.
  */
 async function updateSelf(origin, token, offered, asked) {
   const { lab_pending, lab_run, update_status: last } = await chrome.storage.local.get({ lab_pending: null, lab_run: NOT_RUNNING, update_status: null });
   if (labBusy || uploading || lab_pending || lab_run.on) {
     if (asked) await setUpdateStatus(offered, "This computer is testing. Try again when it is done.", "failed");
-    return;
+    return false;
   }
   const access = await V.access();
   if (access !== "on") {
@@ -473,12 +473,12 @@ async function updateSelf(origin, token, offered, asked) {
       await setUpdateStatus(offered, access === "ask" ? "The browser wants you to allow it again."
         : "Turn on automatic updates to install it.", "waiting");
     }
-    return;
+    return false;
   }
   if (!asked) {
-    if (last && last.version === offered && last.state === "failed" && Date.now() - Date.parse(last.at) < V.RETRY_MS) return;
+    if (last && last.version === offered && last.state === "failed" && Date.now() - Date.parse(last.at) < V.RETRY_MS) return false;
     // Reloading would close a settings page someone is typing in.
-    if ((await self.clients.matchAll({ type: "window", includeUncontrolled: true })).length) return;
+    if ((await self.clients.matchAll({ type: "window", includeUncontrolled: true })).length) return false;
   }
   labBusy = true; // no round may start on half an update
   let version = offered;
@@ -489,14 +489,16 @@ async function updateSelf(origin, token, offered, asked) {
     const pkg = await res.json();
     version = pkg.version;
     const mine = chrome.runtime.getManifest();
-    if (asked && pkg.version === mine.version) { await setUpdateStatus(version, `Version ${version} is the newest.`, "ok"); return; }
+    if (asked && pkg.version === mine.version) { await setUpdateStatus(version, `Version ${version} is the newest.`, "ok"); return false; }
     const problem = await V.problem(pkg, mine);
     if (problem) throw new Error(problem);
     await V.install(await V.folder(), pkg);
     await setUpdateStatus(version, "Installed; reloading.", "installed");
     chrome.runtime.reload();
+    return true;
   } catch (e) {
     await setUpdateStatus(version, `Not updated: ${e.message}`, "failed");
+    return false;
   } finally {
     labBusy = false;
   }
@@ -560,7 +562,7 @@ async function askAndMeasure() {
     await setLabStatus("Couldn't reach PathBrain to ask for a test window.");
     return;
   }
-  if (window.extension_update) { await updateSelf(origin, upload.token, window.extension_update, false); return; }
+  if (window.extension_update && await updateSelf(origin, upload.token, window.extension_update, false)) return;
   if (window.report_due && !labBusy) { await sendReport(origin, upload.token, info.device); return; }
   if (labBusy || !L.shouldRun({ labEnabled: true, idleState: idle, window, lastWindowId: lab_last_window })) return;
   labBusy = true;

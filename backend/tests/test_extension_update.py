@@ -7,7 +7,7 @@ import json
 import pytest
 from pydantic import SecretStr
 
-from pathbrain import coordinator, desktop, extension_package, job_queue, run_now
+from pathbrain import coordinator, desktop, duel, extension_package, job_queue, run_now
 from pathbrain.config import get_settings
 from pathbrain.database import session_scope
 from pathbrain.config_store import save_config
@@ -21,6 +21,7 @@ def lab(client, monkeypatch):
     monkeypatch.setattr(get_settings(), "field_ingest_token", SecretStr("update-token-55"))
     monkeypatch.setattr(coordinator, "busy", lambda: False)
     monkeypatch.setattr(job_queue, "pending", lambda: [])
+    monkeypatch.setattr(duel, "active", lambda: False)
     monkeypatch.setattr(run_now, "minutes_to_nightly", lambda *_: None)
     with session_scope() as s:
         save_config(s, {"lab": {"enabled": True}})
@@ -42,10 +43,10 @@ def test_only_a_later_version_is_offered(client, monkeypatch):
     assert _offer(client, "odd") is None
 
 
-@pytest.mark.parametrize("what", ["busy", "pending"])
+@pytest.mark.parametrize("what", ["busy", "pending", "active"])
 def test_nothing_is_offered_or_handed_out_during_a_test(client, monkeypatch, what):
     monkeypatch.setattr(extension_package, "version", lambda: "99.0.0")
-    monkeypatch.setattr(coordinator if what == "busy" else job_queue, what, lambda: [1])
+    monkeypatch.setattr({"busy": coordinator, "pending": job_queue, "active": duel}[what], what, lambda: [1])
     assert _offer(client, "0.9.0") is None
     assert client.get("/api/lab/extension/files", headers=AUTH).status_code == 409
 

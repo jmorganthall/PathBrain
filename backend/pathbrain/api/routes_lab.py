@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
-from .. import coordinator, desktop, extension_package, forced_test, job_queue, lab, lab_arrivals, lab_loads, pc_rank, run_now
+from .. import coordinator, desktop, duel, extension_package, forced_test, job_queue, lab, lab_arrivals, lab_loads, pc_rank, run_now
 from ..config import get_settings
 from ..config_store import get_config
 from ..database import get_session
@@ -60,7 +60,8 @@ UPDATE_MARGIN_MINUTES = 30
 def _quiet(config: dict) -> bool:
     """Is nothing being measured, waiting to be, or about to be? Half a race on one version of the
     extension and half on another could not be compared."""
-    if coordinator.busy() or job_queue.pending():
+    # A duel lets go of the pipeline for a moment between pairs, so ask it too.
+    if duel.active() or coordinator.busy() or job_queue.pending():
         return False
     left = run_now.minutes_to_nightly(config, datetime.now(timezone.utc))
     return left is None or left > UPDATE_MARGIN_MINUTES

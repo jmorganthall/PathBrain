@@ -364,7 +364,9 @@ test("a failed update says why, doesn't reload, and isn't tried again at every a
 test("without access to its folder it asks its owner instead", async () => {
   const s = offered();
   s.update.access = async () => "ask";
+  s.env.json.report_due = true;
   await s.ask();
   assert.equal(s.store.update_status.state, "waiting");
   assert.equal(s.installs, 0);
+  assert.ok(s.calls.some((c) => c.url.includes("/api/lab/ping") || c.url.endsWith("/api/lab/machine")), "it still does its other work");
 });
