@@ -34,6 +34,7 @@ import { Link as RouterLink } from "react-router-dom";
 import Link from "@mui/material/Link";
 
 import { api } from "../api/client";
+import { useFrozen } from "../hooks/useFrozen";
 import { describePlacement } from "../hooks/useQueuedAction";
 import type {
   AiConfig,
@@ -496,6 +497,7 @@ export default function AI() {
     }
   }, []);
 
+  const { frozen } = useFrozen();
   const [testingIdx, setTestingIdx] = useState<number | null>(null);
   const [activeTest, setActiveTest] = useState<ProfileTest | null>(null);
   const testSuggestion = useCallback(
@@ -928,7 +930,7 @@ export default function AI() {
                         startIcon={
                           testingIdx === i ? <CircularProgress size={14} color="inherit" /> : <ScienceIcon />
                         }
-                        disabled={testingIdx != null || !s.settings}
+                        disabled={frozen("profile_test") || testingIdx != null || !s.settings}
                         onClick={() => testSuggestion(s, i)}
                       >
                         Trial (restores after)

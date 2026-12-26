@@ -53,6 +53,29 @@ PathBrain switches settings and keeps the books. A wired desktop does the measur
    recorder measures, it is the one about how the page visibly fills in. Nobody has shown it
    matches what a person feels. Changing it re-judges all past pairs; `null` leaves it out.
 
+## The self-test: is a gap bigger than the noise?
+
+`GET /api/lab/self-test`, or as plain text on the NAS:
+
+    docker exec pathbrain python scripts/lab_self_test.py --days 30
+
+It reads runs already on record and writes nothing. For each metric, in milliseconds where
+the metric has them, and for the NAS browser and the desktop separately:
+
+- **One profile against itself:** 19 of 20 back-to-back rounds differ by less than this.
+- **Best to worst profile:** the distance the profile scatter shows, next to the distance the
+  same runs give with the profile names shuffled within each day. Profiles are measured on
+  different days, and days differ, so only a spread wider than the shuffled one is about the
+  profiles.
+- **Smallest gap a match reliably shows**, for 1 to 40 rounds.
+- **The match:** the fastest first paint profile against the fastest largest paint profile
+  (or `--a` and `--b`), paired round by round, and whether each gap is past the noise.
+- **Desktop page loads:** how many planned loads counted, and why the others didn't.
+
+It needs 20 same-profile rounds. Ring nights supply them (its reference profile recurs), and
+so does **Test current profile**, which never writes the firewall. Runs with background load
+are left out: the question is ordinary page loading.
+
 ## Field records (everyday browsing)
 
 The extension's field mode stays as is, on your everyday browser: the before/after check on
@@ -89,10 +112,12 @@ profile timeline.
   load, the lab, the field recorder.
 - **Switch off (settings):** SQM-off seat, Explore share and prospect seat, portable test
   on every leg.
-- **Freeze, then cut after a clean month:** sweep, experiments, baseline test, challenger
-  race, profile test and refresh (each writes the firewall outside the ring), the
-  hypothesis engine, the weather index, composite scores, belief layer, 16 of 22 pages.
-  Once the lab has a month of data, the NAS browser test can go too.
+- **Frozen (December 2026, `frozen.py`), then cut after a clean month:** sweep, experiments,
+  baseline test, challenger race, profile test, refresh and Explore start no new sessions; 11 of
+  22 pages moved to the Frozen menu group. The duels still import from the race, refresh, profile
+  test, fused ranking and weather modules, so cutting those needs that code moved first.
+- **Still to freeze or cut:** the hypothesis engine, composite scores, the belief layer. Once the
+  lab has a month of data, the NAS browser test can go too.
 
 ## Switch-over (needs a yes; each affects the live setup)
 

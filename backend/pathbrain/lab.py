@@ -68,14 +68,15 @@ def lab_config(config: dict) -> LabConfig:
     return LabConfig.model_validate(config["lab"]) if "lab" in config else LabConfig()
 
 
-def _as_utc(dt: datetime | None) -> datetime | None:
+def as_utc(dt: datetime | None) -> datetime | None:
     if dt is None:
         return None
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
-def current_window(session: Session, config: dict, *, now: datetime | None = None) -> LabWindow:
-    """The run in progress, if the lab is on and it is the desktop's turn in that run."""
+def current_window(session: Session, config: dict, *, device: str | None = None,
+                   now: datetime | None = None) -> LabWindow:
+    """The run in progress, if the lab is on and it is this desktop's turn in that run."""
     cfg = lab_config(config)
     if not cfg.enabled:
         return LabWindow(open=False, reason="lab_off")
@@ -91,7 +92,9 @@ def current_window(session: Session, config: dict, *, now: datetime | None = Non
         return closed(reason="no_run")
     if desktop.turn_run_id() != run.id:
         return closed(reason="nas_measuring")
-    if now - _as_utc(run.started_at) > timedelta(minutes=cfg.max_window_minutes):
+    if desktop.turn_device() != device:
+        return closed(reason="another_device")
+    if now - as_utc(run.started_at) > timedelta(minutes=cfg.max_window_minutes):
         return closed(reason="run_too_old")
     if not fp:
         return closed(reason="profile_unknown")
@@ -117,7 +120,7 @@ def store_batch(session: Session, batch: LabBatch) -> LabStored:
 
 def _parse(ts: str) -> datetime | None:
     try:
-        return _as_utc(datetime.fromisoformat(ts.replace("Z", "+00:00")))
+        return as_utc(datetime.fromisoformat(ts.replace("Z", "+00:00")))
     except ValueError:
         return None
 
@@ -130,7 +133,7 @@ def why_not_counted(rec: LabRecord, run: Run, fingerprint: str | None) -> str | 
     if run.status != RunStatus.COMPLETE or not fingerprint:
         return "its test did not complete"
     at = _parse(rec.recorded_at)
-    start, end = _as_utc(run.started_at), _as_utc(run.finished_at)
+    start, end = as_utc(run.started_at), as_utc(run.finished_at)
     if at is None or start is None or end is None or not (start <= at <= end):
         return "recorded outside its test"
     if rec.hidden_before_paint:
@@ -242,7 +245,7 @@ def window_readings(session: Session, fingerprints: set[str] | None, *, days: in
         .where(Run.status == RunStatus.COMPLETE, LabSample.received_at >= since)
         .order_by(LabSample.id)
     ).all()
-    runs: dict[int, tuple[Run, str]] = {}
+    runs: dict[int, tuple[Run, str, str | None]] = {}
     values: dict[int, dict[str, dict[str, dict[int, float]]]] = defaultdict(
         lambda: defaultdict(lambda: defaultdict(dict)))
     place: Counter[tuple[int, str]] = Counter()
@@ -255,17 +258,17 @@ def window_readings(session: Session, fingerprints: set[str] | None, *, days: in
         place[(run.id, site)] += 1  # a load that doesn't count still takes its place
         if why_not_counted(rec, run, fp):
             continue
-        runs[run.id] = (run, fp)
+        runs[run.id] = (run, fp, sample.device)
         for m, read in _FROM_RECORD.items():
             v = read(rec)
             if v is not None:
                 values[run.id][site][m][nth] = float(v)
     out: list[WindowReading] = []
-    for run_id, (run, fp) in runs.items():
+    for run_id, (run, fp, device) in runs.items():
         probe = [ms for _t, ms in run.background_load.probe_ms] if run.background_load else []
         out.append(_with_loads(WindowReading(
             window_id=run_id, fingerprint=fp, condition=condition_of(run.background_load),
-            started_at=_as_utc(run.started_at),
+            started_at=as_utc(run.started_at), device=device,
             latency_under_load=median(probe) if probe else None), values[run_id]))
     return sorted(out, key=lambda w: w.started_at)
 
@@ -323,13 +326,14 @@ def _enough_pairs(questions: int) -> int:
 
 def _pair_up(readings: list[WindowReading], a: str, b: str) -> list[tuple[WindowReading, WindowReading]]:
     """Back-to-back windows of a and b, each window used once, as (a's, b's). ``readings``
-    is oldest first and all under one condition."""
+    is oldest first and all under one condition. Both must come from the same PC: across two
+    machines the gap would be the machines', not the profiles'."""
     mine = [r for r in readings if r.fingerprint in (a, b)]
     pairs: list[tuple[WindowReading, WindowReading]] = []
     i = 0
     while i < len(mine) - 1:
         x, y = _matched(mine[i], mine[i + 1])
-        if (x.fingerprint != y.fingerprint and set(x.sites) & set(y.sites)
+        if (x.fingerprint != y.fingerprint and x.device == y.device and set(x.sites) & set(y.sites)
                 and y.started_at - x.started_at <= timedelta(minutes=PAIR_GAP_MINUTES)):
             pairs.append((x, y) if x.fingerprint == a else (y, x))
             i += 2
@@ -470,10 +474,11 @@ def matchups(session: Session, *, days: int = 7, condition: str | None = CROWN_C
 
 # ── The crown ─────────────────────────────────────────────────────────────────────────
 
-_WORDS = {"first_paint": "first paint", "largest_paint": "largest paint", "layout_shift": "layout shift",
-          "blocking_time": "blocking time", "long_task_time": "long task time",
-          "long_task_count": "long tasks", "first_paint_slowest": "slowest first paint",
-          "largest_paint_slowest": "slowest largest paint"}
+METRIC_WORDS = {"first_paint": "first paint", "largest_paint": "largest paint",
+                "time_to_first_byte": "time to first byte", "layout_shift": "layout shift",
+                "blocking_time": "blocking time", "long_task_time": "long task time",
+                "long_task_count": "long tasks", "first_paint_slowest": "slowest first paint",
+                "largest_paint_slowest": "slowest largest paint"}
 
 
 def describe(h: HeadToHead, fp: str) -> str:
@@ -487,11 +492,11 @@ def describe(h: HeadToHead, fp: str) -> str:
         gap = m.gap_pct * sign
         wins = m.a_wins if fp == h.a else m.b_wins
         size = f"{abs(gap):.0f}% {'better' if gap > 0 else 'worse'}" if gap else "even"
-        parts.append(f"{_WORDS[m.metric]} {size} ({wins} of {m.pairs}"
+        parts.append(f"{METRIC_WORDS[m.metric]} {size} ({wins} of {m.pairs}"
                      f"{'' if m.call != 'unclear' else ', not settled'})")
     if h.rule == "typical_and_slow":
         worse = [c for c in h.site_calls if (c.better == "a") != (fp == h.a)]
-        parts += [f"clearly worse on {c.site} ({_WORDS[c.metric]} {abs(c.gap_pct):.0f}%)" for c in worse]
+        parts += [f"clearly worse on {c.site} ({METRIC_WORDS[c.metric]} {abs(c.gap_pct):.0f}%)" for c in worse]
     return ", ".join(parts)
 
 

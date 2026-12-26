@@ -10,7 +10,8 @@
 (function (root) {
   "use strict";
 
-  const RECORD_VERSION = 1;
+  /** v2 adds when the load started, each resource's end time, long task times and the visual fill. */
+  const RECORD_VERSION = 2;
   /** Records kept in chrome.storage.local; the oldest are dropped past this. */
   const MAX_RECORDS = 5000;
   /** A long task's blocking time is what it runs past this (the TBT convention). */
@@ -24,6 +25,9 @@
    * in-app navigation, and tasks from all of that are not part of the load being measured.
    */
   const LOAD_WINDOW_MS = 10000;
+  /** Resource end times and long tasks kept per record; ``dropped`` counts any past the cap. */
+  const MAX_RESOURCES = 400;
+  const MAX_TASKS = 60;
   /**
    * Josh's sites, recorded out of the box (each covers its subdomains). Editable on the
    * options page; the manifest grants exactly these at install.
@@ -119,9 +123,34 @@
     return { count, total_ms: roundMs(total), blocking_ms: roundMs(blocking), window_ms: limit };
   }
 
+  /** When each resource finished and its size, in time order: ``[[end_ms, bytes], ...]``. No names. */
+  function resourceEnds(entries) {
+    const items = [];
+    for (const e of entries || []) {
+      if (!e || typeof e.responseEnd !== "number" || e.responseEnd <= 0 || e.responseEnd > LOAD_WINDOW_MS) continue;
+      items.push([roundMs(e.responseEnd), Math.max(0, Math.round(e.transferSize || 0))]);
+    }
+    items.sort((a, b) => a[0] - b[0]);
+    return { items: items.slice(0, MAX_RESOURCES), dropped: Math.max(0, items.length - MAX_RESOURCES) };
+  }
+
+  /** ``[[start_ms, duration_ms], ...]`` of the long tasks in the load window. */
+  function taskTimes(tasks) {
+    return (tasks || [])
+      .filter((t) => t && typeof t.startTime === "number" && typeof t.duration === "number" && t.startTime <= LOAD_WINDOW_MS)
+      .slice(0, MAX_TASKS)
+      .map((t) => [roundMs(t.startTime), roundMs(t.duration)]);
+  }
+
+  /** A navigation timing that hasn't happened yet reads 0: that is missing, not instant. */
+  function happened(v) {
+    return typeof v === "number" && v > 0 ? roundMs(v) : null;
+  }
+
   /**
    * One page load's record from what the observers collected. ``obs`` holds
-   * ``{url, navigation, fcp, lcp, shifts, longTasks, hiddenBeforePaint, recordedAt}``;
+   * ``{url, navigation, fcp, lcp, shifts, longTasks, resources, fill, hiddenBeforePaint,
+   * startedAt, recordedAt}``;
    * only the hostname of ``url`` is kept. Returns null when the host is not allowed.
    */
   function buildRecord(obs, sites) {
@@ -139,11 +168,33 @@
       cls: cumulativeLayoutShift(obs.shifts),
       long_tasks: longTaskSummary(obs.longTasks),
       hidden_before_paint: !!obs.hiddenBeforePaint,
+      started_at: typeof obs.startedAt === "number" ? new Date(obs.startedAt).toISOString() : null,
+      response_end_ms: happened(nav.responseEnd),
+      load_event_ms: happened(nav.loadEventEnd),
+      resources: resourceEnds(obs.resources),
+      task_times: taskTimes(obs.longTasks),
+      fill: obs.fill || null,
     };
   }
 
   const KEYS = ["v", "host", "recorded_at", "nav_type", "ttfb_ms", "fcp_ms", "lcp_ms", "cls",
-    "long_tasks", "hidden_before_paint"];
+    "long_tasks", "hidden_before_paint", "started_at", "response_end_ms", "load_event_ms", "resources",
+    "task_times", "fill"];
+  const FILL_KEYS = ["v", "cols", "rows", "points", "every_ms", "taken", "samples", "end_ms", "ended_by", "cost_ms"];
+  const FILL_ENDS = ["window", "input", "left"];
+
+  const sameKeys = (o, keys) => !!o && typeof o === "object" && Object.keys(o).sort().join() === keys.slice().sort().join();
+  const isPairs = (list) => Array.isArray(list) && list.every((p) => Array.isArray(p) && p.length === 2
+    && p.every((n) => typeof n === "number" && isFinite(n)));
+
+  /** Numbers and nothing else: page text or addresses can't ride along in the nested fields. */
+  function detailIsNumeric(rec) {
+    if (!sameKeys(rec.resources, ["items", "dropped"]) || !isPairs(rec.resources.items)
+        || typeof rec.resources.dropped !== "number" || !isPairs(rec.task_times)) return false;
+    if (rec.fill === null) return true;
+    return sameKeys(rec.fill, FILL_KEYS) && isPairs(rec.fill.samples) && FILL_ENDS.includes(rec.fill.ended_by)
+      && FILL_KEYS.every((k) => k === "samples" || k === "ended_by" || typeof rec.fill[k] === "number");
+  }
 
   /**
    * The service worker's gate before storing: the exact record shape, a hostname-only host
@@ -154,6 +205,7 @@
     const keys = Object.keys(rec).sort();
     if (keys.join(",") !== KEYS.slice().sort().join(",")) return false;
     if (rec.v !== RECORD_VERSION || typeof rec.host !== "string" || !HOST_RE.test(rec.host)) return false;
+    if (!detailIsNumeric(rec)) return false;
     return isAllowed(rec.host, sites);
   }
 
@@ -165,6 +217,16 @@
   /** A sign-in or consent page, by its host and path. */
   function looksLikeSignIn(address) {
     return /(^|[./_-])(login|log-in|signin|sign-in|consent|checkpoint)([./_-]|$)/i.test(address || "");
+  }
+
+  /**
+   * The record without its lists. Full records run to several KB, and the browser gives the
+   * extension 10 MB, so only the ones about to be uploaded are kept whole.
+   */
+  function slim(rec) {
+    const out = Object.assign({}, rec);
+    for (const k of ["resources", "task_times", "fill"]) delete out[k];
+    return out;
   }
 
   /** Median gap between frame times (ms), or null when fewer than three frames were drawn. */
@@ -184,7 +246,7 @@
   const api = {
     RECORD_VERSION, MAX_RECORDS, BLOCKING_THRESHOLD_MS, LOAD_WINDOW_MS, DEFAULT_SITES,
     hostnameOf, normalizeSite, isAllowed, matchPatterns,
-    cumulativeLayoutShift, longTaskSummary, buildRecord, isValidRecord, frameInterval, looksBlocked, looksLikeSignIn, appendCapped,
+    MAX_RESOURCES, cumulativeLayoutShift, longTaskSummary, resourceEnds, buildRecord, isValidRecord, slim, frameInterval, looksBlocked, looksLikeSignIn, appendCapped,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.PathBrainRecord = api;

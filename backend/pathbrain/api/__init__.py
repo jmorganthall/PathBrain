@@ -8,6 +8,8 @@ from . import (
     routes_write_probe,
     routes_ai,
     routes_baseline,
+    routes_blind,
+    routes_devices,
     routes_duel,
     routes_explore,
     routes_config,
@@ -15,6 +17,7 @@ from . import (
     routes_field,
     routes_history,
     routes_lab,
+    routes_lab_selftest,
     routes_jobs,
     routes_methodology,
     routes_metrics,
@@ -36,6 +39,9 @@ from . import (
 api_router = APIRouter(prefix="/api")
 api_router.include_router(routes_run.router, tags=["run"])
 api_router.include_router(routes_lab.router, tags=["lab"])
+api_router.include_router(routes_blind.router, tags=["blind"])
+api_router.include_router(routes_lab_selftest.router, tags=["lab"])
+api_router.include_router(routes_devices.router, tags=["devices"])
 api_router.include_router(routes_results.router, tags=["results"])
 api_router.include_router(routes_history.router, tags=["history"])
 api_router.include_router(routes_score.router, tags=["score"])

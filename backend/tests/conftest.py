@@ -25,6 +25,18 @@ def _db():
     init_db()
 
 
+@pytest.fixture(autouse=True)
+def _tools_thawed(request, monkeypatch):
+    """The overlapping tools ship frozen (`pathbrain.frozen`), but their code is kept and can
+    be switched back on, so their own tests run them switched on. A test marked
+    ``shipped_freeze`` sees the shipped defaults instead."""
+    if request.node.get_closest_marker("shipped_freeze"):
+        return
+    from pathbrain.config_store import DEFAULT_CONFIG
+
+    monkeypatch.setitem(DEFAULT_CONFIG, "frozen_tools", {k: False for k in DEFAULT_CONFIG["frozen_tools"]})
+
+
 @pytest.fixture()
 def client() -> TestClient:
     return TestClient(app)

@@ -1,0 +1,233 @@
+// Devices: every machine that can run tests, what each is doing now, and a way to start one.
+import { useCallback, useEffect, useState } from "react";
+import Alert from "@mui/material/Alert";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Card from "@mui/material/Card";
+import CardContent from "@mui/material/CardContent";
+import Chip from "@mui/material/Chip";
+import FormControlLabel from "@mui/material/FormControlLabel";
+import MenuItem from "@mui/material/MenuItem";
+import Snackbar from "@mui/material/Snackbar";
+import Stack from "@mui/material/Stack";
+import Switch from "@mui/material/Switch";
+import TextField from "@mui/material/TextField";
+import Typography from "@mui/material/Typography";
+import ComputerIcon from "@mui/icons-material/Computer";
+import DevicesIcon from "@mui/icons-material/Devices";
+import PlayArrowIcon from "@mui/icons-material/PlayArrow";
+import StorageIcon from "@mui/icons-material/Storage";
+
+import { api } from "../api/client";
+import type { DevicesView, TestDevice } from "../api/types";
+import ExtensionDownload from "../components/ExtensionDownload";
+import Loading from "../components/Loading";
+import PageHeader, { SectionLabel } from "../components/PageHeader";
+import { useQueuedAction } from "../hooks/useQueuedAction";
+import { fmtDateTime } from "../utils/format";
+
+const POLL_MS = 10_000;
+const MINUTES = [15, 30, 60, 120];
+/** The select's value for "no PC chosen"; a device name can't be empty. */
+const ANY = "";
+
+const STATES: Record<TestDevice["state"], { label: string; color: "success" | "info" | "warning" | "default"; what: string }> = {
+  measuring: { label: "Measuring", color: "info", what: "Running a test now." },
+  waiting: { label: "Waiting", color: "info", what: "Its part of the test is done; a PC is measuring." },
+  idle: { label: "Online", color: "success", what: "Free to test." },
+  ready: { label: "Ready", color: "success", what: "Online and free to test." },
+  in_use: { label: "In use", color: "warning", what: "Online. It can test after 5 minutes with nobody using it." },
+  gone: { label: "Offline", color: "default", what: "Not checking in. Its test browser may be closed, or the PC asleep." },
+};
+
+const nameOf = (d: TestDevice) => d.name ?? "Unnamed PC";
+const count = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+
+function DeviceCard({ device, view }: { device: TestDevice; view: DevicesView }) {
+  const state = STATES[device.state];
+  const pc = device.kind === "pc";
+  const passedOver = pc && view.chosen !== null && view.chosen !== device.name;
+  const outdated = !!(view.extension_version && device.extension_version && device.extension_version !== view.extension_version);
+  const history = [
+    pc && device.state !== "measuring" && device.last_seen ? `Last check-in ${fmtDateTime(device.last_seen)}.` : "",
+    device.last_measured ? `Last measured ${fmtDateTime(device.last_measured)}.` : "Hasn't measured yet.",
+    device.tests ? `${count(device.tests, "test")}${device.pages ? `, ${count(device.pages, "page")}` : ""} so far.` : "",
+  ];
+  return (
+    <Card>
+      <CardContent>
+        <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
+          <Box sx={{ display: "flex", color: "text.secondary" }} aria-hidden>
+            {pc ? <ComputerIcon /> : <StorageIcon />}
+          </Box>
+          <Typography variant="subtitle1" component="h2" sx={{ fontWeight: 600, wordBreak: "break-word" }}>
+            {nameOf(device)}
+          </Typography>
+          <Chip size="small" label={state.label} color={state.color} variant="outlined" />
+        </Stack>
+        <Typography variant="body2" sx={{ mt: 1 }}>
+          {state.what}
+          {pc && !view.pc_testing_on ? " Testing on PCs is off, so it won't be used." : ""}
+          {passedOver && view.pc_testing_on ? ` Only ${view.chosen} is set to measure, so it isn't used unless you press Run now on it.` : ""}
+        </Typography>
+        <Typography variant="body2" color="text.secondary">
+          {history.filter(Boolean).join(" ")}
+        </Typography>
+        <Typography variant="body2" color="text.secondary">
+          Measures {device.measures.join(", ")}.
+        </Typography>
+        {outdated && (
+          <Alert severity="info" sx={{ mt: 1 }}>
+            Runs extension {device.extension_version}; this PathBrain comes with {view.extension_version}.
+          </Alert>
+        )}
+        {device.clock_skew_s !== null && (
+          <Alert severity="warning" sx={{ mt: 1 }}>
+            Its clock is {Math.abs(device.clock_skew_s)} s off the server's, so some page loads may not count.
+          </Alert>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Who will measure if a test starts now, in one sentence. */
+function whoMeasures(view: DevicesView): string {
+  const pcs = view.devices.filter((d) => d.kind === "pc");
+  const next = pcs.find((d) => d.joins_next_test);
+  if (next) return `A test now runs on the NAS, then on ${nameOf(next)}.`;
+  const later = pcs.find((d) => d.state === "in_use" && (view.chosen === null || view.chosen === d.name));
+  if (view.pc_testing_on && later) return `A test now runs on the NAS. ${nameOf(later)} joins once nobody has used it for 5 minutes.`;
+  return "A test now runs on the NAS only.";
+}
+
+export default function Devices() {
+  const [view, setView] = useState<DevicesView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [minutes, setMinutes] = useState(30);
+  const [saving, setSaving] = useState(false);
+  const queue = useQueuedAction(setToast);
+
+  const refresh = useCallback(async () => {
+    try {
+      setView(await api.devices());
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't read the devices");
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    const t = window.setInterval(() => void refresh(), POLL_MS);
+    return () => window.clearInterval(t);
+  }, [refresh]);
+
+  const save = async (lab: { enabled?: boolean; device?: string | null }) => {
+    setSaving(true);
+    try {
+      await api.updateConfig({ lab });
+      await refresh();
+    } catch (e) {
+      setToast(e instanceof Error ? e.message : "Couldn't save");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const start = async () => {
+    await queue.submit({ label: `Test current profile · ${minutes} min`, run: () => api.currentTestStart(minutes) });
+    await refresh();
+  };
+
+  // A chosen PC that is not in the list (renamed, or never seen again) must stay visible.
+  const names = new Set((view?.devices ?? []).flatMap((d) => (d.kind === "pc" && d.name ? [d.name] : [])));
+  if (view?.chosen) names.add(view.chosen);
+
+  return (
+    <Box>
+      <PageHeader
+        title="Devices"
+        icon={<DevicesIcon />}
+        lead="The machines that can run tests, and what each is doing now."
+        more="PCs connect to PathBrain through the browser extension and check in every 30 seconds. PathBrain doesn't search your network for them. In each test the NAS measures first, then one PC measures the same settings."
+      />
+      {error && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {error}
+        </Alert>
+      )}
+      {!view && !error && <Loading />}
+      {view && (
+        <>
+          <Card sx={{ mb: 2 }}>
+            <CardContent>
+              <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
+                <TextField select size="small" label="Test for" value={minutes} sx={{ minWidth: 120 }}
+                  onChange={(e) => setMinutes(Number(e.target.value))}>
+                  {MINUTES.map((m) => (
+                    <MenuItem key={m} value={m}>{m} minutes</MenuItem>
+                  ))}
+                </TextField>
+                <Button variant="contained" startIcon={<PlayArrowIcon />} disabled={queue.busy} onClick={() => void start()}>
+                  Start a test
+                </Button>
+              </Stack>
+              <Typography variant="body2" sx={{ mt: 1 }}>{whoMeasures(view)}</Typography>
+              <Typography variant="body2" color="text.secondary">
+                It measures the settings the firewall has now and doesn't change them.
+              </Typography>
+            </CardContent>
+          </Card>
+          <Stack spacing={2} sx={{ mb: 3 }}>
+            {view.devices.map((d) => (
+              <DeviceCard key={`${d.kind}:${d.name ?? ""}`} device={d} view={view} />
+            ))}
+          </Stack>
+          <SectionLabel>Testing on PCs</SectionLabel>
+          <Card>
+            <CardContent>
+              {!view.token_set && (
+                <Alert severity="warning" sx={{ mb: 1.5 }}>
+                  PathBrain has no upload token, so a PC can't connect. Set PATHBRAIN_FIELD_INGEST_TOKEN on the server.
+                </Alert>
+              )}
+              <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap" useFlexGap>
+                <FormControlLabel
+                  control={<Switch checked={view.pc_testing_on} disabled={saving} onChange={(e) => void save({ enabled: e.target.checked })} />}
+                  label="Use PCs in tests"
+                />
+                {(names.size > 1 || view.chosen !== null) && (
+                  <TextField select size="small" label="Which PC" value={view.chosen ?? ANY} disabled={saving} sx={{ minWidth: 180 }}
+                    SelectProps={{ displayEmpty: true }} InputLabelProps={{ shrink: true }}
+                    onChange={(e) => void save({ device: e.target.value === ANY ? null : e.target.value })}>
+                    <MenuItem value={ANY}>Any ready PC</MenuItem>
+                    {[...names].sort().map((n) => (
+                      <MenuItem key={n} value={n}>Only {n}</MenuItem>
+                    ))}
+                  </TextField>
+                )}
+              </Stack>
+              <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                {view.decides_crown
+                  ? "PC results pick the crown. If Auto-apply is on, the winner is written to the firewall."
+                  : "PC results are recorded but don't pick the crown."}
+              </Typography>
+              {view.extension_version && (
+                <>
+                  <Typography variant="body2" sx={{ mt: 1.5 }}>
+                    To add a PC, install the extension on it and give it a name no other PC uses.
+                  </Typography>
+                  <ExtensionDownload />
+                </>
+              )}
+            </CardContent>
+          </Card>
+        </>
+      )}
+      <Snackbar open={!!toast} autoHideDuration={6000} onClose={() => setToast(null)} message={toast ?? ""} />
+      {queue.dialog}
+    </Box>
+  );
+}

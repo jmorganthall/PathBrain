@@ -50,6 +50,8 @@ class LabConfig(BaseModel):
     #: Three, so one odd load cannot move a site's median (the median of two is their average).
     loads_per_site: int = 3
     max_window_minutes: float = 30
+    #: The device name of the only PC that may measure. None means any ready PC may.
+    device: Optional[str] = Field(default=None, max_length=64)
     #: When True, the lab's paired matches decide the Verdict (`lab.decide`), so Auto-apply
     #: follows them. Until they name a winner the sitting crown is held: no switch, no
     #: fallback to the ring.
@@ -74,6 +76,36 @@ class LongTasks(BaseModel):
     window_ms: float = 0
 
 
+#: What one page load says on each measure, by measure name. One it can't say is absent.
+Readings = dict[str, float]
+
+
+class ResourceEnds(BaseModel):
+    """When each resource finished and its size: ``[end_ms, bytes]``, in time order. Bytes are
+    0 where the other site doesn't share them. ``dropped`` counts ends past the record's cap."""
+
+    model_config = ConfigDict(extra="forbid")
+    items: list[tuple[float, int]] = Field(default_factory=list, max_length=400)
+    dropped: int = 0
+
+
+class VisualFill(BaseModel):
+    """How the visible part of the page filled in (``extension/lib/fill.js``): ``[ms, share of
+    the final view already in place]``, kept where the share changed, plus the last sample."""
+
+    model_config = ConfigDict(extra="forbid")
+    v: int
+    cols: int
+    rows: int
+    points: int
+    every_ms: float
+    taken: int
+    samples: list[tuple[float, float]] = Field(max_length=200)
+    end_ms: float
+    ended_by: Literal["window", "input", "left"]
+    cost_ms: float = 0
+
+
 class LabRecord(BaseModel):
     """One page load, exactly the extension's record shape (``extension/lib/record.js``):
     hostname only, timings in ms. A timing is None when the page never produced it
@@ -90,8 +122,15 @@ class LabRecord(BaseModel):
     cls: Optional[float] = None
     long_tasks: Optional[LongTasks] = None
     hidden_before_paint: bool = False
-    #: Empty: nothing wrong with it (or an extension from before 0.7.0, which sent none).
+    #: Empty: nothing wrong with it (or an extension from before 0.8.0, which sent none).
     flags: list[LoadFlag] = Field(default_factory=list, max_length=20)
+    # Record version 2. None means the record is older, or was trimmed while it waited.
+    started_at: Optional[str] = None
+    response_end_ms: Optional[float] = None
+    load_event_ms: Optional[float] = None
+    resources: Optional[ResourceEnds] = None
+    task_times: Optional[list[tuple[float, float]]] = Field(default=None, max_length=60)
+    fill: Optional[VisualFill] = None
 
 
 class LabWindow(BaseModel):
@@ -138,6 +177,7 @@ class LabTurn(BaseModel):
     """The desktop's turn in one run (`desktop.give_turn`)."""
 
     run_id: int
+    device: Optional[str] = None  # None means the PC's extension was given no name
     started: bool = False
     done: bool = False
     abandoned: bool = False
@@ -217,6 +257,7 @@ class WindowReading(BaseModel):
     fingerprint: str
     condition: Optional[str] = None  # None means an ordinary (unloaded) link
     started_at: datetime
+    device: Optional[str] = None  # the PC that measured it. None means it had no name
     sites: dict[str, dict[str, float]] = Field(default_factory=dict)
     #: Per site, `SLOW_PAINTS`. A site loaded once has none: one load has no slow side.
     slowest: dict[str, dict[str, float]] = Field(default_factory=dict)

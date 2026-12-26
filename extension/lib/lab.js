@@ -117,7 +117,7 @@
     const last = page && sent.length ? sent[sent.length - 1] : null;
     if (!last) {
       flags.push("no_page");
-      return { passed: false, frame_ms: null, record: { v: 1, host: site, recorded_at: new Date(at).toISOString(), flags } };
+      return { passed: false, frame_ms: null, record: { v: 2, host: site, recorded_at: new Date(at).toISOString(), flags } };
     }
     const { record } = last;
     const hidden = last.hidden || record.hidden_before_paint;

@@ -28,6 +28,7 @@ const Methodology = lazy(() => import("./pages/Methodology"));
 const Settings = lazy(() => import("./pages/Settings"));
 const ProfileDetail = lazy(() => import("./pages/ProfileDetail"));
 const Experiments = lazy(() => import("./pages/Experiments"));
+const Devices = lazy(() => import("./pages/Devices"));
 const DataDump = lazy(() => import("./pages/DataDump"));
 const AI = lazy(() => import("./pages/AI"));
 const Baseline = lazy(() => import("./pages/Baseline"));
@@ -35,6 +36,7 @@ const Duels = lazy(() => import("./pages/Duels"));
 const Levers = lazy(() => import("./pages/Levers"));
 const Explore = lazy(() => import("./pages/Explore"));
 const Weather = lazy(() => import("./pages/Weather"));
+const BlindTest = lazy(() => import("./pages/BlindTest"));
 const Away = lazy(() => import("./pages/Away"));
 
 export default function App() {
@@ -60,11 +62,13 @@ export default function App() {
             <Route path="/explore" element={<Explore />} />
             <Route path="/weather" element={<Weather />} />
             <Route path="/baseline" element={<Baseline />} />
+            <Route path="/blind" element={<BlindTest />} />
             <Route path="/away" element={<Away />} />
             <Route path="/config" element={<Config />} />
             <Route path="/firewall" element={<Firewall />} />
             <Route path="/methodology" element={<Methodology />} />
             <Route path="/plugins" element={<Plugins />} />
+            <Route path="/devices" element={<Devices />} />
             <Route path="/data-dump" element={<DataDump />} />
             <Route path="/ai" element={<AI />} />
             <Route path="*" element={<Navigate to="/" replace />} />

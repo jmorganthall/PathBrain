@@ -36,7 +36,7 @@ async function registerRecorder() {
   await chrome.scripting.registerContentScripts([{
     id: SCRIPT_ID,
     matches: R.matchPatterns(live),
-    js: ["lib/record.js", "content.js"],
+    js: ["lib/record.js", "lib/fill.js", "content.js"],
     runAt: "document_start",
     allFrames: false,
     persistAcrossSessions: true,
@@ -57,8 +57,8 @@ function store(record) {
     const { sites, records, outbox } = await chrome.storage.local.get({ sites: [], records: [], outbox: [] });
     if (!R.isValidRecord(record, sites)) return;
     await chrome.storage.local.set({
-      records: R.appendCapped(records, record, R.MAX_RECORDS),
-      outbox: U.enqueue(outbox, record, U.MAX_OUTBOX),
+      records: R.appendCapped(records, R.slim(record), R.MAX_RECORDS),
+      outbox: U.enqueue(outbox, outbox.length < U.MAX_FULL ? record : R.slim(record), U.MAX_OUTBOX),
     });
   }).catch(() => {});
 }

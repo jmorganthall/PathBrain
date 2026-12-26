@@ -1242,7 +1242,28 @@ export interface BrowserClient {
   http3: boolean;
 }
 
+// The tools that overlap the head-to-head duels (`pathbrain.frozen`).
+export type FrozenKind =
+  | "sweep"
+  | "experiment"
+  | "race"
+  | "profile_test"
+  | "refresh"
+  | "baseline_test"
+  | "explore";
+
+export interface FrozenTool {
+  kind: FrozenKind;
+  label: string;
+  why: string;
+  frozen: boolean;
+  /** Another tool this one cannot run without. */
+  needs: FrozenKind | null;
+}
+
 export interface BenchmarkConfig {
+  /** One switch per overlapping tool; true = frozen. */
+  frozen_tools: Record<string, boolean>;
   icmp: { targets: string[]; count: number; interval_s: number; timeout_s: number };
   dns: { providers: DnsProvider[]; hostnames: string[]; timeout_s: number };
   tcp: { targets: HostPort[]; timeout_s: number };
@@ -4876,6 +4897,63 @@ export interface HostPressure {
   attribution?: "host" | "pathbrain" | "quiet" | null;
 }
 
+// ── Blind A/B ratings ─────────────────────────────────────────────────────────
+
+export type BlindRating = "better" | "same" | "worse";
+
+export interface BlindSession {
+  id: number | null; // null: there has never been a session
+  status: "pending" | "running" | "complete" | "failed" | "cancelled" | null;
+  phase: "ready" | "switching" | "browsing" | "rating" | "restoring" | "done";
+  // Sent back with every press, so a double tap can't act on the next step.
+  step: number;
+  pair_no: number;
+  pairs: number;
+  slot: 1 | 2 | null;
+  rated: number;
+  sites: string[];
+  idle_minutes: number;
+  error: string | null;
+  // Names the profiles, so the server leaves it empty until the session is over.
+  pairs_rated: {
+    pair_no: number;
+    first_fingerprint: string;
+    second_fingerprint: string;
+    rating: BlindRating;
+    note: string | null;
+  }[];
+}
+
+export interface BlindStarted extends QueuePlacement {
+  id: number | null;
+}
+
+export interface BlindMeasure {
+  measure: string;
+  label: string;
+  family: "visual" | "delivery" | "speed" | "stability";
+  pairs: number;
+  agreed: number;
+  level: number;
+  agreement: number | null;
+  low: number | null;
+  high: number | null;
+  p_adjusted: number | null;
+}
+
+export interface BlindComparison {
+  ratings: number;
+  felt_the_same: number;
+  usable: number;
+  without_recordings: number;
+  min_pairs: number;
+  status: "not_enough_ratings" | "no_measure_matches" | "leader";
+  leader: string | null;
+  tied_with_leader: string[];
+  summary: string;
+  measures: BlindMeasure[];
+}
+
 /** GET /lab/loads — every page load of one site under one profile, for one metric. */
 export interface LabSiteSpread {
   site: string;
@@ -4917,5 +4995,30 @@ export interface LabStatus {
   clock_skewed: boolean;
   decides_crown: boolean;
   sites: string[];
+  extension_version: string | null;
+}
+
+/** One machine that can run tests: the server itself, or a PC with the extension. */
+export interface TestDevice {
+  kind: "server" | "pc";
+  name: string | null;
+  state: "measuring" | "ready" | "in_use" | "gone" | "idle" | "waiting";
+  joins_next_test: boolean;
+  last_seen: string | null;
+  last_measured: string | null;
+  tests: number;
+  pages: number | null;
+  measures: string[];
+  extension_version: string | null;
+  clock_skew_s: number | null;
+}
+
+/** GET /devices — every machine that can run tests. */
+export interface DevicesView {
+  devices: TestDevice[];
+  pc_testing_on: boolean;
+  token_set: boolean;
+  chosen: string | null;
+  decides_crown: boolean;
   extension_version: string | null;
 }

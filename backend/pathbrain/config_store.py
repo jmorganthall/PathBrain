@@ -14,6 +14,7 @@ from typing import Callable
 
 from sqlalchemy.orm import Session
 
+from .domain.frozen import FrozenTools
 from .metrics import COMPLETION, SOPS, default_thresholds, default_weights
 from .logging_config import get_logger
 from .models import AppConfig
@@ -328,6 +329,8 @@ DEFAULT_CONFIG: dict = {
         "sites": ["wikipedia.org", "news.google.com", "reddit.com", "youtube.com", "slickdeals.net"],
         "loads_per_site": 3,
         "max_window_minutes": 30,
+        # The device name of the only PC that may measure; null lets any ready PC (`desktop`).
+        "device": None,
         # When true, the lab's back-to-back matches decide the crown Auto-apply follows
         # (`verdict._lab`); until one is won, the current profile is held.
         "decides_crown": False,
@@ -621,6 +624,9 @@ DEFAULT_CONFIG: dict = {
         # just under-min profiles. 0 disables stale-confident re-racing.
         "contender_stale_minutes": 180,
     },
+    # Tools that overlap the head-to-head duels and may not start a session (`frozen`).
+    # True = frozen; set one to False to turn that tool back on.
+    "frozen_tools": FrozenTools().model_dump(),
     # Autonomous experiment engine. Disarmed by default; it never writes to the
     # firewall unless `enabled` is true, and `dry_run` logs intended changes
     # without applying. Window hours use the container's local time (set TZ).

@@ -59,7 +59,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from . import coordinator
+from . import coordinator, frozen
 from .logging_config import get_logger
 
 log = get_logger("job_queue")
@@ -198,7 +198,7 @@ def register_engines() -> None:
     Manual runs are deliberately absent: a run has no module-level singleton (every run is
     its own row) and its "am I active?" question is answered by the coordinator itself.
     """
-    from . import baseline_test, challenger, current_test, duel, profile_test, refresh, sweep
+    from . import baseline_test, blind_ab, challenger, current_test, duel, profile_test, refresh, sweep
 
     register("sweep", sweep.active)
     register("race", challenger.active)
@@ -207,6 +207,7 @@ def register_engines() -> None:
     register("current_test", current_test.active)
     register("baseline_test", baseline_test.active)
     register("duel", duel.active)
+    register("blind_ab", blind_ab.active)
 
     # How each kind starts from its spec — the single definition, used for a job that starts
     # now and for one rebuilt from a row after a restart. Looked up at call time, so a test
@@ -226,6 +227,9 @@ def register_engines() -> None:
         lambda s: refresh.start(
             int(s["iterations"]), top=s.get("top"), rank_by=s.get("rank_by"), fingerprints=s.get("fingerprints"),
         ),
+    )
+    register_starter(
+        "blind_ab", lambda s: blind_ab.start(s["fingerprint_a"], s["fingerprint_b"], int(s["pairs"]))
     )
     register_starter("current_test", lambda s: current_test.start(float(s["minutes"])))
     register_starter(
@@ -343,7 +347,8 @@ def submit(
     callers) and queues in memory only.
     """
     global _seq
-    # Nothing is refused here any more. A profile-switching session used to be turned away
+    frozen.refuse(kind)
+    # Nothing else is refused here any more. A profile-switching session used to be turned away
     # while the guard was hands-off — correct while that state existed, and it no longer
     # does, so submitting a job is once again unconditional: it starts now or it queues.
     if start is None:
@@ -472,6 +477,12 @@ def restore(*, now: datetime | None = None) -> dict:
                     f"Not resumed — queued {age_h:.0f} h ago, before a restart; older than the "
                     f"{RESUME_WINDOW_HOURS:g} h resume window."
                 )
+                row.finished_at = now
+                expired += 1
+                continue
+            if frozen.is_frozen(row.kind):
+                row.state = "expired"
+                row.error = "Not resumed — " + frozen.reason(row.kind)
                 row.finished_at = now
                 expired += 1
                 continue

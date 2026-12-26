@@ -41,7 +41,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 
 from . import alerts
-from . import coordinator
+from . import coordinator, frozen
 from . import profile_names
 from . import decidability
 from . import host_adjust
@@ -3977,7 +3977,7 @@ def _run_ring(
     # the field the ring fights over keeps growing with the smartest untried profiles. Never
     # in a lever session — that measures one base's settings, not the best profile.
     explorer = None
-    if campaign is None and mode != "levers":
+    if campaign is None and mode != "levers" and not frozen.is_frozen("explore"):
         from .explore_share import ExploreShare
 
         explorer = ExploreShare(duel_id, cfg, max(0.0, deadline - time.monotonic()))
