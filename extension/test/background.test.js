@@ -42,7 +42,7 @@ function sandbox({ status = 200, granted = true } = {}) {
   // The next ask, 5 s away, must not keep the test process alive.
   const later = (fn, ms) => { const t = setTimeout(fn, ms); if (ms >= 5000) t.unref(); return t; };
   const ctx = {
-    chrome, URL, URLSearchParams, AbortController, AbortSignal, setTimeout: later, clearTimeout, setInterval, clearInterval, console: { log() { throw new Error("logged"); } },
+    chrome, URL, URLSearchParams, AbortController, AbortSignal, setTimeout: later, clearTimeout, setInterval, clearInterval, performance, console: { log() { throw new Error("logged"); } },
     fetch: async (url, init) => { calls.push({ url, init }); if (status === 0) throw new Error("down"); return { status, ok: status === 200, json: async () => env.json }; },
   };
   ctx.globalThis = ctx;
@@ -289,3 +289,36 @@ for (const [how, act, told] of [
     assert.equal(posts(s, "/force/stop").length, told);
   });
 }
+
+test("each load is shown to PathBrain between two pages, and the round still goes whole", async () => {
+  for (const live of [true, undefined]) { // an older PathBrain doesn't say it takes them
+    const s = sandbox();
+    s.store.upload = { server: "http://pb.lan:8000", token: "t" };
+    s.store.lab = { enabled: true, device: "PC" };
+    s.env.idle = "idle";
+    s.env.json = { open: true, window_id: 4, live, sites: ["reddit.com", "wikipedia.org"], loads_per_site: 1 };
+    withPages(s, (host) => ({ record: rec(host, 1), hidden: false, frame_ms: 17 }));
+    const pageAt = [];
+    const update = s.chrome.tabs.update;
+    s.chrome.tabs.update = async (id, to) => { pageAt.push([to.url, posts(s, "/api/lab/load").length]); return update(id, to); };
+    s.listeners.alarm({ name: "pathbrain-lab" });
+    await until(() => posts(s, "/api/lab/samples").length);
+    const shown = posts(s, "/api/lab/load").map((c) => JSON.parse(c.init.body).records.map((r) => r.host));
+    assert.deepEqual(shown, live ? [["reddit.com"], ["wikipedia.org"]] : []);
+    if (live) assert.deepEqual(pageAt.map(([, n]) => n), [0, 0, 1, 1], "the first is sent before the second page opens");
+    assert.equal(JSON.parse(posts(s, "/api/lab/samples")[0].init.body).records.length, 2);
+  }
+});
+
+test("a report on this computer is sent when PathBrain asks, and no round runs with it", async () => {
+  const s = sandbox();
+  s.store.upload = { server: "http://pb.lan:8000", token: "t" };
+  s.store.lab = { enabled: true, device: "PC" };
+  s.env.idle = "idle";
+  s.env.json = { open: false, report_due: true };
+  s.listeners.alarm({ name: "pathbrain-lab" });
+  await until(() => posts(s, "/api/lab/machine").length);
+  const report = JSON.parse(posts(s, "/api/lab/machine")[0].init.body);
+  assert.deepEqual([report.device, report.cpu, report.request_ms.length], ["PC", null, 30]);
+  assert.ok(report.speed.length > 1);
+});

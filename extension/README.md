@@ -66,6 +66,10 @@ own FCP/LCP, so this version doesn't try.
 - At install the extension is granted access to **those seven sites only**. Any site you add
   later gets its own Edge prompt for that site and its subdomains. Removing a site from the list
   stops recording it straight away; **Restore default sites** puts the seven back.
+- **As a test PC it also tells PathBrain what it is**, about once a day while nobody uses it: the
+  processor's name, cores, memory, a half-second speed check, and how fast this computer reaches
+  PathBrain. That is what PathBrain picks the best PC by. It goes only to your PathBrain, and it is
+  what the `system.cpu` and `system.memory` permissions are for.
 - Records stay in this browser (`chrome.storage.local`, newest 5,000 kept) unless you turn on
   uploading below. Uploads go only to the PathBrain address you enter, with the token you enter.
 

@@ -30,6 +30,8 @@
   const RUN_NOW_ASK_MS = 5000;
   /** During a forced round, how often to tell PathBrain how far it is and hear a Stop. */
   const FORCED_ASK_MS = 2000;
+  /** Where each page load goes as it finishes, to show; the round still goes whole at its end. */
+  const LOAD_PATH = "/api/lab/load";
   const FORCE_STOP_PATH = "/api/lab/force/stop";
   /** A page drawn less often than this (normal is about 17 ms at 60 Hz) isn't timed. */
   const MAX_FRAME_MS = 50;
@@ -135,7 +137,7 @@
     return init;
   }
 
-  const api = { WINDOW_PATH, SAMPLES_PATH, ASK_EVERY_MIN, IDLE_SECONDS, PAGE_TIMEOUT_MS, SETTLE_MS, MAX_LOADS, RUN_NOW_PATH, AWAY_SECONDS, RUN_NOW_ASK_MS, FORCED_ASK_MS, FORCE_STOP_PATH,
+  const api = { WINDOW_PATH, SAMPLES_PATH, ASK_EVERY_MIN, IDLE_SECONDS, PAGE_TIMEOUT_MS, SETTLE_MS, MAX_LOADS, RUN_NOW_PATH, AWAY_SECONDS, RUN_NOW_ASK_MS, FORCED_ASK_MS, FORCE_STOP_PATH, LOAD_PATH,
     MAX_FRAME_MS, LOCK_WAIT_MS, LOCK_SECOND_PASS_MS, presence, usable, passSummary,
     windowUrl, samplesUrl, roundPlan, shouldRun, roundSettled, batchBody, authInit };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

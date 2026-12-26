@@ -99,6 +99,26 @@ function ForceTest({ device, view, onForce, onStop }: DeviceCardProps) {
   );
 }
 
+/** Its place in the ranking PathBrain picks from, and why. */
+function Rank({ device, view }: { device: TestDevice; view: DevicesView }) {
+  if (!device.rank) {
+    if (device.state === "gone" || !view.pc_testing_on) return null;
+    const old = device.extension_version !== view.extension_version;
+    return (
+      <Typography variant="body2" color="text.secondary">
+        {old ? "Not ranked: it needs the current extension to report its specs."
+          : "Not ranked yet. It checks its own speed once nobody has used it for 5 minutes."}
+      </Typography>
+    );
+  }
+  const { place, of, score, why } = device.rank;
+  return (
+    <Typography variant="body2" color="text.secondary">
+      {of > 1 ? `Ranked ${place} of ${of}, score ${score}` : `Score ${score}`}: {why.join(", ")}.
+    </Typography>
+  );
+}
+
 interface DeviceCardProps {
   device: TestDevice;
   view: DevicesView;
@@ -140,6 +160,7 @@ function DeviceCard(props: DeviceCardProps) {
         <Typography variant="body2" color="text.secondary">
           Measures {device.measures.join(", ")}.
         </Typography>
+        {pc && <Rank device={device} view={view} />}
         {outdated && (
           <Alert severity="info" sx={{ mt: 1 }}>
             Runs extension {device.extension_version}; this PathBrain comes with {view.extension_version}.
@@ -234,7 +255,7 @@ export default function Devices() {
         title="Devices"
         icon={<DevicesIcon />}
         lead="The machines that can run tests, and what each is doing now."
-        more="PCs connect to PathBrain through the browser extension and check in every 30 seconds. PathBrain doesn't search your network for them. In each test the NAS measures first, then one PC measures the same settings."
+        more="PCs connect to PathBrain through the browser extension and check in every 30 seconds. PathBrain doesn't search your network for them. In each test the NAS measures first, then one PC measures the same settings. PathBrain uses the highest-ranked PC that is free, and lets a PC finish a back-to-back pair before it switches. The score combines processor speed, cores, memory and the connection to PathBrain; once every PC has enough page loads, how steady they are counts too."
       />
       {error && (
         <Alert severity="error" sx={{ mb: 2 }}>
@@ -286,7 +307,7 @@ export default function Devices() {
                   <TextField select size="small" label="Which PC" value={view.chosen ?? ANY} disabled={saving} sx={{ minWidth: 180 }}
                     SelectProps={{ displayEmpty: true }} InputLabelProps={{ shrink: true }}
                     onChange={(e) => void save({ device: e.target.value === ANY ? null : e.target.value })}>
-                    <MenuItem value={ANY}>Any ready PC</MenuItem>
+                    <MenuItem value={ANY}>Best one that&apos;s free</MenuItem>
                     {[...names].sort().map((n) => (
                       <MenuItem key={n} value={n}>Only {n}</MenuItem>
                     ))}

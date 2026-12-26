@@ -4,10 +4,52 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.types import JSON, TypeDecorator
 
 #: What a connected PC is doing (`desktop.connected`).
 PcState = Literal["measuring", "ready", "in_use", "gone"]
+
+
+class MachineReport(BaseModel):
+    """What a PC's extension found out about itself and its connection to PathBrain, as sent.
+    Raw facts only: the ranking is worked out from them on read (`pc_rank`)."""
+
+    model_config = ConfigDict(extra="forbid")
+    device: Optional[str] = Field(default=None, max_length=64)  # None: the extension has no name set
+    extension_version: Optional[str] = Field(default=None, max_length=32)
+    #: Which speed check ran. Only results of the same check are compared.
+    check: int
+    cpu: Optional[str] = Field(default=None, max_length=200)  # None: the browser didn't say
+    cores: Optional[int] = Field(default=None, ge=1, le=4096)
+    memory_bytes: Optional[float] = Field(default=None, gt=0)
+    speed: list[float] = Field(default_factory=list, max_length=50)  # work units a second, per slice
+    request_ms: list[float] = Field(default_factory=list, max_length=200)  # small requests to PathBrain
+    download_bytes: Optional[int] = Field(default=None, ge=0)  # None: the download didn't finish
+    download_ms: Optional[float] = Field(default=None, gt=0)
+
+
+class MachineReportJSON(TypeDecorator):
+    """Stores a ``MachineReport`` as JSON and parses it back on every read."""
+
+    impl = JSON
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        return MachineReport.model_validate(value).model_dump(mode="json")
+
+    def process_result_value(self, value, dialect):
+        return MachineReport.model_validate(value)
+
+
+class PcRank(BaseModel):
+    """Where a PC stands among those that have reported, and what that rests on."""
+
+    device: Optional[str] = None  # None means the PC's extension was given no name
+    place: int
+    of: int
+    score: int  # 100 is a typical 8-core, 16 GB PC. Only the order means anything
+    why: list[str]
 
 
 class TestDevice(BaseModel):
@@ -29,6 +71,7 @@ class TestDevice(BaseModel):
     #: None: Force test now works on it. Otherwise why not, in words.
     cannot_force: Optional[str] = None
     last_forced: Optional[ForcedResult] = None  # None means it never finished a forced test
+    rank: Optional[PcRank] = None  # None means the server, or it hasn't reported its specs yet
     clock_skew_s: Optional[float] = None  # set only when it is off by enough to lose page loads
 
 
@@ -85,7 +128,7 @@ class DevicesView(BaseModel):
     pc_testing_on: bool
     #: Without an upload token on the server no PC can connect.
     token_set: bool
-    #: The only PC that may measure (``lab.device``). None means any ready PC may.
+    #: The only PC that may measure (``lab.device``). None means the best one that is free.
     chosen: Optional[str] = None
     decides_crown: bool = False
     extension_version: Optional[str] = None  # the one this build ships. None: not in this install
