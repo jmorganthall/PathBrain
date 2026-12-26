@@ -144,6 +144,7 @@ const LAB_ALARM = "pathbrain-lab";
 let labTabId = null;
 let labRecords = null;
 let labBusy = false;
+let labStop = false; // set when Run now ends mid-round: the round closes its window and is dropped
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -180,6 +181,7 @@ async function runRound(urls) {
   try {
     await sleep(500);
     for (const url of urls) {
+      if (labStop) throw new Error("stopped");
       await navigate(labTabId, url, L.PAGE_TIMEOUT_MS);
       await sleep(L.SETTLE_MS);
       await navigate(labTabId, "about:blank", 5000); // leaving the page sends its record
@@ -218,11 +220,78 @@ async function sendRound(origin, token) {
   } catch (_e) { /* no answer */ }
   const n = lab_pending.records.length;
   if (L.roundSettled(status)) await chrome.storage.local.set({ lab_pending: null });
+  if (status === 200) await patchRun((run) => ({ rounds: run.rounds + 1, pages: run.pages + n }));
   await setLabStatus(status === 200
     ? `Measured ${n} page load(s) for test window ${lab_pending.window_id}.`
     : L.roundSettled(status)
       ? `PathBrain refused the round for window ${lab_pending.window_id} (${status}).`
       : `Couldn't send ${n} page load(s) for window ${lab_pending.window_id}; will try again.`);
+}
+
+// ── Run now: measure while its owner is away (popup.html) ───────────────────────────────
+
+const NOT_RUNNING = { on: false, away: false, rounds: 0, pages: 0, message: "" };
+
+/** Change a Run now in progress; does nothing once it has ended. The icon shows the rounds. */
+function patchRun(fields) {
+  return serial(async () => {
+    const { lab_run } = await chrome.storage.local.get({ lab_run: NOT_RUNNING });
+    if (!lab_run.on) return;
+    const next = Object.assign({}, lab_run, typeof fields === "function" ? fields(lab_run) : fields);
+    await chrome.storage.local.set({ lab_run: next });
+    await chrome.action.setBadgeText({ text: next.on ? String(next.rounds) : "" });
+  });
+}
+
+async function postRunNow(path) {
+  const { upload } = await chrome.storage.local.get({ upload: null });
+  if (!U.configured(upload)) return { state: "refused", message: "Set the PathBrain address and token in Settings first." };
+  try {
+    const res = await fetch(U.normalizeServer(upload.server) + L.RUN_NOW_PATH + path,
+      Object.assign(L.authInit(upload.token, "POST"), { signal: AbortSignal.timeout(U.UPLOAD_TIMEOUT_MS) }));
+    if (res.status === 200) return await res.json();
+    return { state: "refused", message: res.status === 404 ? "This PathBrain is too old for Run now, or has no token set."
+      : `PathBrain answered ${res.status}.` };
+  } catch (_e) {
+    return { state: "refused", message: "Couldn't reach PathBrain." };
+  }
+}
+
+async function startRunNow() {
+  const { lab_run } = await chrome.storage.local.get({ lab_run: NOT_RUNNING });
+  if (lab_run.on) return;
+  const answer = await postRunNow("");
+  const on = answer.state !== "refused";
+  labStop = false;
+  await serial(async () => {
+    await chrome.storage.local.set({ lab_run: Object.assign({}, NOT_RUNNING, { on, message: answer.message }) });
+    await chrome.action.setBadgeText({ text: on ? "0" : "" });
+  });
+  if (on) await labTick();
+}
+
+/** ``tell``: PathBrain doesn't know yet. ``why`` is what the popup says. */
+async function endRunNow(why, tell) {
+  const { lab_run } = await chrome.storage.local.get({ lab_run: NOT_RUNNING });
+  if (!lab_run.on) return;
+  if (labBusy) labStop = true;
+  await patchRun({ on: false, message: why });
+  if (!tell) return;
+  const answer = await postRunNow("/stop");
+  // Unreachable: PathBrain ends the session itself once this computer stops asking.
+  await serial(async () => {
+    const { lab_run: now } = await chrome.storage.local.get({ lab_run: NOT_RUNNING });
+    if (!now.on) await chrome.storage.local.set({ lab_run: Object.assign({}, now, { message: `${why} ${answer.state === "ended" ? answer.message : ""}`.trim() }) });
+  });
+}
+
+/** Note that its owner left, or end Run now because they are back. True while it is on. */
+async function checkPresence(idleState) {
+  const { lab_run } = await chrome.storage.local.get({ lab_run: NOT_RUNNING });
+  const where = L.presence(lab_run, idleState);
+  if (where === "away" && !lab_run.away) await patchRun({ away: true });
+  if (where === "back") await endRunNow("You came back, so it stopped.", true);
+  return where === "away" || where === "leaving";
 }
 
 /** The options page's "Test it now": load the listed sites once and show the timings here. */
@@ -243,38 +312,60 @@ async function labCheck() {
   }
 }
 
+let labAsking = false;
+let labNext = null;
+
+/** One ask at a time. Run now asks again soon after; the alarm covers a stopped worker. */
 async function labTick() {
-  if (labBusy) return;
+  if (labBusy || labAsking) return;
+  labAsking = true;
+  try {
+    await askAndMeasure();
+  } finally {
+    labAsking = false;
+  }
+  const { lab_run } = await chrome.storage.local.get({ lab_run: NOT_RUNNING });
+  clearTimeout(labNext);
+  if (lab_run.on) labNext = setTimeout(labTick, L.RUN_NOW_ASK_MS);
+}
+
+async function askAndMeasure() {
   const { lab, upload, lab_last_window } = await chrome.storage.local.get({ lab: null, upload: null, lab_last_window: null });
-  if (!lab || !lab.enabled || !U.configured(upload)) return;
+  if (!U.configured(upload)) return;
+  const running = await checkPresence(await chrome.idle.queryState(L.AWAY_SECONDS));
+  if (!running && !(lab && lab.enabled)) return;
   const origin = U.normalizeServer(upload.server);
   if (!(await chrome.permissions.contains({ origins: [U.originPattern(origin)] }))) return;
   await closeLabWindow();
   await sendRound(origin, upload.token);
-  const idle = await chrome.idle.queryState(L.IDLE_SECONDS);
-  const info = { device: lab.device, idle };
+  const idle = running ? "run_now" : await chrome.idle.queryState(L.IDLE_SECONDS);
+  const info = { device: lab && lab.device, idle };
   let window;
   try {
     const res = await askForWindow(origin, upload.token, info);
     if (!res.ok) { await setLabStatus(`PathBrain answered ${res.status} when asked for a test window.`); return; }
     window = await res.json();
+    if (running && window.run_now === "ended") { await endRunNow("The session finished.", false); return; }
   } catch (_e) {
     await setLabStatus("Couldn't reach PathBrain to ask for a test window.");
     return;
   }
   if (labBusy || !L.shouldRun({ labEnabled: true, idleState: idle, window, lastWindowId: lab_last_window })) return;
   labBusy = true;
+  labStop = false;
   try {
     // Say the round is starting, so PathBrain keeps this profile applied until it is in.
     await askForWindow(origin, upload.token, Object.assign({ measuring: window.window_id }, info));
     const records = await runRound(L.roundPlan(window.sites, window.loads_per_site));
     await chrome.storage.local.set({ lab_last_window: window.window_id,
-      lab_pending: L.batchBody(window.window_id, lab.device, records) });
+      lab_pending: L.batchBody(window.window_id, lab && lab.device, records) });
     await sendRound(origin, upload.token);
   } catch (_e) {
-    await setLabStatus("A test round failed part-way; it will try the next window.");
+    await setLabStatus(labStop ? "Stopped part-way through a round; it was dropped."
+      : "A test round failed part-way; it will try the next window.");
   } finally {
     labBusy = false;
+    labStop = false;
   }
 }
 
@@ -300,6 +391,8 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     }
   } else if (msg.type === "pb-upload-now") uploadNow();
   else if (msg.type === "pb-lab-check") labCheck();
+  else if (msg.type === "pb-run-now") startRunNow();
+  else if (msg.type === "pb-run-stop") endRunNow("Stopped.", true);
 });
 // Every time the worker starts (install, browser start, any event), so a timer can't be missing.
 ensureAlarm();
@@ -317,4 +410,5 @@ chrome.permissions.onRemoved.addListener(syncRegistration);
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.sites) syncRegistration();
 });
-chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());
+chrome.idle.setDetectionInterval(L.AWAY_SECONDS);
+chrome.idle.onStateChanged.addListener(checkPresence);

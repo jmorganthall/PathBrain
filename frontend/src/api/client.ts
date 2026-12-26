@@ -680,6 +680,7 @@ export const api = {
 
   // The test desktop (the lab extension)
   labStatus: () => request<LabStatus>("/lab/status"),
+  labExtensionUrl: () => `${BASE}/lab/extension.zip`,
 
   // Config
   config: () => request<BenchmarkConfig>("/config"),

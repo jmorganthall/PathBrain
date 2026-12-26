@@ -79,6 +79,8 @@ class LabWindow(BaseModel):
     sites: list[str] = Field(default_factory=list)
     loads_per_site: int = 0
     reason: str = ""
+    #: Only for a desktop in Run now: is there still a session for it to measure?
+    run_now: Optional[Literal["running", "queued", "ended"]] = None
 
 
 class LabCheckIn(BaseModel):
@@ -86,9 +88,21 @@ class LabCheckIn(BaseModel):
 
     at: datetime
     device: Optional[str] = None
-    idle: Optional[str] = None  # chrome.idle: active, idle or locked. None: an old extension
+    idle: Optional[str] = None  # chrome.idle: active, idle or locked; or run_now. None: an old extension
     version: Optional[str] = None
     clock_skew_s: Optional[float] = None  # desktop clock minus the NAS's. None: not sent
+
+
+class LabRunNow(BaseModel):
+    """The answer to Run now or Stop, with the queue's standard placement block."""
+
+    state: Literal["running", "queued", "joined", "refused", "ended"]
+    message: str
+    queued: bool = False
+    ticket_id: Optional[int] = None
+    queue_position: Optional[int] = None
+    queue_ahead: int = 0
+    blocked_by: Optional[str] = None
 
 
 class LabTurn(BaseModel):
@@ -97,6 +111,7 @@ class LabTurn(BaseModel):
     run_id: int
     started: bool = False
     done: bool = False
+    abandoned: bool = False
 
 
 class LabRound(BaseModel):
@@ -119,6 +134,8 @@ class LabStatus(BaseModel):
     clock_skewed: bool = False
     #: Do lab results pick the crown (``lab.decides_crown``)? Auto-apply writes that profile.
     decides_crown: bool = False
+    #: The extension this build ships. None: it isn't in this install.
+    extension_version: Optional[str] = None
 
 
 class LabBatch(BaseModel):

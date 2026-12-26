@@ -73,6 +73,11 @@
     say(`Stopped recording ${site}. Its earlier records are kept until you clear them.`);
   }
 
+  // A copy downloaded from PathBrain knows its address; offer it until one is saved.
+  fetch(chrome.runtime.getURL("pathbrain.json")).then((r) => r.json()).then(({ server }) => {
+    if (!$("server").value && U.normalizeServer(server)) $("server").value = U.normalizeServer(server);
+  }).catch(() => { /* not a downloaded copy */ });
+
   $("labform").addEventListener("submit", saveLab);
   $("labcheck").addEventListener("click", () => {
     chrome.runtime.sendMessage({ type: "pb-lab-check" });

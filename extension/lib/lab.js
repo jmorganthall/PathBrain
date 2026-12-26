@@ -22,6 +22,12 @@
   /** After the load event, wait this long so late paints (LCP) land before the page is left. */
   const SETTLE_MS = 3000;
   const MAX_LOADS = 60;
+  const RUN_NOW_PATH = "/api/lab/run-now";
+  /** Run now: this long without input means its owner has stepped away. Input after that
+   *  means they are back. */
+  const AWAY_SECONDS = 60;
+  /** In Run now, ask this often instead of waiting for the next alarm. */
+  const RUN_NOW_ASK_MS = 5000;
 
   /** The ask, carrying what PathBrain shows about this computer. No token in the address. */
   function windowUrl(origin, info) {
@@ -55,13 +61,23 @@
   function shouldRun({ labEnabled, idleState, window, lastWindowId }) {
     if (!labEnabled || !window || window.open !== true) return false;
     if (!Number.isInteger(window.window_id) || window.window_id === lastWindowId) return false;
-    return idleState === "idle" || idleState === "locked";
+    return idleState === "idle" || idleState === "locked" || idleState === "run_now";
   }
 
   /** Is an answer to a posted round final? Only no answer, a server error or a token problem
    *  is worth another try; anything else would be refused again. */
   function roundSettled(status) {
     return status !== 0 && status < 500 && ![401, 403, 404].includes(status);
+  }
+
+  /**
+   * What the computer's idle state means for Run now. The press itself is input, so it runs
+   * straight away; it ends at the first input after its owner has been away.
+   */
+  function presence(run, idleState) {
+    if (!run || !run.on) return "off";
+    if (idleState !== "active") return "away";
+    return run.away ? "back" : "leaving";
   }
 
   /** The upload body for one round. ``device`` is trimmed and capped; empty becomes null. */
@@ -84,7 +100,7 @@
     return init;
   }
 
-  const api = { WINDOW_PATH, SAMPLES_PATH, ASK_EVERY_MIN, IDLE_SECONDS, PAGE_TIMEOUT_MS, SETTLE_MS, MAX_LOADS,
+  const api = { WINDOW_PATH, SAMPLES_PATH, ASK_EVERY_MIN, IDLE_SECONDS, PAGE_TIMEOUT_MS, SETTLE_MS, MAX_LOADS, RUN_NOW_PATH, AWAY_SECONDS, RUN_NOW_ASK_MS, presence,
     windowUrl, samplesUrl, roundPlan, shouldRun, roundSettled, batchBody, authInit };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.PathBrainLab = api;

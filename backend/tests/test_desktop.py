@@ -34,6 +34,8 @@ def _fresh(monkeypatch):
     desktop.reset()
     yield
     desktop.reset()
+    with session_scope() as s:
+        save_config(s, {"lab": {"enabled": False}})
 
 
 def _ask(idle="idle", measuring=None, at=None):

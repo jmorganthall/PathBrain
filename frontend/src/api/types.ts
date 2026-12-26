@@ -4890,4 +4890,5 @@ export interface LabStatus {
   last_round: { at: string; window_id: number; loads: number; expected: number; device: string | null } | null;
   clock_skewed: boolean;
   decides_crown: boolean;
+  extension_version: string | null;
 }

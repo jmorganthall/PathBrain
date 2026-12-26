@@ -8,14 +8,14 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
-from .. import desktop, lab
+from .. import desktop, extension_package, lab, run_now
 from ..config import get_settings
 from ..config_store import get_config
 from ..database import get_session
-from ..domain.lab import (HeadToHead, LabBatch, LabStatus, LabStored, LabSummary, LabWindow,
+from ..domain.lab import (HeadToHead, LabBatch, LabRunNow, LabStatus, LabStored, LabSummary, LabWindow,
                           Matchups)
 from .routes_field import _token_ok
 
@@ -35,7 +35,33 @@ def lab_window(device: str | None = Query(default=None, max_length=64),
     """Is it the desktop's turn to measure? Asked by the extension every 30 seconds, and once
     more with ``measuring`` as it starts a round. Each ask is also its check-in."""
     desktop.check_in(device=device, idle=idle, measuring=measuring, version=version, clock=clock)
-    return lab.current_window(session, get_config(session))
+    window = lab.current_window(session, get_config(session))
+    if idle == "run_now":
+        run_now.asked()
+        window.run_now = run_now.phase()
+    return window
+
+
+@router.api_route("/lab/extension.zip", methods=["GET"])
+def lab_extension(request: Request) -> Response:
+    """The browser extension this build ships, with this PathBrain's address filled in."""
+    if extension_package.version() is None:
+        raise HTTPException(status_code=404, detail="This install doesn't include the extension.")
+    server = f"{request.url.scheme}://{request.url.netloc}"
+    return Response(extension_package.build(server), media_type="application/zip", headers={
+        "Content-Disposition": 'attachment; filename="pathbrain-extension.zip"', "Cache-Control": "no-store"})
+
+
+@router.post("/lab/run-now", dependencies=[Depends(_token_ok)], response_model=LabRunNow)
+def lab_run_now(session: Session = Depends(get_session)) -> LabRunNow:
+    """Start (or join) a head-to-head session for the desktop to measure, right away."""
+    return run_now.start(get_config(session))
+
+
+@router.post("/lab/run-now/stop", dependencies=[Depends(_token_ok)], response_model=LabRunNow)
+def lab_run_now_stop() -> LabRunNow:
+    """End the session Run now started; one it only joined goes on."""
+    return run_now.stop()
 
 
 @router.post("/lab/samples", dependencies=[Depends(_token_ok)], response_model=LabStored)
