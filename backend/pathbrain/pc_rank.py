@@ -9,7 +9,8 @@ The score multiplies what matters to loading pages, so one weak part can't hide 
 others. Speed counts most of the specs (a page load is mostly one busy core); a jumpy or slow
 connection takes away from it. Once every ranked PC has enough page loads, how much its loads
 of one site differ within a round counts too, and squared: small differences between profiles
-are found by a steady machine, not a fast one.
+are found by a steady machine, not a fast one. A PC marked as on Wi-Fi comes after every other
+one, whatever its score (`pc_links`).
 
 Reports are kept as sent and the score is worked out on read, so a better formula re-ranks the
 PCs from what they already said. `desktop` holds the resulting scores and gives out the turns.
@@ -24,7 +25,7 @@ from statistics import median, quantiles
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import coordinator, desktop, job_queue
+from . import coordinator, desktop, job_queue, pc_links
 from .domain.devices import MachineReport, PcRank
 from .domain.lab import LabConfig
 from .lab import as_utc
@@ -82,14 +83,19 @@ def _middle(values: list[float]) -> float | None:
     return median(values) if values else None
 
 
+def _jitter(reports: list[MachineReport]) -> float | None:
+    """How far above their median a PC's slower requests to PathBrain usually are, in ms."""
+    return _middle([quantiles(r.request_ms, n=10)[8] - median(r.request_ms)
+                    for r in reports if len(r.request_ms) > 1])
+
+
 def _score(reports: list[MachineReport], spread: float | None) -> tuple[float, list[str]]:
     """One PC's score and what it rests on. A part it couldn't report counts as typical, and
     is named, so a missing number never reads as a bad one."""
     latest = reports[0]
     speed = _middle([max(r.speed) for r in reports if r.speed])
     typical_ms = _middle([median(r.request_ms) for r in reports if r.request_ms])
-    jitter = _middle([quantiles(r.request_ms, n=10)[8] - median(r.request_ms)
-                      for r in reports if len(r.request_ms) > 1])
+    jitter = _jitter(reports)
     mbps = _middle([r.download_bytes * 8 / 1000 / r.download_ms for r in reports
                     if r.download_bytes and r.download_ms])
     gb = latest.memory_bytes / 1024 ** 3 if latest.memory_bytes else None
@@ -128,14 +134,17 @@ def refresh(session: Session) -> list[PcRank]:
     # Only when every one has it: otherwise the PC that measures would be marked down for it.
     fair = bool(spreads) and all(v is not None for v in spreads.values())
     scored = {d: _score(rs, spreads[d] if fair else None) for d, rs in reports.items()}
-    order = sorted(scored, key=lambda d: (-scored[d][0], d or ""))
-    ranks = [PcRank(device=d, place=i, of=len(order), score=round(scored[d][0]), why=scored[d][1])
+    links = pc_links.current(session)
+    order = sorted(scored, key=lambda d: (d in links and links[d] == "wifi", -scored[d][0], d or ""))
+    ranks = [PcRank(device=d, place=i, of=len(order), score=round(scored[d][0]), why=scored[d][1],
+                    looks=pc_links.guess(_jitter(reports[d][:1])))
              for i, d in enumerate(order, 1)]
     with _lock:
         _ranks = ranks
         _last_report.clear()
         _last_report.update(seen)
     desktop.set_scores({d: s for d, (s, _why) in scored.items()})
+    pc_links.load(session)
     return ranks
 
 

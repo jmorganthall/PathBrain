@@ -3,6 +3,7 @@ off called better or worse only when it holds on the days both were tested."""
 from __future__ import annotations
 
 import random
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
@@ -54,6 +55,15 @@ def test_a_slow_day_for_everyone_is_not_a_slow_profile():
 def test_a_profile_never_tested_on_the_same_day_as_sqm_off_is_not_compared():
     got = _by(_tests(OFF, 0, 500) + _tests("other", 1, 900, first_run=100))
     assert got["other"].readings["largest_paint"].call is None and got["other"].readings["largest_paint"].value
+
+
+def test_a_slower_pc_or_wifi_is_not_a_slower_profile():
+    """"laptop" was only tested on a slower machine, on the same day SQM off ran on both."""
+    loads = _tests(OFF, 0, 500, n=60) + _tests("desk", 0, 500, first_run=100)
+    for fp, first in ((OFF, 200), ("laptop", 300)):
+        loads += [replace(x, machine="AIR|wifi") for x in _tests(fp, 0, 900, first_run=first)]
+    got = _by(loads)
+    assert {got[fp].readings["largest_paint"].call for fp in ("desk", "laptop")} == {"unclear"}
 
 
 def test_a_profile_equal_to_sqm_off_is_rarely_called():

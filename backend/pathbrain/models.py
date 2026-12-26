@@ -1340,6 +1340,8 @@ class LabSample(Base):
     run_id: Mapped[int] = mapped_column(Integer, ForeignKey("runs.id"), index=True)
     # The device name set in the extension. None means the extension was given no name.
     device: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # "wired" or "wifi", as set for the PC when it sent this. None means nobody had set it.
+    link: Mapped[str | None] = mapped_column(String(8), nullable=True)
     seq: Mapped[int] = mapped_column(Integer, default=0)
     record: Mapped[LabRecord] = mapped_column(LabRecordJSON)
 
@@ -1366,6 +1368,19 @@ class PcReport(Base):
     # The device name set in the extension. None means the extension was given no name.
     device: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     report: Mapped[MachineReport] = mapped_column(MachineReportJSON)
+
+
+class PcLinkSetting(Base):
+    """How a person said a test PC is connected (`pc_links`): append-only, the latest counts."""
+
+    __tablename__ = "pc_link_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    # The device name set in the extension. None means the extension was given no name.
+    device: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    # "wired" or "wifi". None means it was set back to "not set".
+    link: Mapped[str | None] = mapped_column(String(8), nullable=True)
 
 
 class BlindSessionStatus(str, enum.Enum):

@@ -7,7 +7,8 @@ run's raw once and kept (`read_in`).
 The numbers shown are plain medians. Whether a profile is better or worse than SQM off is
 judged separately, because sites have slow days: AP News has moved between 0.5 s and 7 s for
 every profile at once, so a profile tested mostly on slow days looks slow. Each test is
-compared with what SQM off typically got on that site that day, and a gap counts only when it
+compared with what SQM off typically got on that site that day on the same PC, connected the
+same way, and a gap counts only when it
 clears `CLEAR_SIGMA` standard errors over at least `MIN_TESTS` tests on each side.
 
 It decides nothing. The crown is the Verdict's.
@@ -136,7 +137,8 @@ def _desktop(session: Session, days: int, smoothness: str | None) -> list[Load]:
     """`lab_loads`' counted loads, one entry per measure."""
     metric_of = {"first_paint": "first_paint", "largest_paint": "largest_paint", "smoothness": smoothness}
     return [
-        Load(row.fingerprint, row.site, x.run_id, x.at.date(), {m: x.value})
+        Load(row.fingerprint, row.site, x.run_id, x.at.date(), {m: x.value},
+             machine=f"{x.device or ''}|{x.link or ''}")
         for m, metric in metric_of.items() if metric
         for row in lab_loads.every_load(session, metric, days=days).rows
         for x in row.loads
@@ -171,14 +173,15 @@ def _measure(loads: list[Load], m: Measure, sites: list[str]):
     """``(per profile, per (profile, site))`` readings of one measure."""
     values: dict[tuple[str, str], list[float]] = defaultdict(list)
     tests: dict[tuple[str, str], dict[int, list[float]]] = defaultdict(lambda: defaultdict(list))
-    day: dict[int, date] = {}
+    #: The day of each test and the machine it ran on: the two things that move every profile.
+    day: dict[int, tuple[date, str]] = {}
     for x in loads:
         if m in x.values and x.site in sites:
             values[x.fingerprint, x.site].append(x.values[m])
             tests[x.fingerprint, x.site][x.run_id].append(x.values[m])
-            day[x.run_id] = x.day
-    # What SQM off typically got on each site each day.
-    off_that_day: dict[tuple[str, date], list[float]] = defaultdict(list)
+            day[x.run_id] = (x.day, x.machine)
+    # What SQM off typically got on each site each day, on each machine.
+    off_that_day: dict[tuple[str, tuple[date, str]], list[float]] = defaultdict(list)
     for (fp, site), runs in tests.items():
         if is_sqm_off_profile(fp):
             for rid, vs in runs.items():
