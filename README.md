@@ -185,9 +185,10 @@ is still restored at startup.
 Turn one back on under **Frozen tools** on the Configuration page, or with `PUT /api/config`
 `{"frozen_tools": {"sweep": false}}`. A frozen start answers `423` with the reason.
 
-Eleven pages moved to a **Frozen** group at the bottom of the menu: Best profile, Trends,
-Compare runs, Weather, Lever duels, Explore, Shotgun sweep, Experiments, AI suggestions,
-No-shaper baseline and Away test. While Explore and profile tests are frozen, a new profile
+Ten pages moved to a **Frozen** group at the bottom of the menu, each with a line through its
+name: Best profile, Trends, Compare runs, Weather, Lever duels, Explore, Shotgun sweep,
+Experiments, AI suggestions and No-shaper baseline. The duels still race SQM off on their own
+schedule (`duel.sqm_off_every_nights`), using its stored runs. While Explore and profile tests are frozen, a new profile
 enters the field by setting it on the firewall and running **Test what's on the firewall now**.
 
 ---

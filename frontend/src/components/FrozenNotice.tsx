@@ -12,7 +12,7 @@ export default function FrozenNotice({ kinds }: { kinds?: FrozenKind[] }) {
   if (!kinds) {
     return (
       <Alert severity="info" sx={{ mb: 2 }}>
-        This page is set aside while PathBrain focuses on the head-to-head duels. Its data stays readable.
+        Frozen: this page is set aside while PathBrain focuses on the head-to-head duels. Past results stay readable.
       </Alert>
     );
   }

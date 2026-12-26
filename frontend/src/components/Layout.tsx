@@ -22,6 +22,7 @@ import Toolbar from "@mui/material/Toolbar";
 import Typography from "@mui/material/Typography";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useTheme } from "@mui/material/styles";
+import visuallyHidden from "@mui/utils/visuallyHidden";
 
 import FrozenIcon from "@mui/icons-material/AcUnit";
 import ExpandLess from "@mui/icons-material/ExpandLess";
@@ -58,6 +59,7 @@ import FollowBest from "./FollowBest";
 import GlossaryButton from "./Glossary";
 import JobStatus from "./JobStatus";
 import { api, ApiError } from "../api/client";
+import { useFrozen } from "../hooks/useFrozen";
 import type { FrozenKind, VersionInfo } from "../api/types";
 
 const DRAWER_WIDTH = 240;
@@ -369,6 +371,12 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    title: "Other tests",
+    items: [
+      { label: "Away test", to: "/away", icon: <FlightTakeoffIcon />, what: "Run a test from any phone or laptop and compare it with home." },
+    ],
+  },
+  {
     title: "System",
     items: [
       { label: "Firewall", to: "/firewall", icon: <SecurityIcon />, what: "Every write PathBrain made to the firewall and what each one cost the network." },
@@ -381,7 +389,7 @@ const NAV_GROUPS: NavGroup[] = [
 ];
 
 // Pages that overlap the head-to-head duels. They stay readable, folded away at the bottom of
-// the menu, and each one says at the top that it is set aside.
+// the menu with a line through the name, and each one says at the top that it is frozen.
 const FROZEN_PAGES: NavItem[] = [
   { label: "Best profile", to: "/overall", icon: <OverallIcon />, what: "The one ranking that combines every measurement with the head-to-head duels, and how sure it is." },
   { label: "Trends", to: "/trends", icon: <TrendsIcon />, what: "What is normal for each metric by day of week and hour of day." },
@@ -393,7 +401,6 @@ const FROZEN_PAGES: NavItem[] = [
   { label: "Experiments", to: "/experiments", kinds: ["experiment"], icon: <ScienceIcon />, what: "The scheduled single-setting sweep that runs in a nightly window." },
   { label: "AI suggestions", to: "/ai", icon: <AutoAwesomeIcon />, what: "Ask a language model to propose profiles from the measured data." },
   { label: "No-shaper baseline", to: "/baseline", kinds: ["baseline_test"], icon: <PowerOffIcon />, what: "Measure the link with SQM turned off, to see what the shaper is buying." },
-  { label: "Away test", to: "/away", icon: <FlightTakeoffIcon />, what: "Run a test from any phone or laptop and compare it with home." },
 ];
 
 export default function Layout({ children }: { children: ReactNode }) {
@@ -405,11 +412,15 @@ export default function Layout({ children }: { children: ReactNode }) {
   const isActive = (to: string) =>
     to === "/" ? location.pathname === "/" : location.pathname.startsWith(to);
 
-  const [frozenExpanded, setFrozenExpanded] = useState(false);
+  const { frozen } = useFrozen();
+  // A page that runs tools is live again once all of them are switched back on.
+  const pageFrozen = (item: NavItem) => !item.kinds || item.kinds.some(frozen);
+  const [frozenExpanded, setFrozenExpanded] = useState(true);
   const frozenPage = FROZEN_PAGES.find((item) => isActive(item.to));
   const frozenOpen = frozenExpanded || frozenPage != null; // the page you are on is always listed
-  const renderItem = (item: NavItem) => (
-    <Tooltip key={item.to} title={item.what} placement="right" enterDelay={600} arrow>
+  const renderItem = (item: NavItem, struck = false) => (
+    // describeChild: without it the hover text replaces the page's name for screen readers.
+    <Tooltip key={item.to} title={item.what} describeChild placement="right" enterDelay={600} arrow>
       <ListItemButton
         component={RouterLink}
         to={item.to}
@@ -417,8 +428,20 @@ export default function Layout({ children }: { children: ReactNode }) {
         onClick={() => setMobileOpen(false)}
         sx={{ borderRadius: 2, mb: 0.5, py: 0.6 }}
       >
-        <ListItemIcon sx={{ minWidth: 36 }}>{item.icon}</ListItemIcon>
-        <ListItemText primary={item.label} primaryTypographyProps={{ fontSize: 14 }} />
+        <ListItemIcon sx={{ minWidth: 36, opacity: struck ? 0.5 : 1 }}>{item.icon}</ListItemIcon>
+        <ListItemText
+          primary={
+            struck ? (
+              <>
+                <s>{item.label}</s>
+                <Box component="span" sx={visuallyHidden}> (frozen)</Box>
+              </>
+            ) : (
+              item.label
+            )
+          }
+          primaryTypographyProps={{ fontSize: 14, color: struck ? "text.secondary" : undefined }}
+        />
       </ListItemButton>
     </Tooltip>
   );
@@ -444,7 +467,7 @@ export default function Layout({ children }: { children: ReactNode }) {
               </ListSubheader>
             )}
             <List disablePadding>
-              {group.items.map(renderItem)}
+              {group.items.map((item) => renderItem(item))}
             </List>
           </Box>
         ))}
@@ -457,11 +480,11 @@ export default function Layout({ children }: { children: ReactNode }) {
             <ListItemIcon sx={{ minWidth: 36 }}>
               <FrozenIcon />
             </ListItemIcon>
-            <ListItemText primary={`Frozen (${FROZEN_PAGES.length})`} primaryTypographyProps={{ fontSize: 14 }} />
+            <ListItemText primary={`Frozen (${FROZEN_PAGES.filter(pageFrozen).length})`} primaryTypographyProps={{ fontSize: 14 }} />
             {frozenOpen ? <ExpandLess fontSize="small" /> : <ExpandMore fontSize="small" />}
           </ListItemButton>
           <Collapse in={frozenOpen} unmountOnExit>
-            <List disablePadding>{FROZEN_PAGES.map(renderItem)}</List>
+            <List disablePadding>{FROZEN_PAGES.map((item) => renderItem(item, pageFrozen(item)))}</List>
           </Collapse>
         </Box>
       </List>

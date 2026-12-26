@@ -3,7 +3,7 @@ turns each back on. Stored results stay readable and an interrupted session is s
 from __future__ import annotations
 
 import copy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import get_args
 
 import pytest
@@ -195,3 +195,40 @@ def test_a_duel_window_spends_nothing_on_explore():
     source = inspect.getsource(duel)
     assert source.count("ExploreShare(duel_id") == 1
     assert 'not frozen.is_frozen("explore")' in source.split("ExploreShare(duel_id")[0][-400:]
+
+
+def test_sqm_off_still_reaches_the_ring_from_its_stored_runs():
+    """The nightly baseline is frozen, but its stored runs keep SQM off in the field however
+    old they are, so the ring still puts it forward on its own cadence."""
+    from pathbrain import duel
+    from pathbrain.api.routes_settings import compute_profiles
+    from pathbrain.methodology import ensure_current_methodology, overall_metrics
+    from pathbrain.models import Duel, RingNomination, Run, RunStatus, Score
+    from pathbrain.nominations import open_nominations
+    from pathbrain.settings_profile import SQM_OFF_FINGERPRINT
+
+    with session_scope() as session:
+        assert frozen.frozen_in(get_config(session), "baseline_test")
+        session.query(Duel).delete()
+        session.query(RingNomination).delete()
+        meth = ensure_current_methodology(session, get_config(session))
+        run = Run(status=RunStatus.COMPLETE, iterations=5, settings_fingerprint=SQM_OFF_FINGERPRINT,
+                  created_at=datetime.now(timezone.utc) - timedelta(days=120),
+                  settings=[{"pipe": "wan-download", "label": "wan-download", "enabled": False}])
+        session.add(run)
+        session.flush()
+        run_id = run.id
+        session.add(Score(run_id=run_id, methodology_version=meth.version, is_at_measure=False,
+                          comparability="exact", subscores={m: 80.0 for m in overall_metrics(meth.definition)[0]},
+                          axis_scores={}, weights_used={}, metric_values={}))
+    try:
+        with session_scope() as session:
+            field = duel._seeded_field(session, compute_profiles(session, include_weather=False))
+        assert duel._nominate_sqm_off_if_due({}, field)
+        with session_scope() as session:
+            assert SQM_OFF_FINGERPRINT in [n.fingerprint for n in open_nominations(session)]
+    finally:
+        with session_scope() as session:
+            session.query(RingNomination).delete()
+            session.query(Score).filter(Score.run_id == run_id).delete()
+            session.query(Run).filter(Run.id == run_id).delete()
