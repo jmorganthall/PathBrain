@@ -13,7 +13,7 @@ const DIR = path.join(__dirname, "..");
 
 function sandbox({ status = 200, granted = true } = {}) {
   const alarms = {};
-  const env = { idle: "active", badge: "", json: {} };
+  const env = { cpu: 0.1, idle: "active", badge: "", json: {} };
   const scripts = new Set();
   const store = {};
   const listeners = {};
@@ -26,7 +26,9 @@ function sandbox({ status = 200, granted = true } = {}) {
     for (const [k, d] of Object.entries(q)) out[k] = k in store ? JSON.parse(JSON.stringify(store[k])) : d;
     return out;
   };
+  let ticks = 0;
   const chrome = {
+    system: { cpu: { getInfo: async () => { ticks += 100; return { processors: [{ usage: { total: ticks, idle: ticks * (1 - env.cpu) } }] }; } } },
     idle: { queryState: async () => env.idle, setDetectionInterval() {}, onStateChanged: on("idle") },
     runtime: { id: "me", getManifest: () => ({ version: "0" }), onMessage: on("message"), onInstalled: on("installed"), onStartup: on("startup"), openOptionsPage() {} },
     storage: { local: { get, set: async (o) => Object.assign(store, JSON.parse(JSON.stringify(o))), remove: async () => {} }, onChanged: on("changed") },
@@ -42,6 +44,8 @@ function sandbox({ status = 200, granted = true } = {}) {
     chrome, URL, URLSearchParams, AbortController, AbortSignal, setTimeout, clearTimeout, console: { log() { throw new Error("logged"); } },
     fetch: async (url, init) => { calls.push({ url, init }); if (status === 0) throw new Error("down"); return { status, ok: status === 200, json: async () => env.json }; },
   };
+  ctx.navigator = { onLine: true };
+  ctx.self = { addEventListener() {} };
   ctx.globalThis = ctx;
   ctx.importScripts = (...files) => { for (const f of files) vm.runInContext(fs.readFileSync(path.join(DIR, f), "utf8"), ctx); };
   vm.createContext(ctx);
@@ -175,15 +179,15 @@ test("a refused Run now says why and leaves nothing running", async () => {
 });
 
 /** A sandbox whose lab window "loads" pages: leaving each one sends the message ``page`` returns. */
-function withPages(s, page) {
+function withPages(s, page, kind = () => ({ frame_ms: 17, status: 200, blocked: false, sign_in: false })) {
   const c = s.chrome;
   let at = null;
   c.windows = { create: async () => ({ id: 1, tabs: [{ id: 5 }] }), remove: async () => {} };
   c.tabs = {
     onUpdated: { addListener: (fn) => { c.done = fn; }, removeListener() {} },
-    sendMessage: async () => 17,
+    sendMessage: async () => { const k = kind(at); if (!k) throw new Error("no receiver"); return k; },
     update: async (_id, { url }) => {
-      if (at) s.listeners.message(Object.assign({ type: "pb-record" }, page(at)), { id: "me", tab: { id: 5 } });
+      if (at && kind(at)) s.listeners.message(Object.assign({ type: "pb-record" }, page(at)), { id: "me", tab: { id: 5 } });
       at = url.startsWith("https") ? new URL(url).hostname : null;
       setTimeout(() => c.done(5, { status: "complete" }), 1);
     },
@@ -193,29 +197,54 @@ function withPages(s, page) {
 }
 const until = async (ok) => { for (let i = 0; i < 400 && !ok(); i++) await new Promise((r) => setTimeout(r, 20)); };
 
-test("a page hidden at any point, or drawn too slowly, never reaches PathBrain", async () => {
+test("every load reaches PathBrain, and a bad one carries why it doesn't count", async () => {
   const s = sandbox();
   s.store.upload = { server: "http://pb.lan:8000", token: "t" };
   s.store.lab = { enabled: true, device: "PC" };
   s.env.idle = "locked";
-  s.env.json = { open: true, window_id: 4, sites: ["reddit.com", "wikipedia.org", "youtube.com"], loads_per_site: 1 };
-  withPages(s, (host) => ({ record: rec(host, 1), hidden: host === "reddit.com", frame_ms: host === "youtube.com" ? 100 : 17 }));
+  const sites = ["reddit.com", "wikipedia.org", "youtube.com", "news.google.com", "slickdeals.net", "chatgpt.com"];
+  s.env.json = { open: true, window_id: 4, sites, loads_per_site: 1 };
+  withPages(s, (host) => ({ record: Object.assign(rec(host, 1), host === "slickdeals.net" ? { lcp_ms: 60000 } : host === "chatgpt.com" ? { fcp_ms: null } : {}),
+    hidden: host === "reddit.com" }), (host) => host === "news.google.com" ? null
+    : { frame_ms: host === "youtube.com" ? 100 : 17, status: host === "youtube.com" ? 503 : 200, blocked: false, sign_in: false });
   s.listeners.alarm({ name: "pathbrain-lab" });
   const post = () => s.calls.find((c) => c.url.endsWith("/api/lab/samples"));
   await until(post);
-  assert.deepEqual(JSON.parse(post().init.body).records.map((r) => r.host), ["wikipedia.org"]);
+  assert.deepEqual(JSON.parse(post().init.body).records.map((r) => [r.host, r.flags]), [["reddit.com", ["hidden"]],
+    ["wikipedia.org", []], ["youtube.com", ["site_error", "slow_drawing"]], ["news.google.com", ["no_page"]],
+    ["slickdeals.net", []], ["chatgpt.com", ["no_first_paint"]]]); // very slow still counts
   await s.settle();
-  assert.match(s.store.lab_status.message, /Measured 1 page load.*2 dropped/);
+  assert.match(s.store.lab_status.message, /Measured 2 page load.*4 not counted: reddit\.com \(the page was hidden\)/);
+});
+
+test("a busy processor and a dropped network are flagged", async () => {
+  const s = sandbox();
+  s.env.cpu = 0.9;
+  withPages(s, (host) => ({ record: rec(host, 1), hidden: false }));
+  s.store.lab_sites = ["wikipedia.org"];
+  s.send({ type: "pb-lab-check" });
+  await until(() => s.store.lab_status && /timed/.test(s.store.lab_status.message));
+  assert.match(s.store.lab_status.message, /0 of 1 pages timed.*busy with other work/);
+  const out = s.lab.outcome({ site: "a.com", at: 0, loaded: true, page: null, sent: [], offline: true, cpu: 0 });
+  assert.deepEqual([...out.record.flags], ["offline", "no_page"]);
+});
+
+test("bot checks and sign-in pages are recognised, ordinary pages are not", () => {
+  const R = require("../lib/record.js");
+  for (const t of ["Just a moment...", "Access Denied", "Are you a robot?"]) assert.ok(R.looksBlocked(t), t);
+  for (const t of ["Reddit - The heart of the internet", "Google News", "Moments"]) assert.ok(!R.looksBlocked(t), t);
+  for (const a of ["www.reddit.com/login/", "consent.google.com/m", "x.com/account/sign-in"]) assert.ok(R.looksLikeSignIn(a), a);
+  for (const a of ["www.reddit.com/", "news.google.com/home", "en.wikipedia.org/wiki/Blogin"]) assert.ok(!R.looksLikeSignIn(a), a);
 });
 
 test("the lock test measures just after the lock and again later, and never asks PathBrain", async () => {
   const s = sandbox();
   s.env.idle = "locked";
   s.lab.LOCK_SECOND_PASS_MS = 50;
-  withPages(s, (host) => ({ record: rec(host, 1), hidden: false, frame_ms: 17 }));
+  withPages(s, (host) => ({ record: rec(host, 1), hidden: false }));
   s.send({ type: "pb-lock-test" });
   await until(() => s.store.lab_lock_test && s.store.lab_lock_test.lines.length === 2);
-  assert.match(s.store.lab_lock_test.lines[0], /^Just locked: 3 of 3 pages timed\. A frame every 17 ms/);
+  assert.match(s.store.lab_lock_test.lines[0], /^Just locked: 3 of 3 pages timed, one load each\. A frame every 17 ms/);
   assert.match(s.store.lab_lock_test.lines[1], /^Locked for a while: 3 of 3/);
   assert.equal(s.calls.length, 0);
 });
@@ -226,4 +255,19 @@ test("the lock test counts nothing if the computer is never locked", async () =>
   s.send({ type: "pb-lock-test" });
   await until(() => /wasn't locked/.test(JSON.stringify(s.store.lab_lock_test || {})));
   assert.match(s.store.lab_lock_test.lines[0], /nothing was tested/);
+});
+
+test("the test loads the sites PathBrain tests, and a page passed through is not called a drop", async () => {
+  const s = sandbox();
+  withPages(s, (host) => ({ record: rec(host, 1), hidden: false }));
+  s.store.lab_sites = ["wikipedia.org", "reddit.com"];
+  const update = s.chrome.tabs.update;
+  s.chrome.tabs.update = async (id, to) => {
+    if (to.url.includes("reddit")) s.listeners.message({ type: "pb-record", record: rec("www.reddit.com", 1), hidden: false, frame_ms: null }, { id: "me", tab: { id: 5 } });
+    return update(id, to);
+  };
+  s.send({ type: "pb-lab-check" });
+  await until(() => s.store.lab_status && /timed/.test(s.store.lab_status.message));
+  assert.match(s.store.lab_status.message, /2 of 2 pages timed, one load each\. reddit\.com loaded another page first/);
+  assert.ok(!/not counted|slickdeals|youtube/.test(s.store.lab_status.message));
 });

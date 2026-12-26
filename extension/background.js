@@ -144,7 +144,15 @@ const LAB_ALARM = "pathbrain-lab";
 let labTabId = null;
 let labRecords = null;
 let labBusy = false;
-let labDropped = 0; // page loads of the last round that were hidden or drawn too slowly
+let labLeftOut = ""; // what the last round had to leave out, in words
+let wentOffline = false;
+self.addEventListener("offline", () => { wentOffline = true; });
+
+/** Processor time so far over all cores, in ticks: [busy, all]. */
+async function cpuTicks() {
+  const { processors } = await chrome.system.cpu.getInfo();
+  return processors.reduce(([b, t], { usage: u }) => [b + u.total - u.idle, t + u.total], [0, 0]);
+}
 let labStop = false; // set when Run now ends mid-round: the round closes its window and is dropped
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -153,25 +161,27 @@ async function setLabStatus(message) {
   await chrome.storage.local.set({ lab_status: { at: new Date().toISOString(), message } });
 }
 
-/** Navigate the lab tab and resolve when it finishes loading (or after ``timeoutMs``). */
+/** Navigate the lab tab; resolves true when it finishes loading, false after ``timeoutMs``. */
 function navigate(tabId, url, timeoutMs) {
   return new Promise((resolve) => {
     let timer = null;
-    function done() {
+    function done(ok) {
       clearTimeout(timer);
       chrome.tabs.onUpdated.removeListener(onUpdated);
-      resolve();
+      resolve(ok);
     }
     function onUpdated(id, info) {
-      if (id === tabId && info.status === "complete") done();
+      if (id === tabId && info.status === "complete") done(true);
     }
-    timer = setTimeout(done, timeoutMs);
+    timer = setTimeout(() => done(false), timeoutMs);
     chrome.tabs.onUpdated.addListener(onUpdated);
-    chrome.tabs.update(tabId, { url }).catch(done);
+    chrome.tabs.update(tabId, { url }).catch(() => done(false));
   });
 }
 
+/** Load every url in turn; resolves to one ``L.outcome`` per url, bad loads included. */
 async function runRound(urls) {
+  const out = [];
   labRecords = [];
   // A normal, unfocused window: a minimized or hidden tab never paints, so it would
   // record no FCP/LCP. It closes again when the round ends.
@@ -183,14 +193,22 @@ async function runRound(urls) {
     await sleep(500);
     for (const url of urls) {
       if (labStop) throw new Error("stopped");
-      await navigate(labTabId, url, L.PAGE_TIMEOUT_MS);
+      labRecords = [];
+      wentOffline = !navigator.onLine;
+      const at = Date.now();
+      const before = await cpuTicks();
+      const loaded = await navigate(labTabId, url, L.PAGE_TIMEOUT_MS);
       await sleep(L.SETTLE_MS);
-      // No answer (the site isn't on the list, or it moved elsewhere) means no record either.
-      try { await chrome.tabs.sendMessage(labTabId, { type: "pb-frames" }); } catch (_e) { /* no recorder there */ }
+      const after = await cpuTicks();
+      let page = null;
+      try { page = await chrome.tabs.sendMessage(labTabId, { type: "pb-frames" }); } catch (_e) { /* an error page, or off the list */ }
       await navigate(labTabId, "about:blank", 5000); // leaving the page sends its record
       await sleep(300);
+      out.push(L.outcome({ site: new URL(url).hostname, at, loaded, page: page || null, sent: labRecords,
+        offline: wentOffline || !navigator.onLine,
+        cpu: (100 * (after[0] - before[0])) / Math.max(1, after[1] - before[1]) }));
     }
-    return labRecords.slice();
+    return out;
   } finally {
     labTabId = null;
     labRecords = null;
@@ -221,11 +239,11 @@ async function sendRound(origin, token) {
     status = (await fetch(L.samplesUrl(origin), Object.assign(L.authInit(token, "POST", lab_pending),
       { signal: AbortSignal.timeout(U.UPLOAD_TIMEOUT_MS) }))).status;
   } catch (_e) { /* no answer */ }
-  const n = lab_pending.records.length;
+  const n = lab_pending.records.filter((r) => !(r.flags || []).length).length;
   if (L.roundSettled(status)) await chrome.storage.local.set({ lab_pending: null });
   if (status === 200) await patchRun((run) => ({ rounds: run.rounds + 1, pages: run.pages + n }));
   await setLabStatus(status === 200
-    ? `Measured ${n} page load(s) for test window ${lab_pending.window_id}.` + (labDropped ? ` ${labDropped} dropped: hidden, or the screen was drawing too slowly.` : "")
+    ? `Measured ${n} page load(s) for test window ${lab_pending.window_id}.` + (labLeftOut && ` ${labLeftOut}`)
     : L.roundSettled(status)
       ? `PathBrain refused the round for window ${lab_pending.window_id} (${status}).`
       : `Couldn't send ${n} page load(s) for window ${lab_pending.window_id}; will try again.`);
@@ -297,11 +315,11 @@ async function checkPresence(idleState) {
   return where === "away" || where === "leaving";
 }
 
-/** Load up to five of the listed sites once; resolves to ``L.passSummary``'s line. */
+/** Load the sites PathBrain tests (until it has said which, the first five listed) once; resolves to ``L.passSummary``'s line. */
 async function testPass() {
-  const { sites } = await chrome.storage.local.get({ sites: [] });
-  const urls = L.roundPlan(await granted(sites), 1).slice(0, 5);
-  return L.passSummary(urls.length, await runRound(urls));
+  const { sites, lab_sites } = await chrome.storage.local.get({ sites: [], lab_sites: null });
+  const urls = L.roundPlan(lab_sites || (await granted(sites)).slice(0, 5), 1);
+  return L.passSummary(await runRound(urls));
 }
 
 /** The options page's "Test it now": load the listed sites once and show the timings here. */
@@ -393,6 +411,7 @@ async function askAndMeasure() {
     const res = await askForWindow(origin, upload.token, info);
     if (!res.ok) { await setLabStatus(`PathBrain answered ${res.status} when asked for a test window.`); return; }
     window = await res.json();
+    if (Array.isArray(window.sites) && window.sites.length) await chrome.storage.local.set({ lab_sites: window.sites });
     if (running && window.run_now === "ended") { await endRunNow("The session finished.", false); return; }
   } catch (_e) {
     await setLabStatus("Couldn't reach PathBrain to ask for a test window.");
@@ -405,8 +424,8 @@ async function askAndMeasure() {
     // Say the round is starting, so PathBrain keeps this profile applied until it is in.
     await askForWindow(origin, upload.token, Object.assign({ measuring: window.window_id }, info));
     const got = await runRound(L.roundPlan(window.sites, window.loads_per_site));
-    const records = got.filter(L.usable).map((g) => g.record);
-    labDropped = got.length - records.length;
+    const records = got.map((g) => g.record);
+    labLeftOut = L.leftOut(got);
     await chrome.storage.local.set({ lab_last_window: window.window_id,
       lab_pending: L.batchBody(window.window_id, lab && lab.device, records) });
     await sendRound(origin, upload.token);
@@ -435,7 +454,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   if (sender.id !== chrome.runtime.id || !msg) return;
   if (msg.type === "pb-record") {
     if (labTabId !== null && sender.tab && sender.tab.id === labTabId) {
-      if (labRecords) labRecords.push({ record: msg.record, hidden: msg.hidden, frame_ms: msg.frame_ms });
+      if (labRecords) labRecords.push({ record: msg.record, hidden: msg.hidden, frame_ms: msg.frame_ms }); // one page left, in the order they were
     } else {
       store(msg.record);
     }

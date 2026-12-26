@@ -4899,6 +4899,7 @@ export interface LabLoads {
   metrics: string[];
   condition: string | null;
   rows: LabSiteSpread[];
+  profiles: { fingerprint: string; name: string; loads: number; left_out: { reason: string; loads: number }[] }[];
 }
 
 /** GET /lab/status — what the test desktop is doing right now. */
@@ -4915,5 +4916,6 @@ export interface LabStatus {
   last_round: { at: string; window_id: number; loads: number; expected: number; device: string | null } | null;
   clock_skewed: boolean;
   decides_crown: boolean;
+  sites: string[];
   extension_version: string | null;
 }

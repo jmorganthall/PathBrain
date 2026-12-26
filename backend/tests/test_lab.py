@@ -78,6 +78,8 @@ def test_a_running_run_opens_a_window_with_its_profile(client, token):
     rid = _run(fp="fp-live")
     waiting = client.get("/api/lab/window", headers=AUTH).json()
     assert waiting["open"] is False and waiting["reason"] == "nas_measuring"
+    assert waiting["sites"] == ["wikipedia.org"]  # known before its turn, for its own test
+    assert client.get("/api/lab/status").json()["sites"] == ["wikipedia.org"]
     _turn(rid)
     body = client.get("/api/lab/window", headers=AUTH).json()
     assert body["open"] is True and body["window_id"] == rid and body["fingerprint"] == "fp-live"

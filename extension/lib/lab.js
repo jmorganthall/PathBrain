@@ -30,6 +30,8 @@
   const RUN_NOW_ASK_MS = 5000;
   /** A page drawn less often than this (normal is about 17 ms at 60 Hz) isn't timed. */
   const MAX_FRAME_MS = 50;
+  /** The whole processor this busy during a load (its own work included) skews the timing. */
+  const BUSY_CPU_PCT = 60;
   /** The lock test: how long to wait for the lock, and when its second pass starts, by which
    *  time Windows has usually turned the display off. */
   const LOCK_WAIT_MS = 60000;
@@ -86,27 +88,70 @@
     return run.away ? "back" : "leaving";
   }
 
+  /** Why a load isn't a fair measurement, in the words the tests show. PathBrain keeps the
+   *  codes with the load and leaves it out of the results. Being slow is never a flag. */
+  const FLAGS = {
+    offline: "the network dropped",
+    no_page: "the site's page never arrived (an error page, or sent to another site)",
+    site_error: "the site answered with an error",
+    blocked: "a bot check or block page",
+    sign_in: "a sign-in or consent page",
+    timeout: "didn't finish within 25 s",
+    hidden: "the page was hidden",
+    slow_drawing: "the screen was drawing too slowly",
+    no_first_paint: "no first paint recorded",
+    no_largest_paint: "no largest paint recorded",
+    busy_pc: "the PC was busy with other work",
+  };
+
   /**
-   * Can this page load be trusted? Not if the page was hidden at any point, and not if the
-   * screen was barely drawing: with the display off, Windows can make the browser draw only
-   * every 100 ms, which would round every paint time up to the next step.
+   * One asked-for page load as PathBrain gets it: the record plus its flags. ``sent`` holds the
+   * messages the tab sent (a site can pass through a page before its real one, so the last
+   * counts), ``page`` what the loaded page said about itself, null when it never answered.
+   * With the display off, Windows can make the browser draw only every 100 ms, which would
+   * round every paint up to the next step: that is ``slow_drawing``.
    */
-  function usable({ record, hidden, frame_ms }) {
-    return !hidden && !record.hidden_before_paint && typeof frame_ms === "number" && frame_ms <= MAX_FRAME_MS;
+  function outcome({ site, at, loaded, page, sent, offline, cpu }) {
+    const flags = [];
+    if (offline) flags.push("offline");
+    const last = page && sent.length ? sent[sent.length - 1] : null;
+    if (!last) {
+      flags.push("no_page");
+      return { passed: false, frame_ms: null, record: { v: 1, host: site, recorded_at: new Date(at).toISOString(), flags } };
+    }
+    const { record } = last;
+    const hidden = last.hidden || record.hidden_before_paint;
+    if (page.blocked) flags.push("blocked");
+    if (page.status >= 400) flags.push("site_error");
+    if (page.sign_in) flags.push("sign_in");
+    if (!loaded) flags.push("timeout");
+    if (hidden) flags.push("hidden");
+    else if (page.frame_ms > MAX_FRAME_MS) flags.push("slow_drawing");
+    if (record.fcp_ms === null) flags.push("no_first_paint");
+    else if (record.lcp_ms === null) flags.push("no_largest_paint");
+    if (cpu >= BUSY_CPU_PCT) flags.push("busy_pc");
+    return { passed: sent.length > 1, frame_ms: page.frame_ms, record: Object.assign({}, record, { flags }) };
   }
 
-  /** One line on a test pass: ``got`` holds each page's message, usable or not. */
-  function passSummary(asked, got) {
-    const good = got.filter(usable);
-    const hidden = got.filter((g) => g.hidden || g.record.hidden_before_paint).length;
-    const slow = got.length - good.length - hidden;
+  const counts = (load) => !load.record.flags.length;
+
+  /** What a round left out and why; empty when every load counted. */
+  function leftOut(got) {
+    const bad = got.filter((g) => !counts(g));
+    if (!bad.length) return "";
+    return `${bad.length} not counted: ` + bad.map(({ record: r }) => `${r.host} (${r.flags.map((f) => FLAGS[f]).join("; ")})`).join(", ") + ".";
+  }
+
+  /** The result of a test, in words. Each page is loaded once, so nothing here is an average. */
+  function passSummary(got) {
+    const good = got.filter(counts);
+    const via = Array.from(new Set(got.filter((g) => g.passed).map((g) => g.record.host)));
     const frames = got.map((g) => g.frame_ms).filter((v) => typeof v === "number").sort((a, b) => a - b);
-    const out = [`${good.length} of ${asked} pages timed.`];
-    if (hidden) out.push(`${hidden} dropped: the page was hidden.`);
-    if (slow) out.push(`${slow} dropped: the screen was drawing too slowly.`);
+    const out = [`${good.length} of ${got.length} pages timed, one load each.`];
+    if (leftOut(got)) out.push(leftOut(got));
+    if (via.length) out.push(`${via.join(", ")} loaded another page first; only the final one is timed.`);
     if (frames.length) out.push(`A frame every ${Math.round(frames[Math.floor(frames.length / 2)])} ms.`);
-    const ms = (v) => (v === null ? "none" : `${Math.round(v)} ms`);
-    if (good.length) out.push(good.map(({ record: r }) => `${r.host} FCP ${ms(r.fcp_ms)}, LCP ${ms(r.lcp_ms)}`).join("; ") + ".");
+    if (good.length) out.push(good.map(({ record: r }) => `${r.host} FCP ${Math.round(r.fcp_ms)} ms, LCP ${Math.round(r.lcp_ms)} ms`).join("; ") + ".");
     return out.join(" ");
   }
 
@@ -131,7 +176,7 @@
   }
 
   const api = { WINDOW_PATH, SAMPLES_PATH, ASK_EVERY_MIN, IDLE_SECONDS, PAGE_TIMEOUT_MS, SETTLE_MS, MAX_LOADS, RUN_NOW_PATH, AWAY_SECONDS, RUN_NOW_ASK_MS,
-    MAX_FRAME_MS, LOCK_WAIT_MS, LOCK_SECOND_PASS_MS, presence, usable, passSummary,
+    MAX_FRAME_MS, LOCK_WAIT_MS, LOCK_SECOND_PASS_MS, presence, FLAGS, outcome, counts, leftOut, passSummary,
     windowUrl, samplesUrl, roundPlan, shouldRun, roundSettled, batchBody, authInit };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.PathBrainLab = api;

@@ -157,6 +157,16 @@
     return isAllowed(rec.host, sites);
   }
 
+  /** A bot check or block page, by its title. */
+  function looksBlocked(title) {
+    return /just a moment|verify (you are|that you)|are you (a )?(human|robot)|not a robot|access denied|unusual traffic|been blocked|captcha/i.test(title || "");
+  }
+
+  /** A sign-in or consent page, by its host and path. */
+  function looksLikeSignIn(address) {
+    return /(^|[./_-])(login|log-in|signin|sign-in|consent|checkpoint)([./_-]|$)/i.test(address || "");
+  }
+
   /** Median gap between frame times (ms), or null when fewer than three frames were drawn. */
   function frameInterval(times) {
     if (!times || times.length < 3) return null;
@@ -174,7 +184,7 @@
   const api = {
     RECORD_VERSION, MAX_RECORDS, BLOCKING_THRESHOLD_MS, LOAD_WINDOW_MS, DEFAULT_SITES,
     hostnameOf, normalizeSite, isAllowed, matchPatterns,
-    cumulativeLayoutShift, longTaskSummary, buildRecord, isValidRecord, frameInterval, appendCapped,
+    cumulativeLayoutShift, longTaskSummary, buildRecord, isValidRecord, frameInterval, looksBlocked, looksLikeSignIn, appendCapped,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.PathBrainRecord = api;

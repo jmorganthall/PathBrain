@@ -70,7 +70,7 @@ profile timeline.
    `--disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows`.
    Without those, the browser marks a covered window, and every window once the screen is
    locked or the display is off, as hidden, and a hidden page never paints. The extension
-   drops any lab load that was hidden at any point, or that was drawn less often than every
+   flags any lab load that was hidden at any point, or that was drawn less often than every
    50 ms: with the display off, Windows can leave the browser drawing on a slower timer.
 3. First time only: on the Extensions page (`edge://extensions`), turn on Developer mode, choose Load
    unpacked and pick the folder. A script can't be relied on for this step. In the
