@@ -76,3 +76,24 @@ def test_a_changed_page_setting_reaches_the_pc(client):
     client.put("/api/config", json={"lab": {"enabled": True, "pages": {"settle_ms": 4000}}})
     sent = _ask(client)["settings"]
     assert (sent["settle_ms"], sent["idle_seconds"]) == (4000, 300)
+
+
+def test_a_pc_in_its_lock_test_shows_as_busy_and_gets_no_turn(client):
+    """It makes no check-ins meanwhile, for longer than a connected PC may be silent."""
+    client.put("/api/config", json={"lab": {"enabled": True}})
+    _ask(client, can_lock_test=True, idle="locked")
+    _press(client)
+    assert desktop.ready()
+    _ask(client, can_lock_test=True, idle="locked")
+    assert not desktop.ready()
+
+    def state():
+        later = datetime.now(timezone.utc) + timedelta(seconds=desktop.PRESENT_S + 60)
+        return [s for _seen, s, _round, _skew in desktop.connected(later)]
+
+    assert state() == ["measuring"]
+    said = {"device": "PC", "at": datetime.now(timezone.utc).isoformat(), "lines": ["x"], "done": False}
+    client.post("/api/lab/lock-test", headers=AUTH, json=said)
+    assert state() == ["measuring"]
+    client.post("/api/lab/lock-test", headers=AUTH, json={**said, "done": True})
+    assert state() == ["gone"]

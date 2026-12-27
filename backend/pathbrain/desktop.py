@@ -38,6 +38,9 @@ log = get_logger("desktop")
 PRESENT_S = 90.0
 #: How long a turn waits for the desktop to start: two of its asks, plus slack.
 START_S = 75.0
+#: The longest a PC in its lock test says nothing: it waits for the lock, then for the display to
+#: turn off (`domain.lab.PageSettings`).
+LOCK_TEST_S = 300.0
 #: How long a started round may take before the run goes on without it.
 ROUND_S = 300.0
 #: Free to measure: nobody is using it, or its owner pressed Run now and is stepping away.
@@ -59,6 +62,8 @@ _turn: LabTurn | None = None
 _scores: dict[str | None, float] = {}
 #: How each PC is connected (`pc_links`); one nobody has set is absent.
 _links: dict[str | None, PcLink] = {}
+#: When each PC running Test while locked last said so (monotonic).
+_lock_tests: dict[str | None, float] = {}
 #: The round that still needs its other half from the same PC, or None.
 _half: LabRound | None = None
 _live: LiveRound | None = None
@@ -75,6 +80,7 @@ def reset() -> None:
         _rounds.clear()
         _scores.clear()
         _links.clear()
+        _lock_tests.clear()
 
 
 def forget(device: str) -> None:
@@ -124,6 +130,18 @@ def set_links(links: Mapping[str | None, PcLink]) -> None:
 def _link(device: str | None) -> PcLink | None:
     """How this PC is connected. None: nobody has set it."""
     return _links[device] if device in _links else None
+
+
+def lock_testing(device: str | None, going_on: bool) -> None:
+    """This PC is running Test while locked, or has finished. It makes no check-ins meanwhile."""
+    with _lock:
+        _lock_tests.pop(device, None)
+        if going_on:
+            _lock_tests[device] = time.monotonic()
+
+
+def _in_lock_test(device: str | None) -> bool:
+    return device in _lock_tests and time.monotonic() - _lock_tests[device] <= LOCK_TEST_S
 
 
 def turn_run_id() -> int | None:
@@ -207,7 +225,7 @@ def _pick(chosen: str | None, now: datetime) -> LabCheckIn | None:
     or, with none chosen: the one that owes the second half of a pair, else the best score,
     with a PC on Wi-Fi only when nothing else is free.
     Among PCs about as good, or with no scores at all, the one that measured last goes on."""
-    free = [c for c in _checkins.values() if _present(c, now) and c.idle in FREE]
+    free = [c for c in _checkins.values() if _present(c, now) and c.idle in FREE and not _in_lock_test(c.device)]
     asked = [c for c in free if c.idle == "run_now"]
     able = asked or [c for c in free if chosen is None or c.device == chosen]
 
@@ -286,6 +304,8 @@ def give_turn(run_id: int, cfg: LabConfig, *, forced: LabCheckIn | None = None,
 def _pc_state(seen: LabCheckIn, now: datetime) -> PcState:
     if _turn is not None and _turn.device == seen.device and _turn.started and not _turn.done:
         return "measuring"  # a round makes no check-ins, so this comes before presence
+    if _in_lock_test(seen.device):
+        return "measuring"
     if not _present(seen, now):
         return "gone"
     return "ready" if seen.idle in FREE else "in_use"

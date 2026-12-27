@@ -1,6 +1,6 @@
 """Test while locked: can a PC's browser still time pages with Windows locked?
 
-A check of the browser, not a measurement. The extension loads its first few sites three ways while the
+A check of the browser, not a measurement. The extension loads the test sites two ways while the
 computer is locked (`extension/background.js`, ``lockTest``) and sends back what it saw in words.
 Nothing here is stored with page loads or used in any result, so it lives in memory: a restart
 forgets it, and the extension's Settings page still shows its own copy."""
@@ -55,13 +55,17 @@ def take(device: str | None) -> bool:
     """Should this PC start the test now? True once for each ask."""
     with _lock:
         at = _asked.pop(device) if device in _asked else None
-    return at is not None and datetime.now(timezone.utc) - at < ASK_LASTS
+    starts = at is not None and datetime.now(timezone.utc) - at < ASK_LASTS
+    if starts:
+        desktop.lock_testing(device, True)
+    return starts
 
 
 def report(test: LockTest) -> None:
     """What the PC has found so far, or at the end (``done``)."""
     with _lock:
         _latest[test.device] = test
+    desktop.lock_testing(test.device, not test.done)
     if test.done:
         log.info("Lock test on %s: %s", test.device or "the unnamed PC", " | ".join(test.lines))
 
