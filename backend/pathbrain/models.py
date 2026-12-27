@@ -53,6 +53,10 @@ class RunStatus(str, enum.Enum):
     #: A finished round of all-day testing (`allday`): measured on a PC alone, with no loads on the
     #: NAS and no score. The lab judges it; everything that reads COMPLETE runs leaves it out.
     PC_ONLY = "pc_only"
+    #: A finished turn of the first look (`first_look`): one quick test on a PC, to see where to
+    #: look next. Its page loads count for the profile (`lab.FINISHED`). Its own status, so the
+    #: head-to-heads the crown is decided from (`lab.JUDGED`) can never see it.
+    FIRST_LOOK = "first_look"
 
 
 class Run(Base):
@@ -1425,6 +1429,45 @@ class AlldayPair(Base):
     measured: Mapped[bool] = mapped_column(Boolean, default=False)  # both halves were measured
     # None means it ended as planned.
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class FirstLookPass(Base):
+    """One press of "first look" (`first_look`): a shuffled list of profiles, one PC test each.
+    While ``finished_at`` is empty it carries on whenever its PC is free."""
+
+    __tablename__ = "first_look_passes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    # None means it still has tests to do.
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The PC all of it is measured on. None means no PC has started on it.
+    device: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # The person agreed to switch settings never timed on this line (`known_good.quiet_fields`).
+    untimed: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Booked for the night instead of the race: when it may start and when it ends. Until then the
+    # list is shuffled and run again. None means it runs once, as soon as a PC is free.
+    starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Why it ended early. None means it did not.
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class FirstLookTurn(Base):
+    """One profile's test in a pass. ``place`` is its place in the chain; a profile measured again
+    to carry on a broken chain has a second row at the same place."""
+
+    __tablename__ = "first_look_turns"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    pass_id: Mapped[int] = mapped_column(ForeignKey("first_look_passes.id"), index=True)
+    place: Mapped[int] = mapped_column(Integer)
+    fingerprint: Mapped[str] = mapped_column(String(40))
+    tries: Mapped[int] = mapped_column(Integer, default=0)
+    # The run that measured it. None means it has not been measured.
+    run_id: Mapped[int | None] = mapped_column(ForeignKey("runs.id"), nullable=True, index=True)
+    # Why it was passed over. None means it was not.
+    skipped: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class PcKey(Base):

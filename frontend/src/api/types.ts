@@ -5194,6 +5194,42 @@ export interface AlldayDetail {
   choices: AlldayProfile[];
 }
 
+/** GET /first-look/plan: what a press would test. */
+export interface FirstLookPlan {
+  choices: { profile: AlldayProfile; why: string; can: "any_time" | "untimed" | "never" }[];
+  already: number;
+  settings: string[]; // the settings behind "untimed"
+  turn_seconds: number;
+  night_from: string | null; // null: no race is scheduled
+  night_to: string | null;
+}
+
+export interface FirstLookNeighbor {
+  profile: AlldayProfile;
+  first_paint_ms: number | null; // above 0: the row's profile was faster
+  largest_paint_ms: number | null;
+}
+
+export interface FirstLookRow {
+  profile: AlldayProfile;
+  tests: number;
+  first_paint_ms: number | null;
+  largest_paint_ms: number | null;
+  ahead_pct: number | null; // null: no neighbor yet
+  neighbors: FirstLookNeighbor[];
+}
+
+/** GET /first-look: one PC test each for the top profiles, each against the next, with no crown. */
+export interface FirstLookView {
+  state: "none" | "booked" | "waiting" | "testing" | "restoring" | "done" | "stopped";
+  says: string;
+  done: number;
+  total: number;
+  rows: FirstLookRow[]; // furthest ahead of its neighbors first
+  skipped: string[];
+  seconds_left: number | null;
+}
+
 export interface TestDevice {
   kind: "server" | "pc";
   name: string | null;

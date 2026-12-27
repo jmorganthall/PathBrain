@@ -621,10 +621,12 @@ def _pc_line_up(session, field: dict, defender_fp: str, baseline: list[dict] | N
     profiles = {p["fingerprint"]: p for p in field["profiles"]
                 if p["fingerprint"] == defender_fp or is_sqm_off_profile(p["fingerprint"], p["settings"])
                 or _reachable(p["settings"], baseline)}
+    from . import first_look  # it imports this module
+
     line = pc_order.line_up(
         session, found, defender_fp, profiles, ratings,
         {n.fingerprint: n.reason for n in _open_nominations()},
-        live=fingerprint(baseline) if baseline else None)
+        live=fingerprint(baseline) if baseline else None, looked=first_look.leaders(session))
     blocked = undecidable_bouts(field, defender_fp, [c.fingerprint for c in line])
     line = [c for c in line if c.fingerprint not in blocked]
     from . import allday, known_good  # they import this module

@@ -16,7 +16,7 @@ the connection alone (`quiet_fields`).
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -41,9 +41,8 @@ OUTAGE_MS = 1000.0
 EXCUSED = 1
 
 
-def quiet_fields(session: Session) -> frozenset[str]:
-    """The settings that can be switched while people use the network: their recent writes, as
-    timed by `link_watch`, didn't interrupt it. ``flows`` is never written at all."""
+def _timed_writes(session: Session) -> Mapping[str, list[bool]]:
+    """Per setting, whether each of its newest timed writes interrupted the connection."""
     seen: dict[str, list[bool]] = defaultdict(list)
     for fields, outcome, gap_ms in session.execute(
             select(FirewallWrite.field, FirewallWrite.outcome, FirewallWrite.gap_ms)
@@ -53,8 +52,21 @@ def quiet_fields(session: Session) -> frozenset[str]:
         for name in fields.split(","):
             if len(seen[name]) < LOOK_BACK:
                 seen[name].append(outcome == "failed" or gap_ms >= OUTAGE_MS)
+    return seen
+
+
+def quiet_fields(session: Session) -> frozenset[str]:
+    """The settings that can be switched while people use the network: their recent writes, as
+    timed by `link_watch`, didn't interrupt it. ``flows`` is never written at all."""
+    seen = _timed_writes(session)
     return frozenset(f for f in WRITABLE_FIELDS if sum(seen[f]) <= EXCUSED
                      and (f in MEASURED_QUIET or len(seen[f]) >= PROOF_WRITES))
+
+
+def loud_fields(session: Session) -> frozenset[str]:
+    """The settings whose recent writes did interrupt the connection, more than once."""
+    seen = _timed_writes(session)
+    return frozenset(f for f in WRITABLE_FIELDS if sum(seen[f]) > EXCUSED)
 
 
 def switched(here: list[dict], there: list[dict]) -> set[str]:
