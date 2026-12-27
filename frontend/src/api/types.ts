@@ -5403,3 +5403,12 @@ export interface ResultsTable {
   unread_tests: number;
   running: ResultsRunning | null;
 }
+
+/** GET/PUT /testing-time — how testing time on a PC is shared out. Shares are parts of the time. */
+export interface TestingTime {
+  rest_hours: number; // the same two profiles meet at most once in this many hours
+  top: number; // profiles in the top group
+  challengers: number; // profiles after them
+  day: { top: number; challengers: number };
+  night: { top: number; challengers: number; untested: number };
+}

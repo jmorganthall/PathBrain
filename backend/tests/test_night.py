@@ -13,10 +13,11 @@ from pathbrain import duel, first_look, lab, lab_pairs, matchmaking, night, sche
 from pathbrain.config_store import save_config
 from pathbrain.database import session_scope
 from pathbrain.domain.lab import LabRecord
+from pathbrain.domain.matchmaking import TestingTime
 from pathbrain.models import LabPair, LabSample, Run, RunStatus
 from pathbrain.settings_profile import SQM_OFF_FINGERPRINT
 
-from tests.test_allday import _until, rig  # noqa: F401 — the fixture
+from tests.test_allday import MET_LATELY, _until, rig  # noqa: F401 — the fixture
 from tests.test_first_look import _is_home, _owed, looks  # noqa: F401 — the fixture
 
 
@@ -32,8 +33,12 @@ def tonight(looks, monkeypatch):  # noqa: F811
     """The night's hours are on, and the PC's pairs decide."""
     monkeypatch.setattr(first_look, "_field", lambda session: {fp: {"settings": None} for fp in looks.fps})
     night.reset()
+    matchmaking.reset()
+    monkeypatch.setattr(matchmaking, "met_lately", MET_LATELY)  # `rig` lets the same two play on and on
     with session_scope() as s:
+        s.query(LabPair).delete()
         s.query(LabSample).delete()
+        save_config(s, {"testing_time": TestingTime().model_dump()})
         save_config(s, {"lab": {"decides_crown": True}, "night": {"stopped_until": None}})
     _hours(timedelta(hours=-1))
     looks.stop_after = lambda n: setattr(looks, "on_leg", lambda i: "measured" if i < n else _stop_now())
@@ -50,15 +55,31 @@ def _stop_now() -> str:
 
 
 def _tick() -> bool:
+    """One turn. When it only finds that the other kind of test is due, that one's turn too."""
+    was = night._light
     test_queue._not_before = 0.0
     if not test_queue.step():
         return False
     _until(lambda: not test_queue.active(), 30)
-    return True
+    with session_scope() as s:
+        over = night._stopped(s, datetime.now(timezone.utc))
+    return True if night._light is was or over or test_queue.seconds_to_wait() > 0 else _tick()
 
 
-def _next(s, able):
-    return matchmaking.next_match(s, lambda fp: fp in able)[0]
+def _start() -> None:
+    """Begin a turn of light tests, and don't wait for it."""
+    night._light = True
+    test_queue._not_before = 0.0
+    assert test_queue.step()
+
+
+def _share(s, **shares) -> None:
+    save_config(s, {"testing_time": {"night": {"top": 0, "challengers": 0, "untested": 0, **shares}}})
+
+
+def _next(s, able, when="day", **kw):
+    turn = matchmaking.next_turn(s, lambda fp: fp in able, when, **kw)
+    return turn and (turn.group, turn.match)
 
 
 def _raced(a: str, b: str, gap_ms: int, pairs: int, start: int = 600, light: bool = False) -> None:
@@ -80,33 +101,27 @@ def _raced(a: str, b: str, gap_ms: int, pairs: int, start: int = 600, light: boo
             assert lab_pairs.record(s, *ran, "first_look" if light else "night")
 
 
-def test_every_profile_gets_one_light_test_before_any_gets_a_second(client, tonight):
+def test_with_nothing_compared_yet_everyone_gets_one_light_test_first(client, tonight):
+    tonight.stop_after(5)
     assert _tick()
     order = [fp for fp, _q in tonight.legs]
     assert sorted(order) == sorted([tonight.home, *tonight.fps, SQM_OFF_FINGERPRINT])
     assert _is_home(tonight) and _owed() == 0
     with session_scope() as s:
-        assert not lab.crown_matchups(s).matchups, "a light test never picks a winner"
+        assert not lab.crown_matchups(s).matchups, "a light test is no head-to-head"
         assert s.query(Run).filter(Run.status == RunStatus.FIRST_LOOK).count() == 5
-        assert [p.pairs for p in matchmaking.standings(s)] and {p.fingerprint for p in matchmaking.standings(s)} == set(order)
+        assert {p.fingerprint for p in matchmaking.standings(s)} == set(order)
     got = client.get("/api/night").json()
-    assert (got["tested"], got["untried"]) == (5, 0) and got["playing"] == []
+    assert (got["tested"], got["untried"]) == (5, 0)
 
 
-def test_then_the_fastest_meet_back_to_back_and_everyone_gets_a_turn(client, tonight):
-    assert _tick() and _tick()  # the light tests; then there are none left
-    tonight.legs.clear()
-    tonight.stop_after(24)
+def test_then_every_two_meet_once_and_the_night_waits_for_them_to_rest(client, tonight):
     assert _tick()
-    sets = [tuple(fp for fp, _q in tonight.legs[i:i + 4]) for i in range(0, 24, 4)]
+    legs = [fp for fp, _q in tonight.legs][5:]
+    sets = [tuple(legs[i:i + 4]) for i in range(0, len(legs), 4)]
     assert all(a == d and b == c and a != b for a, b, c, d in sets)
-    assert max(Counter(frozenset(x) for x in sets).values()) <= 2, "no matchup is worked on while others wait"
-    assert _is_home(tonight) and _owed() == 0
-    with session_scope() as s:
-        met = {frozenset((h.a, h.b)): h.pairs for h in lab.crown_matchups(s).matchups}
-    # Two sets on end can also leave their neighboring tests as a fair pair, so there may be more.
-    assert sum(met.values()) >= 12 and len(met) >= 6
-    assert client.get("/api/night").json()["state"] == "stopped" and not _tick()
+    assert len(sets) == len({frozenset(x) for x in sets}) == 10, "five profiles, each two once"
+    assert _is_home(tonight) and _owed() == 0 and test_queue.seconds_to_wait() > 200
 
 
 @pytest.mark.parametrize("light", [False, True])
@@ -121,9 +136,7 @@ def test_the_nights_pairs_can_decide_the_winner_and_its_light_tests_cannot(tonig
 def test_what_the_night_measures_is_written_down_as_its_own(tonight):
     with session_scope() as s:
         last = s.scalar(select(func.max(Run.id))) or 0
-    assert _tick() and _tick()
-    tonight.legs.clear()
-    tonight.stop_after(4)
+    tonight.stop_after(9)
     assert _tick()
     with session_scope() as s:
         whys = Counter(s.scalars(select(LabPair.why).where(LabPair.first_run_id > last)))
@@ -132,64 +145,88 @@ def test_what_the_night_measures_is_written_down_as_its_own(tonight):
 
 def test_a_profile_whose_loads_do_not_count_is_tried_again_but_not_forever(tonight, monkeypatch):
     monkeypatch.setattr(night.lab_pairs, "record", lambda *a: False)
-    for _ in range(first_look.TRIES):
-        assert _tick() and night._light
-    assert set(Counter(fp for fp, _q in tonight.legs).values()) == {first_look.TRIES}
-    assert _tick() and not night._light
+    assert _tick()
+    tried = Counter(fp for fp, _q in tonight.legs)
+    assert set(tried.values()) == {first_look.TRIES} and set(tried) == {tonight.home, *tonight.fps, SQM_OFF_FINGERPRINT}
 
 
-def test_once_the_pc_has_enough_to_pick_from_it_goes_straight_to_duels(client, tonight):
+def test_the_top_play_the_closest_rivals_first_and_nobody_twice_in_eight_hours(tonight):
     a, b, c = tonight.fps
-    _raced(a, b, 10, 1, 900, light=True)
-    _raced(b, tonight.home, 10, 1, 800, light=True)
-    _raced(tonight.home, "gone", 10, 1, 700, light=True)  # this firewall can't be put on it, so it doesn't count
-    _raced(tonight.home, SQM_OFF_FINGERPRINT, 10, 1, 600, light=True)
-    tonight.stop_after(4)
-    assert _tick() and _tick()  # the first turn only finds that no light tests are needed
-    assert len(tonight.legs) == 4 and c not in {fp for fp, _q in tonight.legs}, "the untried one waits for a first look"
+    _raced(a, b, 60, 1, 900, light=True)
+    _raced(b, c, 60, 1, 860, light=True)
+    seen = []
     with session_scope() as s:
-        assert s.query(LabPair).filter(LabPair.why == "night").count() == 2
-    got = client.get("/api/night").json()
-    assert (got["tested"], got["untried"]) == (0, 0) and len(got["playing"]) == 4
-    assert _is_home(tonight) and _owed() == 0
+        for _ in range(3):
+            group, match = _next(s, [a, b, c])
+            seen.append((group, set(match)))
+            matchmaking.begin(match)
+        assert seen == [("top", {a, b}), ("top", {b, c}), ("top", {a, c})]
+        assert _next(s, [a, b, c]) is None
+    matchmaking.reset()
+    _raced(a, b, 60, 1, 7 * 60)
+    with session_scope() as s:
+        assert set(_next(s, [a, b, c])[1]) == {b, c}, "a and b met seven hours ago"
+        save_config(s, {"testing_time": {"rest_hours": 6}})
+        assert set(_next(s, [a, b, c])[1]) == {a, b}
 
 
-def test_the_live_profile_has_no_special_place(tonight):
+def test_the_winner_is_first_in_line_whatever_the_allowance_for_few_pairs_says(tonight, monkeypatch):
     a, b, c = tonight.fps
-    _raced(a, tonight.home, 100, 9)
-    _raced(a, b, 5, 1, 300)
-    _raced(b, c, 5, 1, 200)
+    _raced(a, b, 60, 1, 900, light=True)
+    _raced(b, c, 60, 1, 860, light=True)
+    monkeypatch.setattr(matchmaking.verdict, "crown_fingerprint", lambda session: c)
     with session_scope() as s:
-        assert tonight.home not in _next(s, [tonight.home, a, b, c])
+        assert _next(s, [a, b, c]) == ("top", (c, a))
 
 
-def test_a_settled_field_lets_the_next_one_in(tonight, monkeypatch):
-    monkeypatch.setattr(matchmaking, "FIELD", 2)
+def test_challengers_each_race_one_of_the_top_and_take_turns(tonight):
     a, b, c = tonight.fps
-    _raced(a, b, 100, 9)
-    _raced(b, c, 100, 2, 200)
+    home, off = tonight.home, SQM_OFF_FINGERPRINT
+    for i, two in enumerate(pairwise((a, b, c, home, off))):
+        _raced(*two, 60, 1, 1500 - 40 * i, light=True)
+    everyone = [a, b, c, home, off]
     with session_scope() as s:
-        assert set(_next(s, [a, b, c])) == {a, c}
+        save_config(s, {"testing_time": {"top": 2, "challengers": 2, "day": {"top": 0, "challengers": 100}}})
+        met = []
+        while (turn := _next(s, everyone)) is not None:
+            assert turn[0] == "challengers"
+            met.append(turn[1])
+            matchmaking.begin(turn[1])
+    assert met[:4] == [(a, c), (b, home), (b, c), (a, home)] and {x for x, _ in met} == {a, b}
+    assert {frozenset(m) for m in met[4:]} == {frozenset((a, off)), frozenset((b, off))}, "then those after them"
 
 
-def test_one_that_wins_meets_the_current_winner_next(tonight, monkeypatch):
-    """Only a profile that beat the winner replaces it, so that match has to be played."""
-    monkeypatch.setattr(matchmaking, "FIELD", 2)
-    a, b, slow = tonight.fps
-    able = [tonight.home, a, b, slow]
-    _raced(a, b, 100, 9)
-    _raced(a, tonight.home, 1, 1, 200)
-    _raced(b, slow, 100, 1, 100)
-    with session_scope() as s:
-        assert set(_next(s, able)) == {a, tonight.home}
-        monkeypatch.setattr(matchmaking.verdict, "crown_fingerprint", lambda session: slow)
-        assert _next(s, able) == (a, slow)
-    _raced(a, slow, 100, 9, 2000)
-    with session_scope() as s:
-        assert set(_next(s, able)) == {a, tonight.home}, "settled, so on with the rest"
+def test_the_time_is_shared_not_the_turns_and_a_group_with_nothing_left_gives_its_share_away(tonight):
+    shares = TestingTime().night
+    minutes, turn = Counter(), {"top": 5, "challengers": 5, "untested": 1}
+    for _ in range(400):
+        group = matchmaking._whose_turn("night", shares, turn)
+        matchmaking.spend("night", group, turn[group])
+        minutes[group] += turn[group]
+    total = sum(minutes.values())
+    assert {g: round(100 * n / total) for g, n in minutes.items()} == {"top": 30, "challengers": 30, "untested": 40}
+    for _ in range(100):  # no untested ones left: their share is the others'
+        group = matchmaking._whose_turn("night", shares, ["top", "challengers"])
+        assert group != "untested"
+        matchmaking.spend("night", group, 5)
+    after = [g for _ in range(20) if matchmaking.spend("night", g := matchmaking._whose_turn("night", shares, turn), turn[g]) is None]
+    assert {"top", "challengers"} & set(after), "and they don't get it back later"
+    assert matchmaking._whose_turn("day", TestingTime().day, ["untested"]) is None, "never by day"
+
+
+def test_the_shares_can_be_changed_and_a_wrong_one_is_refused(client, tonight):
+    got = client.get("/api/testing-time").json()
+    assert got["day"] == {"top": 40, "challengers": 60} and got["night"] == {"top": 30, "challengers": 30, "untested": 40}
+    assert (got["rest_hours"], got["top"], got["challengers"]) == (8, 12, 20)
+    new = {**got, "rest_hours": 4, "day": {"top": 80, "challengers": 20}}
+    assert client.put("/api/testing-time", json=new).json() == new == client.get("/api/testing-time").json()
+    assert client.put("/api/testing-time", json={**got, "day": {"top": 0, "challengers": 0}}).status_code == 422
+    assert client.put("/api/testing-time", json={**got, "rest_hours": 0}).status_code == 422
 
 
 def test_a_restart_goes_on_with_what_is_left(tonight):
+    with session_scope() as s:
+        _share(s, untested=100)
     tonight.on_leg = lambda n: "measured" if n < 3 else "timed_out"
     assert _tick()
     first = [fp for fp, _q in tonight.legs[:2]]
@@ -221,8 +258,7 @@ def test_the_old_race_is_one_switch_away(client, tonight, monkeypatch):
     monkeypatch.setattr(scheduler, "_schedule_due", lambda *a: True)
     monkeypatch.setitem(scheduler._state, "duel_last_date", None)
     tonight.on_leg = lambda n: "wait" if n == 2 else "measured"
-    test_queue._not_before = 0.0
-    assert test_queue.step()
+    _start()
     _until(lambda: len(tonight.legs) == 2)
     try:
         client.put("/api/night", json={"light_first": False})
@@ -255,8 +291,7 @@ def test_a_booked_first_look_has_the_night(client, tonight):
 
 def test_stop_in_the_middle_puts_the_settings_back(client, tonight):
     tonight.on_leg = lambda n: "wait" if n == 3 else "measured"
-    test_queue._not_before = 0.0
-    assert test_queue.step()
+    _start()
     _until(lambda: len(tonight.legs) == 3)
     assert client.get("/api/night").json()["state"] == "testing"
     assert client.post("/api/night/stop").json()["state"] in ("restoring", "stopped")
@@ -287,6 +322,7 @@ def test_a_pc_that_leaves_pauses_the_night(tonight):
 
 
 def test_no_two_neighbors_are_the_same_profile(tonight):
+    tonight.stop_after(5)
     assert _tick()
     order = [fp for fp, _q in tonight.legs]
     assert all(a != b for a, b in pairwise(order)) and max(Counter(order).values()) == 1

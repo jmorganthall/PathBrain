@@ -51,7 +51,7 @@ export default function NightCard({ onError }: { onError: (message: string) => v
         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
           {fmtDateTime(view.starts_at)} to {fmtDateTime(view.ends_at)}.{" "}
           {view.state === "race" && "The old race: one challenger after another against a defender."}
-          {view.state === "booked" && "The profiles that look best on your PC play each other until morning. Untried ones wait for a first look."}
+          {view.state === "booked" && "Your best profiles, their challengers and untried profiles share the night."}
         </Typography>
         <FormControlLabel sx={{ mt: 0.5 }} label="Test the best on your PC"
           control={<Switch checked={view.light_first} disabled={saving} onChange={(e) => { const on = e.target.checked; void send(() => api.setNight(on)); }} />} />
@@ -66,7 +66,7 @@ export default function NightCard({ onError }: { onError: (message: string) => v
         )}
         {view.playing.length > 0 && (
           <Typography variant="body2" sx={{ mt: 1 }}>
-            Best so far, now playing each other: {view.playing.map((p) => p.name).join(", ")}. A first impression, not a result.
+            This matchup: {view.playing.map((p) => p.name).join(" against ")}.
           </Typography>
         )}
         {(view.state === "waiting" || view.state === "testing") && (
