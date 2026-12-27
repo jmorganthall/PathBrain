@@ -25,18 +25,17 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 | Pairs before a trailing profile steps aside | 6 | `pc_order.BEHIND_PAIRS` | It goes to the back of the line, never out of it |
 | Share of those pairs it must lose, on both paints | 0.8 | `pc_order.BEHIND_SHARE` | As above |
 | Pairs after which a match is too close for now | 24 | `pc_order.CLOSE_PAIRS` | Testing moves on to another match |
-| PC pairs that make a profile known good | 6 | `known_good.TRIED_PAIRS` | Known good profiles may be tested by day |
-| Old favorites that count as known good at the start | 10 | `known_good.OLD_BEST` | The best of the old night race |
-| Rivals in all-day testing when nobody picks any | 3 | `allday.RIVALS` | |
+| PC pairs that make a profile known good | 6 | `known_good.TRIED_PAIRS` | Only when the old race has the night: it hands these over to the day |
+| Old favorites that count as known good at the start | 10 | `known_good.OLD_BEST` | As above. The best of the old night race |
 | Profiles in a first look unless you type another number | 20 | `domain.first_look.FirstLookAsk().top` | |
-| Days a first look counts for ordering | 30 | `first_look.DAYS` | |
+| Days a test counts for ordering | 30 | `matchmaking.DAYS` | The first look, the night and all-day testing |
 | Failed tries before a first look skips a profile | 3 | `first_look.TRIES` | Also the most light tests one profile gets in a night |
 | Same-profile pairs that open a NAS trial | 20 | `nas_trial.SAME_PAIRS` | How much the NAS and the PC each vary on their own |
 | Pairs per settled matchup in a NAS trial | 20 | `nas_trial.MATCH_PAIRS` | Then the next matchup starts |
 | Days a NAS trial's pairs count | 30 | `nas_trial.DAYS` | |
 | Failed tries before a NAS trial leaves a matchup for the night | 3 | `nas_trial.TRIES` | |
-| Fastest profiles that play each other at a time, at night | 4 | `night.FIELD` | More means more matchups before any is settled |
-| Percent one pair can be off | 3 | `night.UNSURE_PCT` | A guess. A profile with few pairs is placed this much better, so one unlucky test doesn't bury it |
+| Fastest profiles that play each other at a time, day and night | 4 | `matchmaking.FIELD` | More means more matchups before any is settled |
+| Percent one pair can be off | 3 | `matchmaking.UNSURE_PCT` | A guess. A profile with few pairs is placed this much better, so one unlucky test doesn't bury it |
 | Firewall errors in a row that end a night | 3 | `night.ERRORS` | |
 | Nights between SQM off races | 3 | `config_store.DEFAULT_CONFIG.duel.sqm_off_every_nights` | |
 

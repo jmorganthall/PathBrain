@@ -33,12 +33,12 @@ function TurnOn({ view, onClose, onConfirm }: { view: AlldayView; onClose: () =>
       <DialogContent>
         <Typography variant="body2">This changes your live firewall settings while people are using the network.</Typography>
         <Box component="ul" sx={{ pl: 2.5, my: 1.5, typography: "body2", "& li": { mb: 0.5 } }}>
-          <li>While a PC is free, it tests your live profile against another good one, over and over, back to back.</li>
-          <li>Everyone on your network is on the other profile for about half of that time, a few minutes at a stretch. Your own settings go back each time.</li>
+          <li>While a PC is free, it tests the profiles that look best on your PC against each other, back to back.</li>
+          <li>Everyone on your network is on one of those profiles during a test, about five minutes at a stretch. Your own settings go back each time.</li>
           <li>It stops when someone uses the PC, unless you allowed that in its testing hours.</li>
           <li>It runs at any hour a PC is free: in its testing hours if you set some, otherwise whenever it&apos;s idle.</li>
-          <li>The night still starts with profiles the PC hasn&apos;t tried yet.</li>
-          <li>{view.profiles.length ? `It switches to ${list(view.profiles.map((p) => p.name))}, in turn.` : "PathBrain picks the profiles."} SQM off is never used.</li>
+          <li>Profiles the PC hasn&apos;t tried yet wait for a first look.</li>
+          <li>{view.profiles.length ? `It uses ${list(view.profiles.map((p) => p.name))} first.` : "PathBrain picks the profiles."} SQM off is never used.</li>
           <li>Pause and the switch both stop it right away and put your settings back.</li>
         </Box>
       </DialogContent>
@@ -67,7 +67,18 @@ function Details({ view, onClose, onSave }: { view: AlldayView; onClose: () => v
         {!detail && !error && <Loading />}
         {detail && (
           <>
-            <Typography component="h3" variant="body2" sx={{ fontWeight: 700 }}>
+            {detail.duels.length > 0 && <Typography component="h3" variant="body2" sx={{ fontWeight: 700 }}>Playing each other now</Typography>}
+            {detail.duels.map((d) => (
+              <Box key={`${d.a.fingerprint}${d.b.fingerprint}${d.in_use}`} sx={{ py: 1, borderBottom: 1, borderColor: "divider" }}>
+                <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                  {d.a.name} against {d.b.name}: {d.winner === null ? "not settled" : `${d[d.winner].name} is clearly better`}
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                  {d.pairs} pair{d.pairs === 1 ? "" : "s"}{d.in_use ? " while the PC may have been in use, so not used to pick the winner" : ""}. {d.a.name}: {d.says || "no difference measured"}.
+                </Typography>
+              </Box>
+            ))}
+            <Typography component="h3" variant="body2" sx={{ fontWeight: 700, mt: detail.duels.length > 0 ? 3 : 0 }}>
               {detail.live ? `${detail.live.name} (live) against each profile` : "The firewall didn't answer, so there is nothing to compare with"}
             </Typography>
             {detail.live && detail.results.length === 0 && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>No back-to-back pairs on a PC yet.</Typography>}
@@ -85,7 +96,7 @@ function Details({ view, onClose, onSave }: { view: AlldayView; onClose: () => v
             <FormControlLabel control={<Switch checked={auto} onChange={(e) => setAuto(e.target.checked)} />} label="Let PathBrain pick" />
             {auto && (
               <Typography variant="body2" color="text.secondary">
-                It takes 3 at a time from the known good ones: the 10 best of the old race, plus any the PC has tried in 6 pairs without falling behind. One that loses drops out.
+                The four that look best on your PC play each other, the two with the fewest pairs first. One that falls behind drops out and the next takes its place. If you pick profiles instead, your live profile plays each of them.
               </Typography>
             )}
             <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
@@ -97,7 +108,7 @@ function Details({ view, onClose, onSave }: { view: AlldayView; onClose: () => v
                   <FormControlLabel key={c.fingerprint} sx={{ display: "flex" }} label={c.name}
                     control={<Checkbox checked={picked.includes(c.fingerprint)} disabled={!picked.includes(c.fingerprint) && picked.length >= MOST} onChange={() => toggle(c.fingerprint)} />} />
                 ))}
-                {detail.choices.length === 0 && <Typography variant="body2" color="text.secondary">There is no other good profile this firewall can take.</Typography>}
+                {detail.choices.length === 0 && <Typography variant="body2" color="text.secondary">Your PC hasn&apos;t measured another profile that can be used by day.</Typography>}
               </Box>
             )}
           </>
@@ -155,8 +166,13 @@ export default function AlldayCard({ onError }: { onError: (message: string) => 
         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
           {view.enabled
             ? `${view.pairs_today} pair${view.pairs_today === 1 ? "" : "s"} in the last 24 hours.`
-            : "Compares your live profile with other known good ones at any hour a PC is free. Untried ones wait for the night."}
+            : "Compares the profiles that look best on your PC with each other, at any hour a PC is free. Untried ones wait for a first look."}
         </Typography>
+        {view.enabled && view.profiles.length > 0 && (
+          <Typography variant="body2" sx={{ mt: 1 }}>
+            {view.automatic ? "Best so far, now playing each other" : "Your live profile against"}: {view.profiles.map((p) => p.name).join(", ")}.{view.automatic && " Not a result yet."}
+          </Typography>
+        )}
         <Stack direction="row" spacing={1} sx={{ mt: 1.5 }}>
           {view.enabled && view.state !== "paused" && <Button variant="outlined" disabled={saving} onClick={() => void send(api.pauseAllday)}>Pause for today</Button>}
           {view.state === "paused" && <Button variant="outlined" disabled={saving} onClick={() => void send(api.resumeAllday)}>Resume</Button>}

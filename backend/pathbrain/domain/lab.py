@@ -609,6 +609,7 @@ class LabDecision(BaseModel):
     outcome: Literal["won", "tie", "hold"]
     fingerprint: Optional[str] = None  # None means nobody has a crown to hold
     tied_with: list[str] = Field(default_factory=list)
+    beat: list[str] = Field(default_factory=list)  # empty: ``fingerprint`` has won no match, so it is no winner
     detail: str
 
 

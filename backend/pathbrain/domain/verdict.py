@@ -29,6 +29,8 @@ class Verdict:
       ``replaced``).
     * ``evidence`` — the other judges' crowns, when read (`EVIDENCE_KEYS`,
       `verdict.with_evidence`); empty otherwise.
+    * ``proven`` — ``False`` when the PC decides and this profile has won no match: it only sits
+      there. Auto-apply then leaves the settings in use alone.
     """
 
     fingerprint: str | None
@@ -38,6 +40,7 @@ class Verdict:
     duel_champion: Mapping[str, Any] | None = None
     speed_budget: Mapping[str, Any] = field(default_factory=dict)
     evidence: Mapping[str, Any] = field(default_factory=dict)
+    proven: bool = True
 
     @classmethod
     def from_resolution(cls, resolved: Mapping[str, Any]) -> "Verdict":
@@ -55,8 +58,10 @@ class Verdict:
 
     def fallen_back(self, fingerprint: str | None, source: str, detail: str) -> "Verdict":
         """This verdict, overruled to another profile with the reason (Auto-apply's
-        "the crown has no stored settings" case). Keeps the policy and the evidence."""
-        return replace(self, fingerprint=fingerprint, source=source, detail=detail)
+        "the crown has no stored settings" case). Keeps the policy and the evidence. When the PC
+        decides, the stand-in has proven nothing there."""
+        return replace(self, fingerprint=fingerprint, source=source, detail=detail,
+                       proven=self.proven and self.policy != "lab")
 
     def as_dict(self) -> dict[str, Any]:
         """The JSON shape the API has always served for a resolution."""

@@ -1,10 +1,14 @@
-"""All-day testing: the live settings against known good profiles, a pair at a time.
+"""All-day testing: head-to-heads between the profiles that look best on the PC, at any hour.
 
 A source of tests (`test_queue`), asked last. While a PC is free in the hours a person allowed on it
 (`testing_hours`; none set means any hour it is idle), one **set** follows another: two pairs of
-the settings that are live and one rival, measured back to back on that PC as live, rival, rival,
-live. So a set costs two switches, each side goes first once, and it starts and ends on the live
-settings. Anything waiting ends a set after its first pair.
+two profiles, measured back to back on that PC as a, b, b, a, so each side goes first once. Anything
+waiting ends a set after its first pair, and the next set of the two starts with the other side. A
+set starts and ends on the live settings.
+
+**Who plays.** The two that `matchmaking` picks from everything the PC measured, as at night. The
+live settings are one of them only on their results. A person can choose a list instead: then the
+live settings play each of those in turn.
 
 There is no pause between sets. The write ledger found that one setting took the line down, never
 how often PathBrain wrote (`firewall_guard`), and that setting is never written.
@@ -12,13 +16,12 @@ how often PathBrain wrote (`firewall_guard`), and that setting is never written.
 The NAS measures nothing here, so its runs are ``RunStatus.PC_ONLY``: the lab judges them and the
 NAS rankings never see them. Loads from hours that allow a PC in use are judged apart.
 
-While it is on, the nightly race puts the profiles the PC hasn't tried first (`night_leaves`), and
-hands each one over once it has been tried enough.
+**Off until a person turns it on.** It uses only profiles with stored settings that this firewall
+can take and a switch that is known not to interrupt traffic (`known_good.quiet_fields`); the others
+play at night. SQM off is never one, and nothing runs while SQM is off. One firewall error pauses it
+for 12 hours. Switching, and putting the live settings back whatever happens, are the queue's.
 
-**Off until a person turns it on.** Rivals are known good (`known_good`), with stored settings that
-this firewall can take and a switch that is known not to interrupt traffic. SQM off is never one,
-and nothing runs while SQM is off. One firewall error pauses it for 12 hours. Switching, and
-putting the live settings back whatever happens, are the queue's.
+When the old race has the night, `night_leaves` tells it which profiles this takes off it.
 """
 from __future__ import annotations
 
@@ -26,19 +29,21 @@ import time
 from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
+from itertools import islice
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import known_good, lab, profile_names, test_queue
+from . import known_good, lab, lab_pairs, matchmaking, profile_names, test_queue
 from .config_store import get_config, save_config
 from .database import session_scope
-from .domain.allday import (AlldayConfig, AlldayDetail, AlldayProfile, AlldayResult, AlldaySet, AlldayView)
+from .domain.allday import (AlldayConfig, AlldayDetail, AlldayDuel, AlldayProfile, AlldayResult, AlldaySet,
+                            AlldayView)
 from .domain.lab import HeadToHead, Matchups
 from .domain.pipes import Pipes
 from .domain.test_queue import Ask, Home, Tests
 from .logging_config import get_logger
-from .models import AlldayPair, Run
+from .models import AlldayPair, LabPair, Run
 from .settings_overrides import effective_fingerprint, effective_settings
 from .settings_profile import fingerprint, is_sqm_off_profile, normalize, plan_apply, unreachable_fields
 from .timezones import schedule_zone
@@ -46,18 +51,17 @@ from .timezones import schedule_zone
 log = get_logger("allday")
 
 NAME = "All-day testing"
-#: How many rivals PathBrain picks when nobody chose any.
-RIVALS = 3
 #: Profiles offered for choosing.
 CHOICES = 12
 #: Lab measures that aren't milliseconds.
 NOT_MS = ("layout_shift", "long_task_count")
 #: After finding nothing to switch to.
 NOTHING_MINUTES = 10
-#: The picked rivals are looked up again this often for the page; every pair looks afresh.
+#: Who is playing is looked up again this often for the page; every set looks afresh.
 PICKS_S = 600.0
 
 _picks: tuple[float, list[str]] | None = None
+_stored: dict[str, Pipes] = {}  # settings by fingerprint, which never change; finding them reads the run history
 
 
 class CannotSet(ValueError):
@@ -78,6 +82,7 @@ def reset() -> None:
     """Forget everything (tests)."""
     global _picks
     _picks = None
+    _stored.clear()
 
 
 def _config(session: Session) -> AlldayConfig:
@@ -138,33 +143,49 @@ def resume(session: Session) -> None:
 # ── Which profiles ──────────────────────────────────────────────────────────────────────
 
 
-def _able(session: Session, fingerprints: list[str], live, home: str, most: int) -> list[str]:
-    """Those this firewall can be put on, that would change something, and whose switch leaves the
-    connection alone (`known_good.quiet_fields`)."""
+def _by_day(session: Session, live, home: str) -> Callable[[str], bool]:
+    """May this profile be used by day? The live settings may. Another one, when this firewall can be
+    put on it, that changes something, and the switch leaves the connection alone
+    (`known_good.quiet_fields`)."""
     quiet = known_good.quiet_fields(session)
-    out: list[str] = []
-    for fp in fingerprints:
-        if len(out) == most:
-            break
-        target = None if fp == home or is_sqm_off_profile(fp) else _settings_of(fp)
-        if not target or unreachable_fields(target, live):
-            continue
-        changes = plan_apply(target, live)[0]
-        if changes and {c["param"] for c in changes} <= quiet:
-            out.append(fp)
-    return out
 
+    def able(fp: str) -> bool:
+        if fp == home or is_sqm_off_profile(fp):
+            return fp == home
+        if fp not in _stored and (found := _settings_of(fp)):
+            _stored[fp] = found
+        if fp not in _stored or unreachable_fields(_stored[fp], live):
+            return False
+        changes = plan_apply(_stored[fp], live)[0]
+        return bool(changes) and {c["param"] for c in changes} <= quiet
 
-def _known_good(session: Session, home: str) -> list[str]:
-    return known_good.best_first(session, lab.crown_matchups(session), home)
+    return able
 
 
 def _rivals(session: Session, live, home: str) -> list[str]:
+    """Those of the list a person chose that can be used."""
     global _picks
-    chosen = _config(session).profiles
-    rivals = _able(session, chosen or _known_good(session, home), live, home, len(chosen) or RIVALS)
+    able = _by_day(session, live, home)
+    rivals = [fp for fp in _config(session).profiles if fp != home and able(fp)]
     _picks = (time.monotonic(), rivals)
     return rivals
+
+
+def _duel(session: Session, live, home: str) -> tuple[str, str] | None:
+    """The two that play next when PathBrain picks (`matchmaking.next_match`)."""
+    global _picks
+    match, field = matchmaking.next_match(session, _by_day(session, live, home))
+    _picks = (time.monotonic(), field if match is not None else [])
+    return match
+
+
+def _in_order(session: Session, a: str, b: str) -> tuple[str, str, bool]:
+    """The two in the order to play them, and whether only the second half of a set is due: when
+    sets were cut short, the one that went first less often leads."""
+    first = Counter(x.fingerprint for x, _y in lab_pairs.stored(session, profiles={a, b}))
+    if first[a] == first[b]:
+        return a, b, False
+    return (a, b, True) if first[a] > first[b] else (b, a, True)
 
 
 def night_leaves(session: Session, found: Matchups, defender: str, live: list[dict]) -> tuple[set[str], bool]:
@@ -199,26 +220,32 @@ def due(session: Session, now: datetime) -> Ask | None:
 
 
 def tests(home: Home, device: str | None) -> Tests:
-    """One set: up to two pairs against one rival, starting and ending on the live settings."""
+    """One set: up to two pairs of the same two profiles."""
     here = home.fingerprint
     with session_scope() as session:
-        rivals = [] if home.sqm_off else _rivals(session, home.live, here)
-        if not rivals:
-            log.info("All-day testing: %s", "SQM is off, so nothing is switched" if home.sqm_off
-                     else "no other good profile this firewall can take")
+        match: tuple[str, str] | None = None
+        only_back = False
+        if not home.sqm_off and _config(session).profiles:
+            if rivals := _rivals(session, home.live, here):
+                rival, home_first = _next_rival(session, here, rivals)
+                # An earlier set that ended after its first pair is evened out by one that starts on the rival.
+                match, only_back = (here, rival), not home_first
+        elif not home.sqm_off and (duel := _duel(session, home.live, here)) is not None:
+            a, b, only_back = _in_order(session, *duel)
+            match = a, b
+        if match is None:
+            log.info("All-day testing: %s", "SQM is off, so nothing is switched" if home.sqm_off else "nothing to compare")
             test_queue.wait(NOTHING_MINUTES)
             return
-        rival, home_first = _next_rival(session, here, rivals)
-        names = profile_names.names_for(session, [here, rival])
-    settings = {here: home.baseline, rival: _settings_of(rival) or []}
-    # An earlier set that ended after its first pair is evened out by one that starts on the rival.
-    ended = yield from test_queue.there_and_back(here, rival, settings, names, why="all_day", label="All-day",
-                                                 device=device, only_back=not home_first)
+        names = profile_names.names_for(session, list(match))
+    settings = {fp: home.baseline if fp == here else _stored[fp] for fp in match}
+    ended = yield from test_queue.there_and_back(*match, settings, names, why="all_day", label="All-day",
+                                                 device=device, only_back=only_back)
     if ended is not None:
         if ended[1].refused:
             give_up_today(ended[1].why)
         return
-    log.info("All-day testing on %s: %s against %s, both measured", device, names[here], names[rival])
+    log.info("All-day testing on %s: %s against %s, both measured", device, *names.values())
 
 
 def give_up_today(why: str) -> None:
@@ -238,13 +265,17 @@ def _named(session: Session, fingerprints: list[str]) -> list[AlldayProfile]:
     return [AlldayProfile(fingerprint=fp, name=names[fp]) for fp in fingerprints]
 
 
-def _shown_rivals(session: Session) -> list[str]:
-    """The rivals as last looked up, so an open page doesn't keep asking the firewall."""
+def _shown(session: Session) -> list[str]:
+    """Who plays, as last looked up, so an open page doesn't keep asking the firewall."""
     if _picks is not None and time.monotonic() - _picks[0] < PICKS_S:
         return _picks[1]
     try:
         live = test_queue.read_live()
-        return _rivals(session, live, fingerprint(normalize(live)))
+        home = fingerprint(normalize(live))
+        if _config(session).profiles:
+            return _rivals(session, live, home)
+        _duel(session, live, home)
+        return _picks[1] if _picks is not None else []
     except Exception:  # noqa: BLE001 — the page still shows the switch
         log.warning("All-day testing: the firewall could not be read for the page", exc_info=True)
         return _config(session).profiles
@@ -255,9 +286,9 @@ def view(session: Session) -> AlldayView:
     say: Callable[..., AlldayView] = lambda state, says, until=None: AlldayView(
         enabled=cfg.enabled, state=state, says=says, paused_until=until,
         automatic=not cfg.profiles, profiles=_named(session, rivals),
-        pairs_today=session.scalar(select(func.count(AlldayPair.id)).where(
-            AlldayPair.measured.is_(True), AlldayPair.started_at >= now - timedelta(days=1))) or 0)
-    rivals = _shown_rivals(session)
+        pairs_today=session.scalar(select(func.count(LabPair.id)).where(
+            LabPair.why == "all_day", LabPair.at >= now - timedelta(days=1))) or 0)
+    rivals = _shown(session)
     mine = test_queue.serving() == NAME
     if mine and test_queue.putting_back():
         return say("restoring", "Putting your settings back.")
@@ -274,7 +305,8 @@ def view(session: Session) -> AlldayView:
         return say("waiting", f"Waiting for {other[0].lower()}{other[1:]}.")
     _device, why = test_queue.waiting_for(session, now)
     if why is None and not rivals:
-        why = "There is no other good profile this firewall can take."
+        why = ("None of the profiles you picked can be used by day." if cfg.profiles else
+               "Your PC hasn't measured two profiles yet that it can compare by day.")
     left = test_queue.seconds_to_wait()
     if why is None and left > 60:
         why = f"Next pair in about {round(left / 60)} minutes."
@@ -297,18 +329,27 @@ def _in_ms(h: HeadToHead, fp: str) -> str:
 
 
 def detail(session: Session) -> AlldayDetail:
-    """The live settings against every profile they met on a PC, and what can be chosen."""
+    """The profiles playing now against each other, the live settings against every profile they met
+    on a PC, and what can be chosen."""
     cfg = _config(session)
     try:
         live = test_queue.read_live()
     except Exception:  # noqa: BLE001 — said on the page
         log.warning("All-day testing: the firewall could not be read", exc_info=True)
-        return AlldayDetail(results=[], choices=_named(session, cfg.profiles))
+        return AlldayDetail(duels=[], results=[], choices=_named(session, cfg.profiles))
     home = fingerprint(normalize(live))
-    offered = _able(session, list(dict.fromkeys([*cfg.profiles, *_known_good(session, home)])), live, home, CHOICES)
+    able = _by_day(session, live, home)
+    best = dict.fromkeys([*cfg.profiles, *(p.fingerprint for p in matchmaking.standings(session))])
+    offered = list(islice((fp for fp in best if fp != home and able(fp)), CHOICES))
+    playing = set() if cfg.profiles else set(_shown(session))
+    duels: list[AlldayDuel] = []
     results: list[AlldayResult] = []
     for condition in (lab.CROWN_CONDITION, lab.IN_USE):
         for h in lab.matchups(session, condition=condition).matchups:
+            if {h.a, h.b} <= playing:
+                a, b = _named(session, [h.a, h.b])
+                duels.append(AlldayDuel(a=a, b=b, pairs=h.pairs, winner=h.winner, says=_in_ms(h, h.a),
+                                        in_use=condition == lab.IN_USE))
             if home not in (h.a, h.b):
                 continue
             rival = h.b if h.a == home else h.a
@@ -316,7 +357,8 @@ def detail(session: Session) -> AlldayDetail:
             results.append(AlldayResult(rival=_named(session, [rival])[0], pairs=h.pairs, winner=won,
                                          says=_in_ms(h, rival), in_use=condition == lab.IN_USE))
     results.sort(key=lambda r: (r.in_use, -r.pairs))
-    return AlldayDetail(live=_named(session, [home])[0], results=results, choices=_named(session, offered))
+    return AlldayDetail(live=_named(session, [home])[0], duels=sorted(duels, key=lambda d: (d.in_use, -d.pairs)),
+                        results=results, choices=_named(session, offered))
 
 
 __all__ = ["CannotSet", "change", "detail", "due", "failed", "pause", "resume", "tests", "view"]

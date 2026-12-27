@@ -70,7 +70,7 @@ PC testing is off by default (`lab.enabled`), and so is letting it pick the winn
 | Test | What it is for | Can it pick the winner? |
 | --- | --- | --- |
 | Night race | Head-to-heads in the hours you set, untried profiles first when all-day testing is on | Yes |
-| All-day testing | The live settings against known good profiles, whenever a PC is free in its hours | Yes, from idle hours |
+| All-day testing | The profiles that look best on the PC against each other, whenever a PC is free in its hours | Yes, from idle hours |
 | First look | One quick test each for many profiles, to see where to look next | No |
 | Force test now | The settings that are live, on one PC, right away | No, but its loads count for the profile |
 
