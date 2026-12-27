@@ -5013,6 +5013,66 @@ export interface LabLoads {
   profiles: { fingerprint: string; name: string; loads: number; left_out: { reason: string; loads: number }[] }[];
 }
 
+export type RankMeasure =
+  | "first_paint"
+  | "largest_paint"
+  | "first_paint_slowest"
+  | "largest_paint_slowest"
+  | "time_to_first_byte"
+  | "layout_shift"
+  | "blocking_time"
+  | "long_task_time"
+  | "long_task_count";
+
+export interface RankOption {
+  measure: RankMeasure;
+  label: string;
+  unit: "ms" | "score" | "count";
+  combines: boolean;
+}
+
+export interface RankRow {
+  fingerprint: string;
+  name: string;
+  sqm_off: boolean;
+  place: number | null; // null: not ranked yet, for the reason in `waiting`
+  pairs: number;
+  behind_pct: number | null; // null: not ranked yet
+  behind: { measure: RankMeasure; gap: number | null }[];
+  against_best: "loses" | "wins" | "unsettled" | null; // null: they never met, or this is the best
+  against_best_pairs: number;
+  beat: string[];
+  lost_to: string[];
+  waiting: "few_pairs" | "never_met" | null;
+  pairs_needed: number;
+}
+
+/** GET /lab/grade-rule — who would win if these measures picked the winner. */
+export interface GradePreview {
+  measures: RankMeasure[]; // empty: the standard rule
+  label: string;
+  in_use: boolean;
+  winner: { fingerprint: string; name: string } | null;
+  now: { fingerprint: string; name: string } | null;
+  detail: string;
+  days: number;
+  auto_apply: boolean;
+  refused: string | null; // null: it can be used
+}
+
+/** GET /lab/ranking — profiles ordered by any measure, from the stored back-to-back pairs. */
+export interface Ranking {
+  measures: RankMeasure[];
+  label: string;
+  decides_by: RankMeasure[]; // the rule that picks the winner. Empty: the standard rule
+  options: RankOption[];
+  days: number;
+  condition: string | null;
+  pairs: number;
+  pairs_to_rank: number;
+  rows: RankRow[];
+}
+
 /** GET /lab/status — what the test desktop is doing right now. */
 export interface LabStatus {
   state: "no_token" | "off" | "never_seen" | "gone" | "in_use" | "ready" | "measuring";

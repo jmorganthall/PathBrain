@@ -515,6 +515,9 @@ class HeadToHead(BaseModel):
     days: int
     condition: Optional[str] = None  # None means an ordinary (unloaded) link
     rule: LabRule = "typical"
+    #: The grading rule in force (`grade_rule`), when a person chose one: the measures multiplied
+    #: together, and the only thing judged. Empty: each measure is judged by itself, by ``rule``.
+    grade: list[str] = Field(default_factory=list)
     judged_on: list[str]
     pairs: int
     outcome: Literal["won", "trade_off", "unclear", "too_few_pairs"]
@@ -532,6 +535,7 @@ class Matchups(BaseModel):
 
     days: int
     condition: Optional[str] = None  # None means an ordinary (unloaded) link
+    grade: list[str] = Field(default_factory=list)  # `HeadToHead.grade`, the same for all
     matchups: list[HeadToHead] = Field(default_factory=list)
 
 
@@ -556,6 +560,8 @@ class PcStanding(BaseModel):
     result: PcResult
     pairs: int  # back-to-back PC pairs behind it
     detail: str
+    #: The grading rule it was judged by (`HeadToHead.grade`). Another rule may say otherwise.
+    grade: list[str] = Field(default_factory=list)
 
 
 class NextTest(BaseModel):

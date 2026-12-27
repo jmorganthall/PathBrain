@@ -67,6 +67,7 @@ import ProfileQuadrant from "../components/ProfileQuadrant";
 import ApplyConfirmDialog, { type ApplyConfirm } from "../components/ApplyConfirmDialog";
 import { Blurb, FoldCard, HelpTip } from "../components/Explain";
 import FrozenNotice from "../components/FrozenNotice";
+import HeadToHeadRanking from "../components/HeadToHeadRanking";
 import RetiredScoresNotice from "../components/RetiredScoresNotice";
 import { usePcDecides } from "../hooks/usePcDecides";
 import PageHeader from "../components/PageHeader";
@@ -1638,6 +1639,8 @@ export default function Settings() {
           race on one machine settles it.
         </Alert>
       )}
+
+      <HeadToHeadRanking />
 
       {!profiles || profiles.length === 0 ? (
         <Card sx={{ mb: 2 }}>

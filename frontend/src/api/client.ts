@@ -20,6 +20,9 @@ import type {
   LockTest,
   LabArrivals,
   LabLoads,
+  Ranking,
+  RankMeasure,
+  GradePreview,
   QueuePlacement,
   LabStatus,
   BrowserClient,
@@ -736,6 +739,12 @@ export const api = {
   labArrivals: () => request<LabArrivals>("/lab/arrivals"),
   labLoads: (days: number, metric: string | null) =>
     request<LabLoads>(`/lab/loads?days=${days}${metric ? `&metric=${encodeURIComponent(metric)}` : ""}`),
+  labRanking: (measures: RankMeasure[], days: number) =>
+    request<Ranking>(`/lab/ranking?days=${days}${measures.map((m) => `&measure=${m}`).join("")}`),
+  gradePreview: (measures: RankMeasure[]) =>
+    request<GradePreview>(`/lab/grade-rule?${measures.map((m) => `measure=${m}`).join("&")}`),
+  useGradeRule: (measures: RankMeasure[], winner: string | null) =>
+    request<GradePreview>("/lab/grade-rule", { method: "POST", body: JSON.stringify({ measures, winner }) }),
   labExtensionUrl: () => `${BASE}/lab/extension.zip`,
 
   // Config
