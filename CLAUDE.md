@@ -22,6 +22,10 @@ connection. Performance on an overloaded line is not the goal.
 5. **No unproven winner.** Until the pairs settle it, the answer is "not settled yet" plus the tally
    so far. The settings in use stay, and that is not a win.
 
+**Smoothness** is read in ms from the page fill the extension records: the wait after first paint and
+the longest freeze (`interpret/visual_fill.py`). Both are shown and can be ranked by. In the standard
+rule layout shift still stands in, until Josh chooses one of them (`lab.smoothness_metric`).
+
 The word "crown" in the code means "the profile the current rule picks from the pairs". It is an
 output of steps 3 to 5. Don't design around it, and don't use it to describe a profile that has not
 won its pairs. Tell Josh results in milliseconds per measure, not as a blended score.
@@ -44,9 +48,6 @@ one lands, move it into the rules above in the same PR.
 - **A stored pair.** Today `lab._pair_up` works pairs out again on every read, from which tests ran
   near each other. A pairs table written when the pair is run is being built; judging then reads that.
 - **Running scores** of undecided matches, under the rule in force (#439).
-- **Smoothness from the page fill** the extension records, in ms (#432). Today layout shift stands in
-  (`lab.smoothness_metric`).
-- **Quicker PC turns** (#436).
 - **The NAS as one more device.** Edge with the same extension already runs in its own container
   (`edge_container.py`, `docs/edge-container.md`), on trial: only Force test now uses it and its loads
   count toward nothing (`LabSample.trial`). If it proves itself, the headless browser goes.
@@ -63,7 +64,8 @@ one lands, move it into the rules above in the same PR.
 The head-to-head engine (`backend/pathbrain/`):
 
 - `lab.py`, `domain/lab.py` — store loads, say which count, pair them, judge, decide.
-- `desktop.py` — which PC is there and whose turn it is; `devices.py`, `testing_hours.py`,
+- `desktop.py` — which PC is there and whose turn it is (while a session runs, the next PC asks for
+  work every second, else every 5); `devices.py`, `testing_hours.py`,
   `pc_rank.py`, `pc_links.py`, `pc_keys.py` — the PCs, their hours, speed, connection and keys.
 - `test_queue.py` — the one queue of tests on a PC: whose turn it is, switching, measuring, stopping,
   and putting Josh's settings back. All-day pairs (`allday.py`), the first look (`first_look.py`) and

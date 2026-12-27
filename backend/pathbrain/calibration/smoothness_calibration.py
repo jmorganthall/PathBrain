@@ -14,12 +14,9 @@ what locates the knee where "smoother but slower" stops being worth it.
 It's deliberately separable from the metric pipeline — an occasional offline tool,
 not part of collection or scoring. Run it as a module:
 
-    python -m pathbrain.calibration.smoothness_calibration
+    python -m pathbrain.calibration.smoothness_calibration ratings.json
 
-With no argument it reads the blind A/B ratings (``perception_ratings``), prints how well every
-candidate measure matches them (``blind_compare``) and how the stall weight changes the match.
-Given a ``ratings.json`` that maps run id -> 1-10 rating, e.g. ``{"12": 8, "15": 3}``, it fits
-the stall weight to those runs instead, as it did before the ratings table existed.
+where ``ratings.json`` maps run id -> subjective rating, e.g. ``{"12": 8, "15": 3}``.
 """
 from __future__ import annotations
 
@@ -158,31 +155,11 @@ def _collect_samples_from_db(ratings: dict[int, float]) -> list[Sample]:
     return samples
 
 
-def _from_ratings_table() -> int:
-    from ..database import session_scope
-    from .blind_compare import compare, fit_stall_weight, rated_pairs
-
-    with session_scope() as session:
-        pairs, same = rated_pairs(session)
-    result = compare(pairs, felt_the_same=same)
-    print(result.summary)
-    print(f"{result.ratings} rating(s): {result.felt_the_same} felt the same, "
-          f"{result.without_recordings} without recorded page loads.\n")
-    for m in result.measures:
-        if m.pairs:
-            print(f"{m.label:34} {m.agreed:>3}/{m.pairs:<3} {m.agreement:.0%} "
-                  f"(range {m.low:.0%} to {m.high:.0%})")
-    if result.usable:
-        print("\nPerceived time, by how much a stall costs next to visible progress:")
-        for ratio, agreed, n in fit_stall_weight(pairs, DEFAULT_RATIOS):
-            print(f"  {ratio:>4}x  {agreed}/{n}")
-    return 0 if pairs else 1
-
-
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv:
-        return _from_ratings_table()
+        print("usage: python -m pathbrain.calibration.smoothness_calibration ratings.json")
+        return 2
     with open(argv[0], encoding="utf-8") as fh:
         ratings = {int(k): float(v) for k, v in json.load(fh).items()}
     samples = _collect_samples_from_db(ratings)

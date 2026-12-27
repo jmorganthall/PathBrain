@@ -42,6 +42,7 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 | Slowest screen drawing allowed, in ms per frame | 50 | `config_store.DEFAULT_CONFIG.lab.pages.max_frame_ms` | A load drawn slower is left out |
 | Longest a page may take, in ms | 25000 | `config_store.DEFAULT_CONFIG.lab.pages.page_timeout_ms` | Longer is left out as not finished |
 | Longest a loaded page may take to answer the extension, in ms | 5000 | `config_store.DEFAULT_CONFIG.lab.pages.answer_ms` | Longer is left out as not finished |
+| Share of the view that counts as filled | 0.9 | `interpret.visual_fill.FILLED` | Wait after FCP and longest freeze stop here. People call a page loaded at about this much |
 | How close to the best PC counts as equally good | 0.9 | `desktop.AS_GOOD` | Keeps two alike PCs from trading places |
 
 ## Around a firewall switch
@@ -55,6 +56,8 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 | Wait after a PC goes quiet mid-test, in minutes | 5 | `test_queue.RETRY_MINUTES` | For every kind of test |
 | Wait for the test before to leave, in seconds | 10 | `test_queue.LEAVE_S` | Only Force test now; then it says so and gives up |
 | Wait after somebody closes the test tab, in minutes | 60 | `test_queue.SHOOED_MINUTES` | Closing it means "not now" |
+| How often the PC whose turn is next asks for work during a session, in ms | 1000 | `desktop.ASK_SOON_MS` | So it starts within a second of the firewall being ready. The extension allows no less |
+| How often a PC asks for work otherwise, in ms | 5000 | `config_store.DEFAULT_CONFIG.lab.pages.ask_every_ms` | |
 | Clean watched writes before a setting may change by day | 3 | `known_good.PROOF_WRITES` | |
 | Break in the connection that counts as an outage, in ms | 1000 | `known_good.OUTAGE_MS` | |
 

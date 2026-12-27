@@ -76,7 +76,7 @@ import OldScoreNotes from "../components/OldScoreNotes";
 import { usePcDecides } from "../hooks/usePcDecides";
 import PageHeader from "../components/PageHeader";
 import {
-  changes, ChangeText, LiveStrip, LOAD_COLUMNS, LOAD_PREFIX, LoadCell, loadFields, loadTip, RankMove, SitesTable,
+  changes, ChangeText, FILL_COLUMNS, LiveStrip, LOAD_COLUMNS, LOAD_PREFIX, LoadCell, loadFields, loadTip, RankMove, SitesTable,
   snapshot, sourceName, type Change,
 } from "../components/PageLoads";
 import { PooledVsOff, SQM_OFF_COLOR, SqmOffChip } from "../components/SqmOff";
@@ -775,9 +775,14 @@ export default function Settings() {
     try {
       const saved: string[] = JSON.parse(localStorage.getItem("settingsImpactColumns") || "[]");
       // The page-load columns start switched on, once; after that the picker decides.
-      if (localStorage.getItem("settingsLoadColumnsOffered")) return saved;
-      localStorage.setItem("settingsLoadColumnsOffered", "1");
-      const next = [...LOAD_COLUMNS, ...saved.filter((k) => !LOAD_COLUMNS.includes(k))];
+      const had = localStorage.getItem("settingsLoadColumnsOffered");
+      if (had === "2") return saved;
+      localStorage.setItem("settingsLoadColumnsOffered", "2");
+      // The page-fill columns came later: they join a table already set up, after its paints.
+      const offer = had ? FILL_COLUMNS : LOAD_COLUMNS;
+      const kept = saved.filter((k) => !offer.includes(k));
+      const at = had ? kept.lastIndexOf(LOAD_COLUMNS[1]) + 1 : 0;
+      const next = [...kept.slice(0, at), ...offer, ...kept.slice(at)];
       localStorage.setItem("settingsImpactColumns", JSON.stringify(next));
       return next;
     } catch {

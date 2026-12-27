@@ -199,7 +199,7 @@ def register_engines() -> None:
     its own row) and its "am I active?" question is answered by the coordinator itself.
     """
     from . import (
-        baseline_test, blind_ab, challenger, current_test, duel, forced_test, profile_test, refresh, sweep,
+        baseline_test, challenger, current_test, duel, forced_test, profile_test, refresh, sweep,
     )
 
     register("sweep", sweep.active)
@@ -209,7 +209,6 @@ def register_engines() -> None:
     register("current_test", current_test.active)
     register("baseline_test", baseline_test.active)
     register("duel", duel.active)
-    register("blind_ab", blind_ab.active)
     register("forced_test", forced_test.active)
 
     # How each kind starts from its spec — the single definition, used for a job that starts
@@ -230,9 +229,6 @@ def register_engines() -> None:
         lambda s: refresh.start(
             int(s["iterations"]), top=s.get("top"), rank_by=s.get("rank_by"), fingerprints=s.get("fingerprints"),
         ),
-    )
-    register_starter(
-        "blind_ab", lambda s: blind_ab.start(s["fingerprint_a"], s["fingerprint_b"], int(s["pairs"]))
     )
     register_starter("forced_test", lambda s: forced_test.start(**s))
     register_starter("current_test", lambda s: current_test.start(float(s["minutes"])))
