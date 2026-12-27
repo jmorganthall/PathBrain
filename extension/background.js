@@ -201,42 +201,69 @@ function navigate(tabId, url, timeoutMs) {
   });
 }
 
+/** ``promise``, but ``otherwise`` if it takes longer than ``ms``. A frozen page never answers. */
+function within(promise, ms, otherwise) {
+  let timer = null;
+  return Promise.race([promise, new Promise((resolve) => { timer = setTimeout(() => resolve(otherwise), ms); })])
+    .finally(() => clearTimeout(timer));
+}
+const STUCK = Symbol("no answer");
+
+/** Open the round's test tab, in place of any it had. */
+async function openLabTab(S, inspect) {
+  labTabId = null; // closing it ourselves is not somebody closing it
+  await closeLabTab();
+  await chrome.storage.local.set({ lab_tab_left: true });
+  const id = await within(T.open(chrome, (tab) => chrome.storage.session.set({ lab_tab_open: tab }),
+    { inspect, view: { width: S.view_width, height: S.view_height } }), S.open_tab_ms, STUCK);
+  if (id === STUCK) throw new Error("The test tab didn't open in time.");
+  labTabId = id;
+  await sleep(500);
+}
+
 /** Load every url in turn; resolves to one ``L.outcome`` per url, bad loads included. ``inspect``
- *  false, for the lock test, leaves out the developer tools that keep the tab drawn. */
-async function runRound(urls, { onPage = () => {}, onLoads = null, inspect = true } = {}) {
+ *  false, for the lock test, leaves out the developer tools that keep the tab drawn. ``stillOpen``,
+ *  asked between two pages, ends the round there when false; what it has measured is kept. */
+async function runRound(urls, { onPage = () => {}, onLoads = null, stillOpen = null, inspect = true } = {}) {
   const S = await settings();
   const out = [];
   labRecords = [];
+  let stuck = false;
   let slept = false;
   let beat = Date.now();
   const pulse = setInterval(() => { slept = slept || Date.now() - beat > S.sleep_gap_ms; beat = Date.now(); }, 1000);
   keepAwake(true);
   try {
-    await chrome.storage.local.set({ lab_tab_left: true });
-    labTabId = await T.open(chrome, (id) => chrome.storage.session.set({ lab_tab_open: id }),
-      { inspect, view: { width: S.view_width, height: S.view_height } });
-    await sleep(500);
+    await openLabTab(S, inspect);
     for (const [i, url] of urls.entries()) {
       if (labStop) throw new Error(labStop);
+      if (i && stillOpen && !(await stillOpen(i + 1))) break;
+      if (stuck) {
+        // The next page can't load in a frozen tab. If a new one won't open either, keep what there is.
+        try { await openLabTab(S, inspect); } catch (_e) { break; }
+        if (labStop) throw new Error(labStop);
+      }
       onPage(i + 1);
       labRecords = [];
       wentOffline = !navigator.onLine;
       slept = false;
       const at = Date.now();
-      const before = await cpuTicks();
+      const before = await within(cpuTicks(), S.answer_ms, null);
       const loaded = await navigate(labTabId, url, S.page_timeout_ms);
       await sleep(S.settle_ms);
-      const after = await cpuTicks();
+      const after = await within(cpuTicks(), S.answer_ms, null);
       let page = null;
-      try { page = await chrome.tabs.sendMessage(labTabId, { type: "pb-frames" }); } catch (_e) { /* an error page, or off the list */ }
+      try { page = await within(chrome.tabs.sendMessage(labTabId, { type: "pb-frames" }), S.answer_ms, STUCK); } catch (_e) { /* an error page, or off the list */ }
+      stuck = page === STUCK;
+      if (stuck) page = null;
       if (labStop) throw new Error(labStop);
       await navigate(labTabId, "about:blank", S.leave_page_ms); // leaving the page sends its record
       await sleep(300);
-      out.push(L.outcome({ site: new URL(url).hostname, at, loaded, page: page || null, sent: labRecords,
+      out.push(L.outcome({ site: new URL(url).hostname, at, loaded, stuck, page: page || null, sent: labRecords,
         slept: slept || Date.now() - beat > S.sleep_gap_ms, offline: wentOffline || !navigator.onLine,
-        cpu: (100 * (after[0] - before[0])) / Math.max(1, after[1] - before[1]) }, S));
+        cpu: before && after ? (100 * (after[0] - before[0])) / Math.max(1, after[1] - before[1]) : null }, S));
       // Between two pages, with a blank one open, and finished before the next page starts.
-      if (onLoads) await onLoads(out.slice(-1));
+      if (onLoads) await within(onLoads(out.slice(-1)), S.answer_ms, null);
     }
     return out;
   } finally {
@@ -542,6 +569,17 @@ async function tellLoads(origin, token, windowId, device, loads) {
   } catch (_e) { /* only the live view misses them */ }
 }
 
+/** Say how far the round is, and hear whether it is still our turn: PathBrain goes on without a PC
+ *  it hears nothing from, and what is measured after that counts for nothing. No answer is no
+ *  reason to stop. */
+async function turnIsOpen(origin, token, info, windowId, page, pages) {
+  try {
+    const res = await within(askForWindow(origin, token, Object.assign({ measuring: windowId, page, pages }, info)), 3000, null);
+    const now = res && res.ok ? await res.json() : null;
+    return !now || (now.open && now.window_id === windowId);
+  } catch (_e) { return true; }
+}
+
 /** This computer's specs and its connection to PathBrain, so the best PC gets picked. */
 async function sendReport(origin, token, device) {
   labBusy = true;
@@ -684,13 +722,15 @@ async function askAndMeasure() {
   labStop = null;
   try {
     // Say the round is starting, so PathBrain keeps this profile applied until it is in.
-    await askForWindow(origin, upload.token, Object.assign({ measuring: window.window_id }, info));
+    const plan = L.roundPlan(window.sites, window.loads_per_site);
+    await askForWindow(origin, upload.token, Object.assign({ measuring: window.window_id, page: 1, pages: plan.length }, info));
     const onLoads = window.live ? (loads) => tellLoads(origin, upload.token, window.window_id, info.device, loads) : null;
     const got = window.forced ? await forcedRound(origin, upload.token, info, window, onLoads)
-      : await runRound(L.roundPlan(window.sites, window.loads_per_site), { onLoads });
+      : await runRound(plan, { onLoads, 
+        stillOpen: (page) => turnIsOpen(origin, upload.token, info, window.window_id, page, plan.length) });
     if (idle === "locked" && (await chrome.idle.queryState(S.idle_seconds)) === "locked") await noteLocked(got);
     const records = got.map((g) => g.record);
-    labLeftOut = L.leftOut(got);
+    labLeftOut = [L.leftOut(got), got.length < plan.length ? `The last ${plan.length - got.length} weren't measured: the round had to end early.` : ""].filter(Boolean).join(" ");
     await chrome.storage.local.set({ lab_last_window: window.window_id,
       lab_pending: L.batchBody(window.window_id, lab && lab.device, records) });
     await sendRound(origin, upload.token);

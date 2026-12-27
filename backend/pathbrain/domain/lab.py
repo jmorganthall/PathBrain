@@ -51,6 +51,8 @@ class PageSettings(BaseModel):
     away_seconds: int = Field(default=60, ge=15, le=3600)
     page_timeout_ms: int = Field(default=25000, ge=1000, le=28000)
     settle_ms: int = Field(default=3000, ge=0, le=20000)
+    open_tab_ms: int = Field(default=15000, ge=1000, le=28000)
+    answer_ms: int = Field(default=5000, ge=2000, le=20000)
     leave_page_ms: int = Field(default=5000, ge=500, le=20000)
     view_width: int = Field(default=1280, ge=320, le=3840)
     view_height: int = Field(default=800, ge=320, le=2160)
@@ -258,8 +260,9 @@ class LabTurn(BaseModel):
     #: In hours that let the PC measure while someone uses it (`testing_hours`).
     any_time: bool = False
     loads_per_site: int = 0  # how often its round loads each site
-    page: int = 0  # pages loaded so far, as a forced round reports them
+    page: int = 0  # the page it is on, as the PC reports it
     pages: int = 0  # pages in the round. 0: not reported
+    heard: float = 0.0  # when the PC last said so, on the monotonic clock
     started: bool = False
     done: bool = False
     abandoned: bool = False
