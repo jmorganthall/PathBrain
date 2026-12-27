@@ -26,16 +26,16 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from datetime import datetime, timezone
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from . import coordinator, desktop, duel, job_queue, lab, link_watch, run_now, testing_hours, update_gate
+from . import coordinator, desktop, duel, job_queue, lab, lab_pairs, link_watch, run_now, testing_hours, update_gate
 from .config_store import get_config
 from .database import session_scope
-from .domain.lab import LabConfig
+from .domain.lab import LabConfig, PairWhy
 from .domain.test_queue import Ask, Home, Outcome, Source, Tests, Want
 from .firewall_write import apply_changes, reshape, unshape
 from .logging_config import get_logger
@@ -96,9 +96,9 @@ def reset() -> None:
 
 def _sources() -> Sequence[Source]:
     """Who may want tests, the first to be served first."""
-    from . import allday, first_look, night  # they import this module
+    from . import allday, first_look, nas_trial, night  # they import this module
 
-    return (first_look, night, allday)
+    return (first_look, nas_trial, night, allday)
 
 
 # ── What it is doing ────────────────────────────────────────────────────────────────────
@@ -372,13 +372,24 @@ def _serve(source: Source, device: str | None, cfg: LabConfig, lease: coordinato
 
 
 def there_and_back(a: str, b: str, settings: Mapping[str, list[dict]], names: Mapping[str, str], *,
-                   label: str, device: str | None, only_back: bool = False) -> Iterator[Want]:
-    """Two pairs for two switches: a, b, b, a, so each goes first once. ``only_back``: just the second."""
+                   why: PairWhy, label: str, device: str | None, only_back: bool = False,
+                   on_pair: Callable[[str], None] | None = None) -> Generator[Want, Outcome, tuple[str, Outcome] | None]:
+    """Two pairs for two switches: a, b, b, a, so each goes first once, each written down as it is
+    measured. ``only_back``: just the second. Returns the profile and outcome that ended it early."""
     for first, second in ((b, a),) if only_back else ((a, b), (b, a)):
+        tested: list[int] = []
         for fp, partner in ((first, second), (second, None)):
-            yield Want(fingerprint=fp, settings=settings[fp], partner=partner, completes=partner is None,
-                       label=f"{label} · {names[fp]}", notes=f"{label} head-to-head, on {device}",
-                       kept_as=RunStatus.PC_ONLY)
+            got = yield Want(fingerprint=fp, settings=settings[fp], partner=partner, completes=partner is None,
+                             label=f"{label} · {names[fp]}", notes=f"{label} head-to-head, on {device}",
+                             kept_as=RunStatus.PC_ONLY)
+            if got.run_id is None:
+                return fp, got
+            tested.append(got.run_id)
+        with session_scope() as session:
+            lab_pairs.record(session, tested[0], tested[1], why)
+        if on_pair is not None:
+            on_pair(second)
+    return None
 
 
 def _tell(tests: Tests, outcome: Outcome) -> Want | None:

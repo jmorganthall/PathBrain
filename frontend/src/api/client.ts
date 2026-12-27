@@ -26,6 +26,7 @@ import type {
   AlldayView,
   FirstLookPlan,
   FirstLookView,
+  NasTrialView,
   TestingHours,
   BrowserClient,
   ConfigSnapshot,
@@ -727,6 +728,9 @@ export const api = {
   startFirstLook: (ask: { top: number; loads: number; untimed: boolean; tonight: boolean }) =>
     request<FirstLookView>("/first-look", { method: "POST", body: JSON.stringify(ask) }),
   stopFirstLook: () => request<FirstLookView>("/first-look/stop", { method: "POST" }),
+  nasTrial: () => request<NasTrialView>("/nas-trial"),
+  bookNasTrial: () => request<NasTrialView>("/nas-trial", { method: "POST" }),
+  stopNasTrial: () => request<NasTrialView>("/nas-trial/stop", { method: "POST" }),
   night: () => request<NightView>("/night"),
   setNight: (light_first: boolean) => request<NightView>("/night", { method: "PUT", body: JSON.stringify({ light_first }) }),
   stopNight: () => request<NightView>("/night/stop", { method: "POST" }),
@@ -744,12 +748,13 @@ export const api = {
   labArrivals: () => request<LabArrivals>("/lab/arrivals"),
   labLoads: (days: number, metric: string | null) =>
     request<LabLoads>(`/lab/loads?days=${days}${metric ? `&metric=${encodeURIComponent(metric)}` : ""}`),
-  labRanking: (measures: RankMeasure[], days: number) =>
-    request<Ranking>(`/lab/ranking?days=${days}${measures.map((m) => `&measure=${m}`).join("")}`),
-  gradePreview: (measures: RankMeasure[]) =>
-    request<GradePreview>(`/lab/grade-rule?${measures.map((m) => `measure=${m}`).join("&")}`),
-  useGradeRule: (measures: RankMeasure[], winner: string | null) =>
-    request<GradePreview>("/lab/grade-rule", { method: "POST", body: JSON.stringify({ measures, winner }) }),
+  /** `days`: how far back pairs count (0: all). null: as far as the rule that picks the winner. */
+  labRanking: (measures: RankMeasure[], days: number | null) =>
+    request<Ranking>(`/lab/ranking?${measures.map((m) => `measure=${m}`).join("&")}${days == null ? "" : `&days=${days}`}`),
+  gradePreview: (measures: RankMeasure[], days: number) =>
+    request<GradePreview>(`/lab/grade-rule?days=${days}${measures.map((m) => `&measure=${m}`).join("")}`),
+  useGradeRule: (measures: RankMeasure[], days: number, winner: string | null) =>
+    request<GradePreview>("/lab/grade-rule", { method: "POST", body: JSON.stringify({ measures, days, winner }) }),
   labExtensionUrl: () => `${BASE}/lab/extension.zip`,
 
   // Config

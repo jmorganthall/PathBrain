@@ -305,8 +305,8 @@ run needs no setup:
 - **`crown_follow`** — `enabled` (arm Auto-apply's firewall write), `ranking` (display order of
   the standings), `interval_minutes` (the backstop full check). A stored `policy` is ignored.
 - **`lab`** — testing on PCs: `enabled`, `sites`, `loads_per_site`, `decides_crown` (off by default),
-  `smoothness_metric`, `rule` (how a match is won), `verdict_days` (how far back pairs count) and
-  `pages` (how a PC loads pages).
+  `smoothness_metric`, `rule` (how a match is won) and `pages` (how a PC loads pages). How far back
+  pairs count is part of the rule picked on Profile standings.
 - **`baseline_test`** — the nightly SQM-off test: `enabled`, `hour`, `minute`, `iterations`,
   `settle_seconds`.
 - **`portable`** — the Away test's recipe, `min_home_runs`, `home_ip`/`home_ipv6_prefix`

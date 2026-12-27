@@ -40,8 +40,8 @@ BEHIND_SHARE = 0.8
 CLOSE_PAIRS = 24
 #: Fewest old ring rounds before a profile's old paint times say anything about its order.
 MIN_OLD_ROUNDS = 5
-#: Recent duel sessions read for what the PC already settled, once its loads are past
-#: ``lab.verdict_days``.
+#: Recent duel sessions read for what the PC already settled, once its pairs are past the look-back
+#: in force (`grade_rule.look_back`).
 REMEMBERED_SESSIONS = 60
 
 FIRST, UNSETTLED, NEW, SET_ASIDE, CLOSE, BEATEN = range(6)
@@ -56,16 +56,16 @@ def standing(h: HeadToHead, challenger: str) -> PcStanding:
     said = f"{describe(h, challenger)} over {h.pairs} PC pair{'' if h.pairs == 1 else 's'}"
     if h.winner:
         won = h.winner == mine
-        return PcStanding(result="won" if won else "lost", pairs=h.pairs, detail=said, grade=h.grade)
+        return PcStanding(result="won" if won else "lost", pairs=h.pairs, detail=said, grade=h.grade, days=h.days)
     # Under a chosen grading rule that rule is all that is judged, so trailing means on it.
     judged = h.judged_on if h.grade else PAINTS
     paints = [m for m in h.metrics if m.metric in judged and m.pairs >= BEHIND_PAIRS]
     if len(paints) == len(judged) and all(
             (m.b_wins if mine == "a" else m.a_wins) >= BEHIND_SHARE * m.pairs for m in paints):
-        return PcStanding(result="behind", pairs=h.pairs, detail=said, grade=h.grade)
+        return PcStanding(result="behind", pairs=h.pairs, detail=said, grade=h.grade, days=h.days)
     if h.outcome == "trade_off" or h.pairs >= CLOSE_PAIRS:
-        return PcStanding(result="close", pairs=h.pairs, detail=said, grade=h.grade)
-    return PcStanding(result="open", pairs=h.pairs, detail=said, grade=h.grade)
+        return PcStanding(result="close", pairs=h.pairs, detail=said, grade=h.grade, days=h.days)
+    return PcStanding(result="open", pairs=h.pairs, detail=said, grade=h.grade, days=h.days)
 
 
 def against(found: Matchups, defender: str) -> Mapping[str, PcStanding]:
@@ -78,16 +78,16 @@ def against(found: Matchups, defender: str) -> Mapping[str, PcStanding]:
     return out
 
 
-def _remembered(session: Session, grade: list[str]) -> Mapping[str, PcStanding]:
+def _remembered(session: Session, grade: list[str], days: int) -> Mapping[str, PcStanding]:
     """What the PC settled in recent duel sessions, newest first, for profiles whose page loads
-    are older than the lab still judges. What another grading rule settled is not remembered:
+    are older than the lab still judges. What another grading rule or look-back settled is not remembered:
     under this one the profile is untested, not beaten."""
     out: dict[str, PcStanding] = {}
     for matchups in session.scalars(select(Duel.matchups).order_by(Duel.id.desc()).limit(REMEMBERED_SESSIONS)):
         for m in reversed(matchups or []):
             if "pc" in m and m["challenger"] not in out:
                 was = PcStanding.model_validate(m["pc"])
-                if was.grade == grade:
+                if was.grade == grade and was.days == days:
                     out[m["challenger"]] = was
     return out
 
@@ -100,7 +100,7 @@ def results(session: Session, found: Matchups, defender: str) -> Mapping[str, Pc
         if h.winner:
             loser = h.b if h.winner == "a" else h.a
             lost[loser] = standing(h, loser)
-    return {**_remembered(session, found.grade), **lost, **against(found, defender)}
+    return {**_remembered(session, found.grade, found.days), **lost, **against(found, defender)}
 
 
 # ── The old scores, as an order ───────────────────────────────────────────────────────

@@ -33,7 +33,7 @@ from .domain.background_load import LoadReport, LoadReportJSON
 from .domain.results import SiteLoads, SiteLoadsJSON
 from .domain.pipes import PipesJSON
 from .domain.devices import MachineReport, MachineReportJSON
-from .domain.lab import LabRecord, LabRecordJSON
+from .domain.lab import LabRecord, LabRecordJSON, PairWhy, SiteListJSON
 from .domain.testing_hours import TestingHours, TestingHoursJSON
 
 
@@ -57,6 +57,10 @@ class RunStatus(str, enum.Enum):
     #: look next. Its page loads count for the profile (`lab.FINISHED`). Its own status, so the
     #: head-to-heads the crown is decided from (`lab.JUDGED`) can never see it.
     FIRST_LOOK = "first_look"
+    #: A finished turn of a trial night (`nas_trial`): the NAS's Edge or the PC, on the same profile.
+    #: The PC's page loads count for the profile (`lab.FINISHED`), the NAS's never do
+    #: (`LabSample.trial`), and the head-to-heads the crown is decided from read neither.
+    NAS_TRIAL = "nas_trial"
 
 
 class Run(Base):
@@ -1356,7 +1360,31 @@ class LabSample(Base):
     # Measured by a device on trial (`PcKey.trial`). Shown for that device, never counted for a profile.
     trial: Mapped[bool] = mapped_column(Boolean, default=False)
     seq: Mapped[int] = mapped_column(Integer, default=0)
+    # What measured it (`LoadStamp`). None means it is not known, as for every load from before these.
+    extension_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # Such as "Edge 143". None means it is not known.
+    browser: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # The site list in force. None means it is not known (`lab.sites_before_stamps`).
+    sites: Mapped[list[str] | None] = mapped_column(SiteListJSON, nullable=True)
     record: Mapped[LabRecord] = mapped_column(LabRecordJSON)
+
+
+class LabPair(Base):
+    """Two tests a session ran back to back on one PC (`lab_pairs`), written once both are stored:
+    which came first, and why they were run. Append-only, and it holds no result: who won is worked
+    out from the two tests' page loads on every read, by the rule in force."""
+
+    __tablename__ = "lab_pairs"
+    __table_args__ = (UniqueConstraint("first_run_id", "second_run_id", name="uq_lab_pair_runs"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # When the second test began.
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    first_run_id: Mapped[int] = mapped_column(Integer, ForeignKey("runs.id"))
+    second_run_id: Mapped[int] = mapped_column(Integer, ForeignKey("runs.id"), index=True)
+    # The device name set in the extension. None means the extension was given no name.
+    device: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    why: Mapped[PairWhy] = mapped_column(String(16))
 
 
 class RunSiteLoads(Base):
@@ -1473,6 +1501,46 @@ class FirstLookTurn(Base):
     run_id: Mapped[int | None] = mapped_column(ForeignKey("runs.id"), nullable=True, index=True)
     # Why it was passed over. None means it was not.
     skipped: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class NasTrialNight(Base):
+    """One booked night of trying the NAS as a test device (`nas_trial`), instead of the nightly race."""
+
+    __tablename__ = "nas_trial_nights"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    booked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # None means it is still to come or under way.
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Why it ended early, or what last went wrong. None means nothing did.
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class NasTrialPair(Base):
+    """Profile a against b on the PC and on the NAS's Edge, minutes apart. ``a`` equals ``b`` when a
+    profile is measured against itself."""
+
+    __tablename__ = "nas_trial_pairs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    night_id: Mapped[int] = mapped_column(ForeignKey("nas_trial_nights.id"), index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    a: Mapped[str] = mapped_column(String(40))
+    b: Mapped[str] = mapped_column(String(40))
+    # The profile the PC had already found better. None means a profile against itself.
+    pc_winner: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    # The PC's run on a. None means it was not measured.
+    pc_a: Mapped[int | None] = mapped_column(ForeignKey("runs.id"), nullable=True)
+    # The NAS's run on a. None means it was not measured.
+    nas_a: Mapped[int | None] = mapped_column(ForeignKey("runs.id"), nullable=True)
+    # The PC's run on b. None means it was not measured.
+    pc_b: Mapped[int | None] = mapped_column(ForeignKey("runs.id"), nullable=True)
+    # The NAS's run on b. None means it was not measured.
+    nas_b: Mapped[int | None] = mapped_column(ForeignKey("runs.id"), nullable=True)
+    # Why it was not finished. None means it was, or is under way.
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class PcKey(Base):

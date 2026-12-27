@@ -3,8 +3,8 @@
 A source of tests (`test_queue`) in the nightly race's hours, and instead of the race, when the PC's
 pairs decide (`takes_over`). It works in two steps:
 
-1. **A light test of everything untried.** Each profile the PC has no loads for gets one test of one
-   load per site, in shuffled order, so each is compared with the one before and after it. These
+1. **A light test of everything untried.** Each profile that was never compared with another gets one
+   test of one load per site, in shuffled order, so each is compared with the one before and after it. These
    runs are ``RunStatus.FIRST_LOOK``: they order the testing and never pick a winner.
 2. **Head-to-heads among the fastest.** `standings` puts every tested profile on one scale from all
    its pairs. The best `FIELD` that nobody in that group beat play each other, the matchup with the
@@ -20,26 +20,24 @@ test is read from what was measured.
 from __future__ import annotations
 
 import random
-from collections import Counter, defaultdict
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from math import sqrt
 from statistics import median
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import crown_follower, duel, first_look, grade_rule, head_to_head_rank, lab, pc_order, profile_names, test_queue, verdict
+from . import crown_follower, duel, first_look, grade_rule, head_to_head_rank, lab, lab_pairs, pc_order, profile_names, test_queue, verdict
 from .config_store import get_config, save_config
 from .database import session_scope
 from .domain.allday import AlldayProfile
 from .domain.lab import HeadToHead
 from .domain.night import NightConfig, NightView, Placed
-from .domain.test_queue import Ask, Home, Tests, Want
+from .domain.test_queue import Ask, Home, Outcome, Tests, Want
 from .logging_config import get_logger
-from .models import LabSample, Run, RunStatus
+from .models import RunStatus
 from .schedule import in_blackout_now, next_daily
-from .settings_overrides import effective_fingerprint
 from .settings_profile import SQM_OFF_FINGERPRINT, is_sqm_off_profile
 
 log = get_logger("night")
@@ -58,6 +56,8 @@ ERRORS = 3
 _able: tuple[datetime, Mapping[str, list[dict]]] | None = None
 _light = True  # the step it is on
 _missed: Counter[str] = Counter()  # tests that failed, by profile
+_tests: Counter[str] = Counter()  # light tests tonight, by profile
+_untried: list[str] = []  # the profiles with no place yet: no pair on record that compares
 _errors = 0
 _playing: list[str] = []  # the group the last matchup came from
 
@@ -67,6 +67,8 @@ def reset() -> None:
     global _able, _light, _errors
     _able, _light, _errors = None, True, 0
     _missed.clear()
+    _tests.clear()
+    _untried.clear()
     _playing.clear()
 
 
@@ -155,21 +157,15 @@ def tests(home: Home, device: str | None) -> Tests:
         if _able is None:
             _able = (hours[0], _reachable(session, home))
         able = _able[1]
-        untried = [fp for fp in able if fp not in _tried(session) and _missed[fp] < first_look.TRIES] if _light else []
-    if _light and untried:
-        random.shuffle(untried)
-        for fp in untried:
-            got = yield Want(fingerprint=fp, settings=able[fp], label=f"First look · {_name(fp)}",
-                             notes=f"The night's light test, on {device}", kept_as=RunStatus.FIRST_LOOK)
-            if got.run_id is None:
-                _missed[fp] += first_look.TRIES if got.refused else 1
-                if not got.refused:
-                    return
-            else:
-                _errors = 0
-        return
+        if _light:
+            placed = {p.fingerprint for p in standings(session)}
+            _untried[:] = [fp for fp in able if fp not in placed]
     if _light:
-        _light = False
+        untried = [fp for fp in _untried if _missed[fp] < first_look.TRIES and _tests[fp] < first_look.TRIES]
+        if untried:
+            yield from _light_tests(home, device, able, untried)
+        else:
+            _light = False
         return  # the head-to-heads load each site more often, so they start as a turn of their own
     while True:
         with session_scope() as session:
@@ -178,18 +174,49 @@ def tests(home: Home, device: str | None) -> Tests:
             log.info("The night: nothing left to settle")
             test_queue.wait(test_queue.RETRY_MINUTES)
             return
-        names = {fp: _name(fp) for fp in match}
-        settings = {fp: able[fp] for fp in match}
-        for want in test_queue.there_and_back(*match, settings, names, label="Night", device=device):
-            got = yield want
-            if got.run_id is None:
-                _missed[want.fingerprint] += first_look.TRIES if got.refused else 1
-                if got.refused:
-                    break
+        ended = yield from test_queue.there_and_back(
+            *match, {fp: able[fp] for fp in match}, {fp: _name(fp) for fp in match}, why="night", label="Night",
+            device=device, on_pair=_paired)
+        if ended is not None and not _went_wrong(*ended):
+            return
+
+
+def _light_tests(home: Home, device: str | None, able: Mapping[str, list[dict]], untried: Sequence[str]) -> Tests:
+    """One test each, every one compared with the one before it. The chain starts on the live
+    settings, so that all chains hang together on one scale."""
+    global _errors
+    chain = [fp for fp in untried if fp != home.fingerprint] or [fp for fp in able if fp != home.fingerprint][:1]
+    random.shuffle(chain)
+    before: tuple[int, str] | None = None
+    for fp in (home.fingerprint, *chain):
+        got = yield Want(fingerprint=fp, settings=able[fp], label=f"First look · {_name(fp)}",
+                         notes=f"The night's light test, on {device}", kept_as=RunStatus.FIRST_LOOK)
+        if got.run_id is None:
+            if not _went_wrong(fp, got):
                 return
+            continue
+        if fp != home.fingerprint:  # that one needs no switch, so it says nothing about the firewall
             _errors = 0
-            if want.completes:
-                crown_follower.notify_run_complete(want.fingerprint)
+        _tests[fp] += 1
+        if before is not None:
+            with session_scope() as session:
+                paired = lab_pairs.record(session, before[0], got.run_id, "first_look")
+            if paired:
+                _untried[:] = [other for other in _untried if other not in (before[1], fp)]
+        before = got.run_id, fp
+
+
+def _paired(fp: str) -> None:
+    """A head-to-head pair is on record: it may have settled who wins."""
+    global _errors
+    _errors = 0
+    crown_follower.notify_run_complete(fp)
+
+
+def _went_wrong(fp: str, got: Outcome) -> bool:
+    """Count a test that didn't work out against its profile. True: go on with another one."""
+    _missed[fp] += first_look.TRIES if got.refused else 1
+    return got.refused
 
 
 def failed(why: str) -> None:
@@ -210,19 +237,11 @@ def _reachable(session: Session, home: Home) -> Mapping[str, list[dict]]:
     for fp in dict.fromkeys([home.fingerprint, *field, SQM_OFF_FINGERPRINT]):
         if fp != SQM_OFF_FINGERPRINT and is_sqm_off_profile(fp):
             continue
-        settings, wont = first_look.settings_to_reach(fp, home, field[fp]["settings"] if fp in field else None)
+        settings, wont = first_look._settings_to_reach(fp, home, field[fp]["settings"] if fp in field else None)
         if wont is None:
             out[fp] = settings
     log.info("The night: %d profiles this firewall can be put on", len(out))
     return out
-
-
-def _tried(session: Session) -> set[str]:
-    """The profiles a PC has page loads for."""
-    since = _now() - timedelta(days=first_look.DAYS)
-    return set(session.scalars(select(effective_fingerprint()).where(
-        Run.status.in_((*lab.JUDGED, RunStatus.FIRST_LOOK)), Run.started_at >= since,
-        select(LabSample.id).where(LabSample.run_id == Run.id, LabSample.trial.is_(False)).exists()).distinct()))
 
 
 def _name(fp: str) -> str:
@@ -234,15 +253,9 @@ def _name(fp: str) -> str:
 
 
 def standings(session: Session) -> list[Placed]:
-    """Every profile tested lately on one scale, the most promising first. It uses every two tests
-    that ran one right after the other, light ones too, under the grading rule in force."""
-    readings = [r for r in lab.window_readings(session, None, days=first_look.DAYS,
-                                               statuses=(*lab.JUDGED, RunStatus.FIRST_LOOK))
-                if r.condition == lab.CROWN_CONDITION]
-    pairs = defaultdict(list)
-    for x, y in first_look.neighbors(readings):
-        a, b = sorted((x, y), key=lambda r: r.fingerprint)
-        pairs[a.fingerprint, b.fingerprint].append((a, b))
+    """Every profile tested lately on one scale, the most promising first. It uses every pair on
+    record, light tests too, under the grading rule in force."""
+    pairs = lab_pairs.matches(session, days=first_look.DAYS, why=(*lab_pairs.JUDGED_WHY, "first_look"))
     rule = grade_rule.current(session) or head_to_head_rank.DEFAULT_RULE
     gaps: dict[tuple[str, str], tuple[float, int]] = {}
     count: Counter[str] = Counter()
@@ -315,11 +328,8 @@ def view(session: Session) -> NightView:
     if not _config(session).light_first and test_queue.serving() != NAME:
         busy = "Running now." if duel.active() else "Starts by itself."
         return NightView(state="race", says=busy, light_first=False, starts_at=hours[0], ends_at=hours[1])
-    left = tested = 0
-    if _able is not None and _able[0] == hours[0]:
-        tried = _tried(session)
-        tested = sum(fp in tried for fp in _able[1])
-        left = len(_able[1]) - tested
+    left = len(_untried) if _able is not None and _able[0] == hours[0] else 0
+    tested = len(_able[1]) - left if _able is not None and _able[0] == hours[0] else 0
     playing = [AlldayProfile(fingerprint=fp, name=name) for fp, name in profile_names.names_for(
         session, _playing).items()]
 

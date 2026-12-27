@@ -216,14 +216,14 @@ def _maybe_run_duel() -> bool:
         return False
     if not _schedule_due(now, hour, minute):
         return False
-    from . import first_look, night
+    from . import first_look, nas_trial, night
 
     with session_scope() as session:
         if night.takes_over(session):
             return False  # the PC's pairs decide, so the test queue has the night
-    if first_look.has_tonight():
+    if first_look.has_tonight() or nas_trial.has_tonight():
         _state["duel_last_date"] = today
-        log.info("Scheduler: a person booked the first look for tonight, so the race sits out")
+        log.info("Scheduler: a person booked the first look or a NAS trial for tonight, so the race sits out")
         return False
     try:
         duel.start(int(cfg.get("duration_minutes", 120) or 120), trigger="scheduled")

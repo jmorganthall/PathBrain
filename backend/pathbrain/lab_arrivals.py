@@ -34,14 +34,14 @@ def latest(session: Session, *, token_set: bool, limit: int = 45) -> LabArrivals
         .order_by(LabSample.id.desc()).limit(limit)
     ).all()
     names = profile_names.names_for(session, {fp for _s, _r, fp in rows if fp}) if rows else {}
-    out = []
+    out, unstamped = [], lab.sites_before_stamps(session)
     for sample, run, fp in rows:
         rec = sample.record
         waiting = run.status == RunStatus.RUNNING
         reason = None if waiting else ON_TRIAL if sample.trial else lab.why_not_counted(rec, run, fp)
         out.append(LabArrival(
             id=sample.id, at=lab._parse(rec.recorded_at) or lab.as_utc(sample.received_at),
-            device=sample.device, run_id=run.id, site=lab._site_of(rec.host, cfg.sites),
+            device=sample.device, run_id=run.id, site=lab._site_of(rec.host, sample.sites or unstamped),
             fingerprint=fp, profile=names[fp] if fp in names else fp,
             sqm_off=bool(fp) and is_sqm_off_profile(fp),
             first_paint=rec.fcp_ms, largest_paint=rec.lcp_ms,

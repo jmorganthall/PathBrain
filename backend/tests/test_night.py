@@ -6,12 +6,13 @@ from datetime import datetime, timedelta, timezone
 from itertools import pairwise
 
 import pytest
+from sqlalchemy import func, select
 
-from pathbrain import duel, first_look, lab, night, scheduler, test_queue
+from pathbrain import duel, first_look, lab, lab_pairs, night, scheduler, test_queue
 from pathbrain.config_store import save_config
 from pathbrain.database import session_scope
 from pathbrain.domain.lab import LabRecord
-from pathbrain.models import LabSample, Run, RunStatus
+from pathbrain.models import LabPair, LabSample, Run, RunStatus
 from pathbrain.settings_profile import SQM_OFF_FINGERPRINT
 
 from tests.test_allday import _until, rig  # noqa: F401 — the fixture
@@ -55,19 +56,23 @@ def _tick() -> bool:
     return True
 
 
-def _raced(a: str, b: str, gap_ms: int, pairs: int, start: int = 600) -> None:
+def _raced(a: str, b: str, gap_ms: int, pairs: int, start: int = 600, light: bool = False) -> None:
     """``pairs`` head-to-heads in which ``a`` painted ``gap_ms`` sooner, a few percent up and down."""
     with session_scope() as s:
         for i in range(pairs):
+            ran = []
             for j, fp in enumerate((a, b)):
                 at = datetime.now(timezone.utc) - timedelta(minutes=start - 20 * i - 5 * j)
-                run = Run(label="x", status=RunStatus.PC_ONLY, settings_fingerprint=fp, started_at=at,
+                run = Run(label="x", status=RunStatus.FIRST_LOOK if light else RunStatus.PC_ONLY, settings_fingerprint=fp, started_at=at,
                           finished_at=at + timedelta(minutes=2))
                 s.add(run)
                 s.flush()
                 ms = 500 + (gap_ms + i if j else 0)
                 s.add(LabSample(run_id=run.id, device="PC", seq=0, received_at=at, record=LabRecord(
                     v=2, host="wikipedia.org", recorded_at=(at + timedelta(minutes=1)).isoformat(), fcp_ms=ms, lcp_ms=2 * ms)))
+                ran.append(run.id)
+            s.flush()
+            assert lab_pairs.record(s, *ran, "first_look" if light else "night")
 
 
 def test_every_profile_gets_one_light_test_before_any_gets_a_second(client, tonight):
@@ -97,6 +102,35 @@ def test_then_the_fastest_meet_back_to_back_and_everyone_gets_a_turn(client, ton
     # Two sets on end can also leave their neighboring tests as a fair pair, so there may be more.
     assert sum(met.values()) >= 12 and len(met) >= 6
     assert client.get("/api/night").json()["state"] == "stopped" and not _tick()
+
+
+@pytest.mark.parametrize("light", [False, True])
+def test_the_nights_pairs_can_decide_the_winner_and_its_light_tests_cannot(tonight, light):
+    a, b, _c = tonight.fps
+    _raced(a, b, 100, 9, light=light)
+    with session_scope() as s:
+        assert [h.winner is not None for h in lab.crown_matchups(s).matchups] == ([] if light else [True])
+        assert night.standings(s)[0].fingerprint == a, "both say where to look"
+
+
+def test_what_the_night_measures_is_written_down_as_its_own(tonight):
+    with session_scope() as s:
+        last = s.scalar(select(func.max(Run.id))) or 0
+    assert _tick() and _tick()
+    tonight.legs.clear()
+    tonight.stop_after(4)
+    assert _tick()
+    with session_scope() as s:
+        whys = Counter(s.scalars(select(LabPair.why).where(LabPair.first_run_id > last)))
+    assert whys["night"] == 2 and whys["first_look"] >= 4 and set(whys) == {"night", "first_look"}
+
+
+def test_a_profile_whose_loads_do_not_count_is_tried_again_but_not_forever(tonight, monkeypatch):
+    monkeypatch.setattr(night.lab_pairs, "record", lambda *a: False)
+    for _ in range(first_look.TRIES):
+        assert _tick() and night._light
+    assert set(Counter(fp for fp, _q in tonight.legs).values()) == {first_look.TRIES}
+    assert _tick() and not night._light
 
 
 def test_the_live_profile_has_no_special_place(tonight):
@@ -144,7 +178,9 @@ def test_a_restart_goes_on_with_what_is_left(tonight):
     tonight.legs.clear()
     tonight.on_leg = lambda n: "measured"
     assert _tick()
-    assert len(tonight.legs) == 3 and not set(first) & {fp for fp, _q in tonight.legs}
+    again = [fp for fp, _q in tonight.legs]
+    assert again[0] == tonight.home, "so this chain hangs together with the one before"
+    assert len(again) == 4 and not set(first) & set(again[1:])
 
 
 def test_it_only_runs_in_its_hours_and_only_when_the_pcs_pairs_decide(client, tonight):
@@ -218,7 +254,7 @@ def test_one_bad_switch_costs_a_test_and_three_in_a_row_the_night(tonight, monke
         assert writes() - before <= 3, "never sent again"
         with session_scope() as s:
             assert night._stopped(s, datetime.now(timezone.utc)) is (n == 3)
-    assert not tonight.legs
+    assert {fp for fp, _q in tonight.legs} == {tonight.home}
 
 
 def test_a_pc_that_leaves_pauses_the_night(tonight):

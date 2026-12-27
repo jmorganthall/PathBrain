@@ -326,6 +326,14 @@ def _migrate_field_records(eng) -> bool:
     return _append_only(eng, "field_records")
 
 
+def _protect_lab(eng) -> bool:
+    """Make the PC's page loads and the pairs they were run in append-only. Idempotent, and it
+    changes no row. Returns whether the tables were there. A load sent twice is stopped in
+    `lab.store_batch`, not here: an older version started on this database would answer such a round
+    with an error, and the PC would send it forever."""
+    return all([_append_only(eng, table) for table in ("lab_samples", "lab_pairs")])
+
+
 def _migrate(eng=None) -> None:
     """Lightweight migrations for SQLite (additive, plus S21b's one ``scores`` rebuild).
 
@@ -363,6 +371,9 @@ def _migrate(eng=None) -> None:
             "link": "VARCHAR(8)",
             "any_time": "BOOLEAN NOT NULL DEFAULT 0",
             "trial": "BOOLEAN NOT NULL DEFAULT 0",
+            "extension_version": "VARCHAR(32)",
+            "browser": "VARCHAR(64)",
+            "sites": "JSON",
         },
         "pc_keys": {
             "trial": "BOOLEAN NOT NULL DEFAULT 0",
@@ -446,6 +457,7 @@ def _migrate(eng=None) -> None:
     _migrate_scores_unique(eng)
     _migrate_instrument_health(eng)
     _migrate_field_records(eng)
+    _protect_lab(eng)
     with eng.begin() as conn:
         for table, columns in new_columns.items():
             existing = {row[1] for row in conn.execute(text(f"PRAGMA table_info({table})"))}

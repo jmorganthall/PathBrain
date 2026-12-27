@@ -21,13 +21,13 @@ function firewall(p: GradePreview): string {
   return `Auto-apply is on, so your firewall switches to ${p.winner.name} at its next check, or when a running test ends. ${later}`;
 }
 
-export default function GradeRuleDialog({ measures, onClose, onUsed }: { measures: RankMeasure[]; onClose: () => void; onUsed: () => void }) {
+export default function GradeRuleDialog({ measures, days, onClose, onUsed }: { measures: RankMeasure[]; days: number; onClose: () => void; onUsed: () => void }) {
   const [seen, setSeen] = useState<GradePreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const look = () =>
-    api.gradePreview(measures).then(setSeen).catch((e: unknown) => setError(e instanceof Error ? e.message : "Couldn't work out the winner"));
+    api.gradePreview(measures, days).then(setSeen).catch((e: unknown) => setError(e instanceof Error ? e.message : "Couldn't work out the winner"));
   useEffect(() => {
     void look();
     // The rule is fixed while the dialog is open.
@@ -39,7 +39,7 @@ export default function GradeRuleDialog({ measures, onClose, onUsed }: { measure
     setSaving(true);
     setError(null);
     try {
-      await api.useGradeRule(seen.measures, seen.winner?.fingerprint ?? null);
+      await api.useGradeRule(seen.measures, seen.days, seen.winner?.fingerprint ?? null);
       onUsed();
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Couldn't save the rule");
@@ -71,7 +71,7 @@ export default function GradeRuleDialog({ measures, onClose, onUsed }: { measure
                 {firewall(seen)}
               </Typography>
               <Typography variant="body2" color="text.secondary">
-                Judged by {seen.label} on the last {seen.days} days: {seen.detail}
+                Judged by {seen.label} on {seen.days ? `the last ${seen.days} days of pairs` : "every pair so far"}: {seen.detail}
               </Typography>
             </>
           )}

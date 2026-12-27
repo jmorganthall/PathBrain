@@ -15,7 +15,7 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 | --- | --- | --- | --- |
 | Fewest pairs that can settle a match | 8 | `lab._enough_pairs(3)` | Not set directly. It follows from the next row and asking three questions (first paint, largest paint, smoothness). It takes a clean sweep; mixed results take more. A rule Josh chose asks one question, so it can settle at 7. Josh, 2026-12-27: "That seems arbitrary. A win is a win." |
 | Chance of a false winner aimed for | 0.05 | `lab_stats.ALPHA` | Shared between the questions asked, and tightened for looking again after every pair |
-| Days of pairs the winner rests on | 7 | `config_store.DEFAULT_CONFIG.lab.verdict_days` | Older pairs are kept but not used. The ranking card on Profile standings looks back 30 (`lab_ranking` in `api/routes_lab.py`), so the two can disagree |
+| Days of pairs the winner rests on | 0 | `domain.head_to_head_rank.GradeRule().days` | 0 means every pair, however old. It is part of the rule in force, so every view uses it. Pick 7 or 30 days in the ranking card on Profile standings; the winner follows only after a press |
 | Longest gap inside a pair, in minutes | 30 | `domain.lab.PAIR_GAP_MINUTES` | Two tests further apart than this are not a pair |
 
 ## Who is tested, and how much
@@ -30,7 +30,11 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 | Rivals in all-day testing when nobody picks any | 3 | `allday.RIVALS` | |
 | Profiles in a first look unless you type another number | 20 | `domain.first_look.FirstLookAsk().top` | |
 | Days a first look counts for ordering | 30 | `first_look.DAYS` | |
-| Failed tries before a first look skips a profile | 3 | `first_look.TRIES` | |
+| Failed tries before a first look skips a profile | 3 | `first_look.TRIES` | Also the most light tests one profile gets in a night |
+| Same-profile pairs that open a NAS trial | 20 | `nas_trial.SAME_PAIRS` | How much the NAS and the PC each vary on their own |
+| Pairs per settled matchup in a NAS trial | 20 | `nas_trial.MATCH_PAIRS` | Then the next matchup starts |
+| Days a NAS trial's pairs count | 30 | `nas_trial.DAYS` | |
+| Failed tries before a NAS trial leaves a matchup for the night | 3 | `nas_trial.TRIES` | |
 | Fastest profiles that play each other at a time, at night | 4 | `night.FIELD` | More means more matchups before any is settled |
 | Percent one pair can be off | 3 | `night.UNSURE_PCT` | A guess. A profile with few pairs is placed this much better, so one unlucky test doesn't bury it |
 | Firewall errors in a row that end a night | 3 | `night.ERRORS` | |

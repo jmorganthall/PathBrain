@@ -56,6 +56,13 @@ async def lifespan(app: FastAPI):
     # them — a deploy gate on a theory the write ledger disproved, whose real effect was
     # that an unattended update left the household unable to restore anything.
     reconcile_interrupted_runs()  # fail any runs orphaned by a previous restart
+    from . import lab_pairs
+
+    try:
+        with session_scope() as session:
+            lab_pairs.fill_from_past(session)
+    except Exception:  # noqa: BLE001 — tried again at the next start; the raw loads are all still there
+        log.exception("Head-to-head pairs could not be filled in from past tests")
     from .methodology import seed_current_methodology
 
     seed_current_methodology()  # record the interpretation methodology in play

@@ -68,7 +68,7 @@ function Details({ view, onClose, onSave }: { view: AlldayView; onClose: () => v
         {detail && (
           <>
             <Typography component="h3" variant="body2" sx={{ fontWeight: 700 }}>
-              {detail.live ? `${detail.live.name} (live) against each profile, last 7 days` : "The firewall didn't answer, so there is nothing to compare with"}
+              {detail.live ? `${detail.live.name} (live) against each profile` : "The firewall didn't answer, so there is nothing to compare with"}
             </Typography>
             {detail.live && detail.results.length === 0 && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>No back-to-back pairs on a PC yet.</Typography>}
             {detail.results.map((r) => (

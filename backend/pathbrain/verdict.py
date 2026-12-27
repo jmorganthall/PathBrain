@@ -45,27 +45,27 @@ def current(session, pooled_best_fp: str | None) -> Verdict:
     return _lab(session, cfg, ring)
 
 
-def under_grade(session, measures) -> Verdict:
-    """What the lab would answer if ``measures`` were the grading rule (`grade_rule`), for a
+def under_grade(session, measures, days: int) -> Verdict:
+    """What the lab would answer if ``measures`` over the last ``days`` (0: every pair) were the grading rule (`grade_rule`), for a
     person to read before choosing it. Nothing is recorded or followed."""
     from .config_store import get_config
     from .lab import lab_config
 
     sitting = Verdict(fingerprint=crown_fingerprint(session), source="lab_hold", policy=LAB_POLICY, detail="")
-    return _lab(session, lab_config(get_config(session)), sitting, measures)
+    return _lab(session, lab_config(get_config(session)), sitting, measures, days)
 
 
-def _lab(session, cfg, ring: Verdict, grade=None) -> Verdict:
+def _lab(session, cfg, ring: Verdict, grade=None, days: int | None = None) -> Verdict:
     """The lab's answer (`lab.decide`): the sitting crown defends, and only a profile that
     clearly beat it back to back, on ordinary page loads, takes it. ``source`` says which:
     ``lab`` (won), ``lab_tie`` (met often enough, neither side won) or ``lab_hold`` (too
-    little to judge). The lab never falls back to the ring's pick. ``grade`` tries a grading
-    rule; None takes the one in force."""
+    little to judge). The lab never falls back to the ring's pick. ``grade`` and
+    ``days`` try a grading rule; None takes the one in force."""
     from . import lab, profile_names
     from .methodology import current_judgement
     from .settings_profile import SQM_OFF_FINGERPRINT
 
-    found = lab.matchups(session, days=cfg.verdict_days, grade=grade)
+    found = lab.matchups(session, days=days, grade=grade)
     met = {fp for h in found.matchups for fp in (h.a, h.b)}
     barred = () if current_judgement(session).allow_unshaped_crown else (SQM_OFF_FINGERPRINT,)
     said = lab.decide(found, crown_fingerprint(session) or ring.fingerprint,

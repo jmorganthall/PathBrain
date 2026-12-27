@@ -264,13 +264,13 @@ def rows_from(loads: list[Load]) -> tuple[list[str], list[ProfileRow]]:
 # ── The page ──────────────────────────────────────────────────────────────────────────
 
 
-def _records(session: Session, source: Source, days: int) -> Mapping[str, Record]:
+def _records(session: Session, source: Source) -> Mapping[str, Record]:
     out: dict[str, Record] = defaultdict(Record)
     if source == "nas":
         for r in duel.standings()["standings"]:
             out[r["fingerprint"]] = Record(won=r["wins"], lost=r["losses"], unsettled=r["draws"])
         return out
-    for h in lab.matchups(session, days=days).matchups:
+    for h in lab.crown_matchups(session).matchups:
         for side, fp in (("a", h.a), ("b", h.b)):
             if h.winner is None:
                 out[fp].unsettled += 1
@@ -327,7 +327,7 @@ def build(session: Session, *, source: Source | None = None, days: int = 7) -> R
     loads, unread = (desktop, 0) if chosen == "desktop" else _nas(session, since)
     sites, rows = rows_from(loads)
 
-    records = _records(session, chosen, days)
+    records = _records(session, chosen)
     # Said here, because a profile only a PC has measured is in no NAS ranking to look it up in.
     names = profile_names.names_for(session, [r.fingerprint for r in rows])
     settings = _settings_of(session, [r.fingerprint for r in rows])

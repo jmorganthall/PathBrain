@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal, NamedTuple, Optional
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, TypeAdapter
 from sqlalchemy.types import JSON, TypeDecorator
 
 
@@ -20,6 +20,11 @@ SmoothnessMetric = Literal["layout_shift", "blocking_time", "long_task_time", "l
 #: something, clearly worse on none. "typical_and_slow": the slowest loads are judged too, and
 #: any site where a profile is clearly worse stops it from winning.
 LabRule = Literal["typical", "typical_and_slow"]
+
+
+#: Why two tests were run back to back (`lab_pairs`): the nightly race (or Run now), all-day
+#: testing, the night's head-to-heads, or a chain of light tests (the first look, the night).
+PairWhy = Literal["race", "all_day", "night", "first_look"]
 
 
 #: Why the extension says a load is no fair measurement (``FLAGS`` in ``extension/lib/lab.js``),
@@ -82,8 +87,6 @@ class LabConfig(BaseModel):
     #: follows them. Until they name a winner the sitting crown is held: no switch, no
     #: fallback to the ring.
     decides_crown: bool = False
-    #: How far back a paired match may reach.
-    verdict_days: int = 7
     #: What smoothness is read from, judged beside first and largest paint. None means
     #: smoothness is not judged and the two paints decide alone.
     smoothness_metric: Optional[SmoothnessMetric] = "layout_shift"
@@ -246,7 +249,7 @@ class LabCheckIn(BaseModel):
     locked_ok: Optional[bool] = None
     can_force: bool = False  # does its extension know forced tests (0.7.1 and later)?
     updates: Optional[SelfUpdate] = None  # None: an extension from before 0.7.3
-    trial: bool = False  # `ConnectAsk.trial`: only a forced test may use it
+    trial: bool = False  # `ConnectAsk.trial`: only a forced test or a trial night may use it
 
 
 class LabRunNow(BaseModel):
@@ -270,6 +273,8 @@ class LabTurn(BaseModel):
     #: In hours that let the PC measure while someone uses it (`testing_hours`).
     any_time: bool = False
     loads_per_site: int = 0  # how often its round loads each site
+    sites: list[str] = Field(default_factory=list)  # the site list in force
+    version: Optional[str] = None  # the extension measuring it. None: it hasn't begun, or didn't say
     page: int = 0  # the page it is on, as the PC reports it
     pages: int = 0  # pages in the round. 0: not reported
     heard: float = 0.0  # when the PC last said so, on the monotonic clock
@@ -352,8 +357,23 @@ class LabBatch(BaseModel):
     records: list[LabRecord] = Field(max_length=500)
 
 
+class LoadStamp(BaseModel):
+    """What measured a load. A part that isn't known is None, and is never guessed: every load
+    from before stamps were kept has none."""
+
+    extension_version: Optional[str] = None
+    browser: Optional[str] = None  # "Edge 143": browsers tell a website their main version only
+    sites: Optional[list[str]] = None  # the site list in force
+
+    def differs(self, other: LoadStamp) -> bool:
+        """Is it known that these are two different instruments?"""
+        return any(a is not None and b is not None and a != b for a, b in (
+            (self.extension_version, other.extension_version), (self.browser, other.browser),
+            (self.sites, other.sites)))
+
+
 class LabStored(BaseModel):
-    stored: int
+    stored: int  # 0 when this very round was stored before
     window_id: int
 
 
@@ -397,6 +417,7 @@ class WindowReading(BaseModel):
     device: Optional[str] = None  # the PC that measured it. None means it had no name
     way: Optional[Literal["tab"]] = None  # `LabRecord.way`, the same for a whole round
     link: Optional[PcLink] = None  # how that PC was connected. None means nobody had set it
+    stamp: LoadStamp = Field(default_factory=LoadStamp)
     sites: dict[str, dict[str, float]] = Field(default_factory=dict)
     #: Per site, `SLOW_PAINTS`. A site loaded once has none: one load has no slow side.
     slowest: dict[str, dict[str, float]] = Field(default_factory=dict)
@@ -551,7 +572,7 @@ class HeadToHead(BaseModel):
 
     a: str
     b: str
-    days: int
+    days: int  # how far back its pairs go. 0 means all of them
     condition: Optional[str] = None  # None means an ordinary (unloaded) link
     rule: LabRule = "typical"
     #: The grading rule in force (`grade_rule`), when a person chose one: the measures multiplied
@@ -573,7 +594,7 @@ class HeadToHead(BaseModel):
 class Matchups(BaseModel):
     """Every pair of profiles that met back to back under one load condition."""
 
-    days: int
+    days: int  # how far back the pairs go. 0 means all of them
     condition: Optional[str] = None  # None means an ordinary (unloaded) link
     grade: list[str] = Field(default_factory=list)  # `HeadToHead.grade`, the same for all
     matchups: list[HeadToHead] = Field(default_factory=list)
@@ -603,6 +624,7 @@ class PcStanding(BaseModel):
     detail: str
     #: The grading rule it was judged by (`HeadToHead.grade`). Another rule may say otherwise.
     grade: list[str] = Field(default_factory=list)
+    days: int = 0  # the look-back it was judged by (`HeadToHead.days`)
 
 
 class NextTest(BaseModel):
@@ -613,6 +635,26 @@ class NextTest(BaseModel):
     tier_name: str
     why: str
     result: Optional[PcResult] = None  # None means the PC has not tested it
+
+
+class SiteListJSON(TypeDecorator):
+    """Stores a list of site names as JSON, and checks it on every write and read."""
+
+    impl = JSON(none_as_null=True)
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        return None if value is None else _SITE_LIST.validate_python(value)
+
+    def process_result_value(self, value, dialect):
+        return None if value is None else _SITE_LIST.validate_python(value)
+
+
+_SITE_LIST = TypeAdapter(list[str])
+
+
+class SiteList(BaseModel):
+    sites: list[str]
 
 
 class LabRecordJSON(TypeDecorator):

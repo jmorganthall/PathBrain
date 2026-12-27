@@ -212,13 +212,12 @@ def tests(home: Home, device: str | None) -> Tests:
         names = profile_names.names_for(session, [here, rival])
     settings = {here: home.baseline, rival: _settings_of(rival) or []}
     # An earlier set that ended after its first pair is evened out by one that starts on the rival.
-    for want in test_queue.there_and_back(here, rival, settings, names, label="All-day", device=device,
-                                          only_back=not home_first):
-        got = yield want
-        if got.refused:
-            give_up_today(got.why)
-        if got.run_id is None:
-            return
+    ended = yield from test_queue.there_and_back(here, rival, settings, names, why="all_day", label="All-day",
+                                                 device=device, only_back=not home_first)
+    if ended is not None:
+        if ended[1].refused:
+            give_up_today(ended[1].why)
+        return
     log.info("All-day testing on %s: %s against %s, both measured", device, names[here], names[rival])
 
 
