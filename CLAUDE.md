@@ -48,7 +48,7 @@ one lands, move it into the rules above in the same PR.
 - **A stored pair.** Today `lab._pair_up` works pairs out again on every read, from which tests ran
   near each other. A pairs table written when the pair is run is being built; judging then reads that.
 - **The NAS as one more device.** Edge with the same extension already runs in its own container
-  (`edge_container.py`, `docs/edge-container.md`), on trial: only Force test now uses it and its loads
+  (`edge_container.py`, `docs/edge-container.md`), on trial: only Force test now and trial nights (`nas_trial.py`) use it, and its loads
   count toward nothing (`LabSample.trial`). If it proves itself, the headless browser goes.
 - After those: stamp each load with browser version, extension version and site list; one look-back
   instead of several; the night on the test queue too, so `duel.py` can go.
@@ -67,8 +67,9 @@ The head-to-head engine (`backend/pathbrain/`):
   work every second, else every 5); `devices.py`, `testing_hours.py`,
   `pc_rank.py`, `pc_links.py`, `pc_keys.py` — the PCs, their hours, speed, connection and keys.
 - `test_queue.py` — the one queue of tests on a PC: whose turn it is, switching, measuring, stopping,
-  and putting Josh's settings back. All-day pairs (`allday.py`), the first look (`first_look.py`) and
-  Force test now (`forced_test.py`) are its sources: they only say which profile they want next.
+  and putting Josh's settings back. All-day pairs (`allday.py`), the first look (`first_look.py`),
+  NAS trial nights (`nas_trial.py`) and Force test now (`forced_test.py`) are its sources: they only
+  say which profile they want next.
   A new kind of test is one more source. The night race (`duel.py`, through `runner.py` or
   `pc_leg.py`) still hands out its own turns; nothing else may (`test_test_queue.py`).
 - `head_to_head_rank.py` — rank profiles by any measure, for looking; `grade_rule.py` — the rule in force.

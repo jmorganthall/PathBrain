@@ -153,8 +153,9 @@ def load_condition(run: Run, sample: LabSample) -> str | None:
 #: Runs whose page loads count for the profile they ran on: finished, with the firewall's settings
 #: read before and after. Head-to-heads take ``JUDGED`` ones only (`window_readings`): a forced
 #: test has no back-to-back partner, and someone may have been using the PC. A first look is one
-#: test each, for deciding where to look next (`first_look`), not for picking a winner.
-FINISHED = (*JUDGED, RunStatus.FORCED, RunStatus.FIRST_LOOK)
+#: test each, for deciding where to look next (`first_look`), not for picking a winner. A trial
+#: night (`nas_trial`) judges the NAS, not the profiles.
+FINISHED = (*JUDGED, RunStatus.FORCED, RunStatus.FIRST_LOOK, RunStatus.NAS_TRIAL)
 
 
 def why_not_counted(rec: LabRecord, run: Run, fingerprint: str | None) -> str | None:
@@ -263,11 +264,11 @@ def _matched(x: WindowReading, y: WindowReading) -> tuple[WindowReading, WindowR
 
 def window_readings(session: Session, fingerprints: set[str] | None, *, days: int = 7,
                     now: datetime | None = None,
-                    statuses: Collection[RunStatus] = JUDGED) -> list[WindowReading]:
+                    statuses: Collection[RunStatus] = JUDGED, trial: bool = False) -> list[WindowReading]:
     """Each completed run's per-site medians, oldest first, for the head-to-heads: a forced
     test's loads count for its profile but never reach this. Only loads that count
     (`summary`'s rules) go into a median. Read from raw every time, so nothing derived is
-    stored that a later change could make stale."""
+    stored that a later change could make stale. ``trial``: those of the device on trial instead."""
     from .config_store import get_config
 
     now = now or datetime.now(timezone.utc)
@@ -276,7 +277,7 @@ def window_readings(session: Session, fingerprints: set[str] | None, *, days: in
     rows = session.execute(
         select(LabSample, Run, effective_fingerprint().label("fp"))
         .join(Run, LabSample.run_id == Run.id)
-        .where(Run.status.in_(statuses), LabSample.received_at >= since, LabSample.trial.is_(False))
+        .where(Run.status.in_(statuses), LabSample.received_at >= since, LabSample.trial.is_(trial))
         .order_by(LabSample.id)
     ).all()
     runs: dict[int, tuple[Run, str, LabSample]] = {}

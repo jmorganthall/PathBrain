@@ -20,6 +20,7 @@ import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import type { DevicesView, ForcedResult, ForcedTest, PcLink, TestDevice } from "../api/types";
 import { aboutTime, fmtAgo, parseApiDate } from "../utils/format";
 import { useNow } from "../utils/useNow";
+import NasTrial from "./NasTrial";
 import { hoursText } from "./TestingHoursDialog";
 
 interface Props {
@@ -67,7 +68,7 @@ function statusOf(device: TestDevice, view: DevicesView): { tone: Tone; text: st
   if (device.state === "gone") return { tone: "off", text: device.last_seen ? `Offline, last seen ${fmtAgo(device.last_seen)}` : "Offline" };
   if (device.kind === "pc" && !view.pc_testing_on) return { tone: "off", text: "Online, but testing on PCs is off" };
   if (device.kind === "pc" && view.chosen !== null && view.chosen !== device.name) return { tone: "off", text: `Online, but only ${view.chosen} is used` };
-  if (device.trial) return { tone: "success", text: "On trial. Tests only when you press Force test now" };
+  if (device.trial) return { tone: "success", text: "On trial. Tests only when you ask it to" };
   if (device.state === "off_hours") return { tone: "off", text: `Online. Testing hours start ${opens(device.opens_at)}` };
   if (device.state === "in_use") return { tone: "warning", text: "In use. Tests after 5 idle minutes" };
   return { tone: "success", text: device.kind === "pc" && device.joins_next_test ? "Ready, tests next" : "Ready" };
@@ -330,6 +331,7 @@ export default function DeviceRow(props: Props) {
             <Alert severity={test.state === "failed" ? "error" : "info"}>{titled(test)}: {test.message}</Alert>
           )}
           {pc && !running && <Actions {...props} />}
+          {device.trial && <NasTrial />}
           <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", md: pc ? "minmax(0, 1fr) minmax(0, 1fr)" : "minmax(0, 28rem)" }, columnGap: 5, rowGap: 2.5, alignItems: "start" }}>
             {pc && device.last_forced && <Result result={device.last_forced} trial={device.trial} />}
             <Stack spacing={1}>
