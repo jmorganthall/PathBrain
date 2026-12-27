@@ -5412,6 +5412,7 @@ export interface ResultsTable {
 /** One of the front profiles, with the shape its tests make around its dot (GET /lab/test-spread). */
 export interface TestSpread {
   fingerprint: string;
+  name: string;
   place: number;
   tests: number;
   stripped: number;
@@ -5419,6 +5420,12 @@ export interface TestSpread {
   slow_test_place: number | null; // the place its slowest test in the shape matches. null: too few tests
   best_place: number; // the places its dot could still move to with more tests
   worst_place: number;
+}
+
+export interface TestSpreads {
+  profiles: number; // how many have a place
+  kept_share: number; // the share of its tests a shape covers
+  rows: TestSpread[]; // best first
 }
 
 export type StaggerMeasure = "first_paint" | "largest_paint" | "wait_after_first_paint" | "longest_freeze";

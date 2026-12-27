@@ -14,6 +14,7 @@ import { Link as RouterLink } from "react-router-dom";
 import type { ResultsProfile, ResultsTable } from "../../api/types";
 import { COLORS, SURFACE, TEXT } from "../../theme";
 import { measured } from "../PageLoads";
+import { shapeCorners, TestShapeList, TestShapes, useTestSpread } from "../TestShapes";
 import { SqmOffChip } from "../SqmOff";
 import { count, MEASURES, ROLE_COLOR, roleOf, say, unitOf, type Cast, type Role } from "./shared";
 
@@ -111,6 +112,7 @@ export default function ProfileMap({ table, cast }: { table: ResultsTable; cast:
   const [frame, width] = useWidth();
   const [picked, setPicked] = useState<string | null>(null);
   const [hover, setHover] = useState<string | null>(null);
+  const vary = useTestSpread(table);
 
   const rows = useMemo(() => table.rows.flatMap((r) => (r.on_scale ? [{ ...r, on_scale: r.on_scale }] : [])), [table]);
   const chosen = rows.find((r) => r.fingerprint === picked) ?? rows.find((r) => r.fingerprint === cast.best) ?? rows.find((r) => r.fingerprint === cast.firewall) ?? rows[0] ?? null;
@@ -118,15 +120,16 @@ export default function ProfileMap({ table, cast }: { table: ResultsTable; cast:
   const height = Math.round(Math.min(440, Math.max(280, width * 0.56)));
   const plot = { w: Math.max(0, width - MARGIN.left - MARGIN.right), h: height - MARGIN.top - MARGIN.bottom };
   const scale = useMemo(() => {
-    const xs = rows.map((r) => r.on_scale.first_paint);
-    const ys = rows.map((r) => r.on_scale.largest_paint);
+    const corners = shapeCorners(vary.shown);
+    const xs = [...rows.map((r) => r.on_scale.first_paint), ...corners.map((c) => c.fcp_ms)];
+    const ys = [...rows.map((r) => r.on_scale.largest_paint), ...corners.map((c) => c.lcp_ms)];
     const span = (v: number[]) => {
       const lo = Math.min(...v), hi = Math.max(...v);
       const pad = Math.max((hi - lo) * 0.08, hi * 0.01, 1);
       return [lo - pad, hi + pad] as const;
     };
     return { x: span(xs), y: span(ys) };
-  }, [rows]);
+  }, [rows, vary.shown]);
   if (!rows.length) return null;
 
   const px = (v: number) => MARGIN.left + ((v - scale.x[0]) / (scale.x[1] - scale.x[0])) * plot.w;
@@ -196,6 +199,8 @@ export default function ProfileMap({ table, cast }: { table: ResultsTable; cast:
                 </g>
               )}
 
+              <TestShapes spreads={vary.shown} px={px} py={py} lit={chosen?.fingerprint ?? null} best={cast.best} />
+
               {drawn.map((d) => {
                 const on = d.row.fingerprint === chosen?.fingerprint;
                 const lit = on || d.row.fingerprint === hover;
@@ -221,6 +226,7 @@ export default function ProfileMap({ table, cast }: { table: ResultsTable; cast:
           )}
         </Box>
         <Legend cast={cast} />
+        <TestShapeList vary={vary} lit={chosen?.fingerprint ?? null} onPick={setPicked} />
         {chosen && <Detail row={chosen} role={roleOf(chosen.fingerprint, cast)} table={table} cast={cast} />}
         <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
           Corrected for the hour each profile was tested in, from the same back-to-back tests that pick the winner.{" "}

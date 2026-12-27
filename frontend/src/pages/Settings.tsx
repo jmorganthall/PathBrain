@@ -68,6 +68,7 @@ import type {
 import Loading from "../components/Loading";
 import EmptyState from "../components/EmptyState";
 import ProfileQuadrant from "../components/ProfileQuadrant";
+import { useTestSpread } from "../components/TestShapes";
 import ApplyConfirmDialog, { type ApplyConfirm } from "../components/ApplyConfirmDialog";
 import { Blurb, FoldCard, HelpTip } from "../components/Explain";
 import HeadToHeadRanking from "../components/HeadToHeadRanking";
@@ -826,6 +827,7 @@ export default function Settings() {
   const pcOnly = pcDecides && !showOld;
   const onLanded = useRef<() => void>(() => undefined);
   const { table: loads, running: runningNow, failed: loadsFailed, reload: reloadLoads } = useLiveResults(pcOnly ? "desktop" : loadSource, () => onLanded.current());
+  const vary = useTestSpread(pcOnly ? loads : null);
   const profiles = useMemo(() => nasProfiles && (pcDecides ? withPcOnly(nasProfiles, loads) : nasProfiles), [nasProfiles, loads, pcDecides]);
   const loadRows = useMemo(() => new Map((loads?.rows ?? []).map((r) => [r.fingerprint, r])), [loads]);
   const [landed, setLanded] = useState<Map<string, Change>>(new Map());
@@ -2551,6 +2553,8 @@ export default function Settings() {
               thresholds={metricThresholds}
               counted={pcOnly ? "page load" : "iteration"}
               onSelect={setScatterFp}
+              vary={pcOnly && xShown === `${LOAD_PREFIX}first_paint` && yShown === `${LOAD_PREFIX}largest_paint` ? vary : null}
+              lit={scatterFp}
             />
             {scatterFp &&
               (() => {

@@ -1,6 +1,7 @@
 import {
   CartesianGrid,
   Cell,
+  Customized,
   LabelList,
   ReferenceLine,
   ResponsiveContainer,
@@ -19,6 +20,7 @@ import type { MetricThreshold, SettingsProfile } from "../api/types";
 import type { FieldDef } from "../utils/profileFields";
 import { fmtFieldValue } from "../utils/profileFields";
 import { SQM_OFF_COLOR } from "./SqmOff";
+import { shapeCorners, TestShapeList, TestShapes, type TestVariation } from "./TestShapes";
 
 /** Whole numbers for ms-sized values, two decimals for small ones. */
 const roundTick = (v: number) => String(Math.abs(v) >= 100 ? Math.round(v) : Number(v.toFixed(2)));
@@ -45,6 +47,9 @@ interface Point {
   isActive: boolean; // currently live on the firewall → drawn as a triangle
   isBaseline: boolean; // the SQM-off baseline → drawn in fuchsia
 }
+
+/** What recharts hands a custom layer for one axis: ms to the chart's own place. */
+type AxisMap = Record<string, { scale: (v: number) => number }>;
 
 function median(xs: number[]): number {
   if (!xs.length) return 0;
@@ -140,6 +145,8 @@ export default function ProfileQuadrant({
   thresholds,
   counted = "iteration",
   onSelect,
+  vary = null,
+  lit = null,
 }: {
   profiles: SettingsProfile[];
   xField: FieldDef;
@@ -161,6 +168,10 @@ export default function ProfileQuadrant({
   // Called with a profile's fingerprint when its dot is clicked (for the select-and-act
   // panel). Omitted → dots aren't clickable.
   onSelect?: (fingerprint: string) => void;
+  /** How much the front profiles' tests vary, when the axes are FCP across and LCP up. */
+  vary?: TestVariation | null;
+  /** The profile picked, whose shape is lit. null: the winner's. */
+  lit?: string | null;
 }) {
   const theme = useTheme();
   // The third dimension drives dot OPACITY (better = fully opaque, worse fades out) —
@@ -268,6 +279,11 @@ export default function ProfileQuadrant({
   };
 
   const crowned = points.some((p) => p.isBest);
+  const corners = shapeCorners(vary?.shown ?? []);
+  const wide = (own: number[], more: number[]): [number, number] => [Math.min(...own, ...more), Math.max(...own, ...more)];
+  const xRange = wide(points.map((p) => p.x), corners.map((c) => c.fcp_ms));
+  const yRange = wide(points.map((p) => p.y), corners.map((c) => c.lcp_ms));
+  const litNow = lit ?? bestFingerprint;
   const thin = points.some((p) => !p.confident);
   return (
     <Box>
@@ -303,7 +319,7 @@ export default function ProfileQuadrant({
               type="number"
               dataKey="x"
               name={xField.label}
-              domain={["dataMin", "dataMax"]}
+              domain={xRange}
               tickFormatter={roundTick}
               tick={{ fill: theme.palette.text.secondary, fontSize: 12 }}
               label={{
@@ -318,7 +334,7 @@ export default function ProfileQuadrant({
               type="number"
               dataKey="y"
               name={yField.label}
-              domain={["dataMin", "dataMax"]}
+              domain={yRange}
               tickFormatter={roundTick}
               tick={{ fill: theme.palette.text.secondary, fontSize: 12 }}
               label={{
@@ -330,6 +346,14 @@ export default function ProfileQuadrant({
                 style: { textAnchor: "middle" },
               }}
             />
+            {vary && (
+              <Customized
+                component={({ xAxisMap, yAxisMap }: { xAxisMap?: AxisMap; yAxisMap?: AxisMap }) => {
+                  const x = xAxisMap && Object.values(xAxisMap)[0], y = yAxisMap && Object.values(yAxisMap)[0];
+                  return x && y ? <TestShapes spreads={vary.shown} px={x.scale} py={y.scale} lit={litNow} best={bestFingerprint} /> : null;
+                }}
+              />
+            )}
             {/* Uniform dot size — the third field is encoded as opacity, not size. */}
             <ZAxis range={[90, 90]} />
             <ReferenceLine x={xMid} stroke={theme.palette.divider} />
@@ -427,6 +451,7 @@ export default function ProfileQuadrant({
         ) : null}
         {onSelect ? <> <b>Click a dot</b> to apply that profile or view its run history.</> : null}
       </Typography>
+      {vary && <TestShapeList vary={vary} lit={litNow} onPick={(fp) => onSelect?.(fp)} />}
     </Box>
   );
 }
