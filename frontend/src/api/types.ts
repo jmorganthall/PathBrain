@@ -5191,6 +5191,7 @@ export interface AlldayView {
 /** GET /allday/detail: what it found so far and the profiles that can be chosen, best first. */
 export interface AlldayDetail {
   live: AlldayProfile | null; // null: the firewall could not be read
+  duels: { a: AlldayProfile; b: AlldayProfile; pairs: number; says: string; in_use: boolean; winner: "a" | "b" | null }[];
   results: { rival: AlldayProfile; pairs: number; says: string; in_use: boolean; winner: "live" | "rival" | null }[];
   choices: AlldayProfile[];
 }

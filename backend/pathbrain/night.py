@@ -1,18 +1,13 @@
-"""The night: every profile once, lightly, then head-to-heads among the fastest.
+"""The night: head-to-heads among the profiles that look best on the PC.
 
 A source of tests (`test_queue`) in the nightly race's hours, and instead of the race, when the PC's
-pairs decide (`takes_over`). It works in two steps:
+pairs decide (`takes_over`). Who plays whom is `matchmaking`'s, the same as by day (`allday`).
 
-1. **A light test of everything untried.** Each profile that was never compared with another gets one
-   test of one load per site, in shuffled order, so each is compared with the one before and after it. These
-   runs are ``RunStatus.FIRST_LOOK``: they order the testing and never pick a winner.
-2. **Head-to-heads among the fastest.** `standings` puts every tested profile on one scale from all
-   its pairs. The best `FIELD` that nobody in that group beat play each other, the matchup with the
-   fewest pairs first. One that falls behind drops out and the next takes its place.
-
-No profile is the one to beat: the live one takes part on its results, like any other. But a winner
-is only replaced by one that beat it (`lab.decide`), so one of the group that won a matchup and lost
-none meets the current winner next.
+**Only when the PC has compared too few profiles to pick from** (fewer than `matchmaking.FIELD`) does
+the night begin with one light test of everything: one load per site, in shuffled order, so each is
+compared with the one before and after it. These runs are ``RunStatus.FIRST_LOOK``: they order the
+testing and never pick a winner. After that, untried profiles wait until a person asks for a first
+look (`first_look`).
 
 The night ends with its hours. A PC in use, a crash or a restart only interrupts it: what is left to
 test is read from what was measured.
@@ -21,19 +16,16 @@ from __future__ import annotations
 
 import random
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
-from math import sqrt
-from statistics import median
 
 from sqlalchemy.orm import Session
 
-from . import crown_follower, duel, first_look, grade_rule, head_to_head_rank, lab, lab_pairs, pc_order, profile_names, test_queue, verdict
+from . import crown_follower, duel, first_look, lab, lab_pairs, matchmaking, profile_names, test_queue
 from .config_store import get_config, save_config
 from .database import session_scope
 from .domain.allday import AlldayProfile
-from .domain.lab import HeadToHead
-from .domain.night import NightConfig, NightView, Placed
+from .domain.night import NightConfig, NightView
 from .domain.test_queue import Ask, Home, Outcome, Tests, Want
 from .logging_config import get_logger
 from .models import RunStatus
@@ -43,29 +35,25 @@ from .settings_profile import SQM_OFF_FINGERPRINT, is_sqm_off_profile
 log = get_logger("night")
 
 NAME = "The night"
-#: How many of the fastest play each other at a time.
-FIELD = 4
-#: How far one pair can be off, in percent. A profile's place is read this much better than measured,
-#: less with every pair, so one unlucky test doesn't bury it. A guess until real PC noise is known.
-UNSURE_PCT = 3.0
 #: Firewall errors in a row that end the night.
 ERRORS = 3
 
 #: What was worked out for the night that starts at the first item: which profiles this firewall can
 #: be put on, with the settings. Working it out reads the whole run history.
 _able: tuple[datetime, Mapping[str, list[dict]]] | None = None
-_light = True  # the step it is on
+_light = True  # giving light tests, or not looked yet whether they are needed
 _missed: Counter[str] = Counter()  # tests that failed, by profile
 _tests: Counter[str] = Counter()  # light tests tonight, by profile
-_untried: list[str] = []  # the profiles with no place yet: no pair on record that compares
+_untried: list[str] = []  # those still waiting for a light test: no pair on record that compares
+_to_try = 0  # how many the light tests began with. 0: none were needed
 _errors = 0
 _playing: list[str] = []  # the group the last matchup came from
 
 
 def reset() -> None:
     """Forget everything (tests, and each new night)."""
-    global _able, _light, _errors
-    _able, _light, _errors = None, True, 0
+    global _able, _light, _to_try, _errors
+    _able, _light, _to_try, _errors = None, True, 0, 0
     _missed.clear()
     _tests.clear()
     _untried.clear()
@@ -115,7 +103,7 @@ def _stopped(session: Session, now: datetime) -> bool:
 def switch(session: Session, light_first: bool) -> None:
     """Test this way at night, or (False) leave the night to the old race, from its next start on."""
     save_config(session, {"night": {"light_first": light_first}})
-    log.info("The night %s", "tests lightly first" if light_first else "is the old race's")
+    log.info("The night %s", "is the PC's" if light_first else "is the old race's")
     if not light_first:
         test_queue.halt(NAME, "The night was switched back to the old race.")
 
@@ -146,7 +134,7 @@ def due(session: Session, now: datetime) -> Ask | None:
 
 
 def tests(home: Home, device: str | None) -> Tests:
-    global _able, _light, _errors
+    global _able, _light, _to_try, _errors
     with session_scope() as session:
         hours = _hours(session, _now())
         if hours is None:
@@ -158,18 +146,22 @@ def tests(home: Home, device: str | None) -> Tests:
             _able = (hours[0], _reachable(session, home))
         able = _able[1]
         if _light:
-            placed = {p.fingerprint for p in standings(session)}
-            _untried[:] = [fp for fp in able if fp not in placed]
+            placed = {p.fingerprint for p in matchmaking.standings(session)} & set(able)
+            needed = _to_try > 0 or len(placed) < matchmaking.FIELD
+            _untried[:] = [fp for fp in able if fp not in placed] if needed else []
+            _to_try = len(able) if needed else 0
     if _light:
         untried = [fp for fp in _untried if _missed[fp] < first_look.TRIES and _tests[fp] < first_look.TRIES]
         if untried:
             yield from _light_tests(home, device, able, untried)
         else:
             _light = False
+            test_queue.hurry()
         return  # the head-to-heads load each site more often, so they start as a turn of their own
     while True:
         with session_scope() as session:
-            match = next_match(session, [fp for fp in able if _missed[fp] < first_look.TRIES])
+            match, _playing[:] = matchmaking.next_match(
+                session, lambda fp: fp in able and _missed[fp] < first_look.TRIES)
         if match is None:
             log.info("The night: nothing left to settle")
             test_queue.wait(test_queue.RETRY_MINUTES)
@@ -249,74 +241,6 @@ def _name(fp: str) -> str:
         return profile_names.names_for(session, [fp])[fp]
 
 
-# ── Who is fastest so far, and who plays whom ───────────────────────────────────────────
-
-
-def standings(session: Session) -> list[Placed]:
-    """Every profile tested lately on one scale, the most promising first. It uses every pair on
-    record, light tests too, under the grading rule in force."""
-    pairs = lab_pairs.matches(session, days=first_look.DAYS, why=(*lab_pairs.JUDGED_WHY, "first_look"))
-    rule = grade_rule.current(session) or head_to_head_rank.DEFAULT_RULE
-    gaps: dict[tuple[str, str], tuple[float, int]] = {}
-    count: Counter[str] = Counter()
-    for key, of_two in pairs.items():
-        found = head_to_head_rank.rule_match(of_two, rule)
-        if found.gaps:
-            gaps[key] = (median(found.gaps), len(found.gaps))
-            for fp in key:
-                count[fp] += len(found.gaps)
-    out: list[Placed] = []
-    for group in head_to_head_rank._groups(gaps):  # groups that never met: each around its own middle
-        places = head_to_head_rank._places({k: g for k, g in gaps.items() if k[0] in group}, sorted(group))
-        middle = median(places.values())
-        out += [Placed(fingerprint=fp, behind_pct=at - middle, pairs=count[fp]) for fp, at in places.items()]
-    return sorted(out, key=lambda p: (p.behind_pct - UNSURE_PCT / sqrt(p.pairs), p.fingerprint))
-
-
-def next_match(session: Session, able: Sequence[str]) -> tuple[str, str] | None:
-    """The next two to test against each other: among the best `FIELD` that nobody of them beat, the
-    matchup with the fewest pairs. When those are all settled or too close, the field grows by one.
-    One that won and never lost goes to the current winner first."""
-    met: dict[frozenset[str], HeadToHead] = {
-        frozenset((h.a, h.b)): h for h in lab.crown_matchups(session).matchups}
-
-    def result(fp: str, other: str) -> str:
-        key = frozenset((fp, other))
-        return pc_order.standing(met[key], fp).result if key in met else "open"
-
-    field: list[str] = []
-    for placed in standings(session):
-        fp = placed.fingerprint
-        if fp not in able or any(result(fp, other) in ("lost", "behind") for other in field):
-            continue
-        field = [other for other in field if result(other, fp) not in ("lost", "behind")] + [fp]
-        if len(field) < FIELD:
-            continue
-        if match := _least_met(field, met, result):
-            break
-    else:
-        match = _least_met(field, met, result)
-    _playing[:] = field
-    winner = verdict.crown_fingerprint(session)
-    if winner in able:
-        for fp in field:
-            against = {result(fp, other) for other in able if other != fp}
-            if fp != winner and "won" in against and "lost" not in against and result(fp, winner) == "open":
-                return fp, winner
-    return match
-
-
-def _least_met(field: Sequence[str], met: Mapping[frozenset[str], HeadToHead],
-               result: Callable[[str, str], str]) -> tuple[str, str] | None:
-    """Of the unsettled matchups in ``field``, the one with the fewest pairs, the better placed first."""
-    def pairs(match: tuple[str, str]) -> int:
-        key = frozenset(match)
-        return met[key].pairs if key in met else 0
-
-    still = [(a, b) for i, a in enumerate(field) for b in field[i + 1:] if result(a, b) == "open"]
-    return min(still, key=pairs, default=None)
-
-
 # ── What the page shows ─────────────────────────────────────────────────────────────────
 
 
@@ -329,7 +253,7 @@ def view(session: Session) -> NightView:
         busy = "Running now." if duel.active() else "Starts by itself."
         return NightView(state="race", says=busy, light_first=False, starts_at=hours[0], ends_at=hours[1])
     left = len(_untried) if _able is not None and _able[0] == hours[0] else 0
-    tested = len(_able[1]) - left if _able is not None and _able[0] == hours[0] else 0
+    tested = _to_try - left if _able is not None and _able[0] == hours[0] else 0
     playing = [AlldayProfile(fingerprint=fp, name=name) for fp, name in profile_names.names_for(
         session, _playing).items()]
 
@@ -347,10 +271,10 @@ def view(session: Session) -> NightView:
     if _stopped(session, now):
         return say("stopped", "Stopped for tonight.")
     if mine:
-        return say("testing", "Giving each untried profile one light test." if _light
-                   else "Head-to-heads among the fastest so far.")
+        return say("testing", "Giving each untried profile one light test." if _light and _untried
+                   else "Head-to-heads between the profiles that look best on your PC.")
     _device, why = test_queue.waiting_for(session, now)
     return say("waiting", why or "The next test starts within a few minutes.")
 
 
-__all__ = ["due", "failed", "next_match", "standings", "stop", "switch", "takes_over", "tests", "view"]
+__all__ = ["due", "failed", "stop", "switch", "takes_over", "tests", "view"]

@@ -684,5 +684,5 @@ def decide(found: Matchups, sitting: str | None, names: Mapping[str, str],
         return LabDecision(outcome="hold", fingerprint=champion, detail=(
             f"the crown has at most {max(h.pairs for h in mine)} back-to-back desktop pairs against anyone, "
             "too few to judge, so it stays where it is"))
-    return LabDecision(outcome="tie" if tied else "won", fingerprint=champion, tied_with=tied,
+    return LabDecision(outcome="tie" if tied else "won", fingerprint=champion, tied_with=tied, beat=won,
                        detail="; ".join(said))

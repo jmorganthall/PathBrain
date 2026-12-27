@@ -12,7 +12,7 @@ from .allday import AlldayProfile
 class NightConfig(BaseModel):
     """The ``night`` config section. Its hours are the nightly race's (``duel``)."""
 
-    #: Light tests first, then the fastest against each other. False: the old race has the night.
+    #: Head-to-heads between the profiles that look best on the PC. False: the old race has the night.
     light_first: bool = True
     #: A person ended a night early: nothing before this. None: nobody did.
     stopped_until: Optional[datetime] = None
@@ -36,6 +36,6 @@ class NightView(BaseModel):
     light_first: bool = True
     starts_at: Optional[datetime] = None  # None means no night is scheduled
     ends_at: Optional[datetime] = None  # None means no night is scheduled
-    tested: int = 0  # profiles with at least one test. 0 with ``untried`` 0: not looked up yet tonight
+    tested: int = 0  # of the light tests that open the night, when it needs any: how many are done
     untried: int = 0
     playing: list[AlldayProfile] = Field(default_factory=list)  # the fastest so far: a hint, not a winner

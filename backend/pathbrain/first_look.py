@@ -34,7 +34,7 @@ from statistics import mean, median
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import allday, desktop, device_times, duel, known_good, lab, lab_pairs, pc_order, profile_names, test_queue
+from . import allday, desktop, device_times, duel, known_good, lab, lab_pairs, matchmaking, pc_order, profile_names, test_queue
 from .allday import _settings_of
 from .config_store import get_config
 from .database import session_scope
@@ -56,7 +56,7 @@ log = get_logger("first_look")
 NAME = "The first look"
 
 #: Tests older than this no longer show, and no longer order anything.
-DAYS = 30
+DAYS = matchmaking.DAYS
 #: A profile whose test fails this often is passed over, so it can't hold up the rest.
 TRIES = 3
 #: Switching and settling, on top of the PC's own turn.

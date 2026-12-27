@@ -9,13 +9,13 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from tests.faults import FaultyProvider
 
-from pathbrain import allday, coordinator, desktop, duel, job_queue, lab, scheduler, test_queue, testing_hours, update_gate, updates
+from pathbrain import allday, coordinator, desktop, duel, job_queue, lab, matchmaking, scheduler, test_queue, testing_hours, update_gate, updates
 from pathbrain.config_store import save_config
 from pathbrain.database import session_scope
 from pathbrain.domain.lab import LabRecord
 from pathbrain.domain.update import PressResult
 from pathbrain.domain.testing_hours import TestingHours, TestingWindow
-from pathbrain.models import AlldayPair, FirewallWrite, LabSample, Run, RunStatus, TestingHoursSetting
+from pathbrain.models import AlldayPair, FirewallWrite, LabPair, LabSample, Run, RunStatus, TestingHoursSetting
 from pathbrain.providers import mock as mock_mod
 from pathbrain.session_runtime import ResilientProvider
 from pathbrain.settings_profile import SQM_OFF_FINGERPRINT, fingerprint, normalize
@@ -41,6 +41,7 @@ def rig(monkeypatch):
     with session_scope() as s:
         s.query(AlldayPair).delete()
         s.query(FirewallWrite).delete()
+        s.query(LabPair).delete()
         s.query(LabSample).delete()
         s.query(Run).filter(Run.status == RunStatus.RUNNING).update({"status": RunStatus.FAILED})
         s.add(Run(label="seed", status=RunStatus.COMPLETE, settings=settings, settings_fingerprint=fw.rival))
@@ -500,3 +501,93 @@ def test_the_details_show_results_and_choices(client, rig, monkeypatch):
     assert rig.rival in [c["fingerprint"] for c in got["choices"]]
     view = _state(client)
     assert view["pairs_today"] == 1 and not view["automatic"]
+
+
+# ── PathBrain picks who plays ─────────────────────────────────────────────────────────────
+
+
+@pytest.fixture()
+def picking(rig, monkeypatch):
+    """Nobody chose a list, and light tests put fast and next ahead of the live settings and slow."""
+    from tests.test_night import _raced
+
+    monkeypatch.setattr(duel, "ring_order", lambda session: [rig.fps["slow"]])  # the old race's favorite
+    rig.fps = {}
+    with session_scope() as s:
+        for name, quantum in (("fast", 3000), ("next", 4000), ("slow", 5000)):
+            settings = [{**p, "quantum": quantum} if i == 0 else p for i, p in enumerate(normalize(rig.discover()))]
+            fp = rig.fps[name] = fingerprint(settings)
+            s.add(Run(label="seed", status=RunStatus.COMPLETE, settings=settings, settings_fingerprint=fp))
+        save_config(s, {"allday": {"profiles": []}})
+    rig.fast, rig.next, rig.slow = rig.fps.values()
+    _raced(rig.fast, rig.next, 10, 1, 900, light=True)
+    _raced(rig.next, rig.home, 100, 1, 800, light=True)
+    _raced(rig.home, rig.slow, 100, 1, 700, light=True)
+    _raced(SQM_OFF_FINGERPRINT, rig.fast, 300, 1, 600, light=True)
+    return rig
+
+
+def test_by_day_the_best_on_the_pc_play_each_other_and_the_settings_go_back(client, picking, monkeypatch):
+    monkeypatch.setattr(matchmaking, "FIELD", 2)
+    _pair()
+    assert [fp for fp, _q in picking.legs] == [picking.fast, picking.next, picking.next, picking.fast]
+    assert _quantum() == BASE and coordinator.owner() is None
+    with session_scope() as s:
+        assert lab.head_to_head(s, picking.fast, picking.next).pairs == 2, "these can pick a winner"
+    view = _state(client)
+    assert view["automatic"] and view["pairs_today"] == 2
+    assert [p["fingerprint"] for p in view["profiles"]] == [picking.fast, picking.next]
+    (duel_now,) = client.get("/api/allday/detail").json()["duels"]
+    assert {duel_now["a"]["fingerprint"], duel_now["b"]["fingerprint"]} == {picking.fast, picking.next}
+    assert (duel_now["pairs"], duel_now["winner"]) == (2, None)
+
+
+def test_the_day_takes_turns_and_never_uses_sqm_off(picking):
+    for _ in range(6):
+        _pair()
+    sets = [frozenset(fp for fp, _q in picking.legs[i:i + 4]) for i in range(0, 24, 4)]
+    assert len(set(sets)) == 6 and SQM_OFF_FINGERPRINT not in frozenset().union(*sets)
+    assert _quantum() == BASE
+
+
+def test_a_duel_cut_short_starts_with_the_other_side_next(picking, monkeypatch):
+    monkeypatch.setattr(matchmaking, "FIELD", 2)
+    _only_one(monkeypatch)
+    _pair()
+    _pair()
+    assert [fp for fp, _q in picking.legs] == [picking.fast, picking.next, picking.next, picking.fast]
+
+
+def test_pairs_from_a_pc_in_use_settle_nothing_but_take_their_turn(picking, monkeypatch):
+    monkeypatch.setattr(matchmaking, "FIELD", 3)
+    monkeypatch.setattr(lab, "load_condition", lambda run, sample: lab.IN_USE if run.status == RunStatus.PC_ONLY else None)
+    for _ in range(3):
+        _pair()
+    assert len({frozenset(fp for fp, _q in picking.legs[i:i + 4]) for i in range(0, 12, 4)}) == 3
+
+
+def test_a_duelist_whose_switch_could_interrupt_traffic_waits_for_the_night(picking, monkeypatch):
+    monkeypatch.setattr(matchmaking, "FIELD", 2)
+    monkeypatch.setattr(allday.known_good, "quiet_fields", lambda session: frozenset())
+    test_queue._not_before = 0.0
+    assert test_queue.step()
+    _until(lambda: not test_queue.active())
+    assert not picking.legs and picking.reconfigures == 0
+
+
+@pytest.mark.parametrize("lands", [True, False])
+def test_a_switch_between_duelists_that_times_out_is_not_sent_again(picking, monkeypatch, lands):
+    """A duel is four writes: to the first, across, back across, and home."""
+    monkeypatch.setattr(matchmaking, "FIELD", 2)
+
+    def leg(n):
+        if n == 1:
+            picking.fail_next("timeout", land=lands)  # the switch across
+        return "measured"
+
+    picking.on_leg = leg
+    test_queue._not_before = 0.0
+    assert test_queue.step()
+    _until(lambda: not test_queue.active())
+    assert _quantum() == BASE and coordinator.owner() is None
+    assert picking.calls.count("apply_many") == (4 if lands else 3) and len(picking.legs) == (4 if lands else 1)

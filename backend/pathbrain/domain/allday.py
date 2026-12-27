@@ -11,7 +11,8 @@ class AlldayConfig(BaseModel):
     """The ``allday`` config section. Off until a person turns it on."""
 
     enabled: bool = False
-    #: Fingerprints to test the live settings against. Empty: PathBrain picks the best few.
+    #: Fingerprints to test the live settings against. Empty: the ones that
+    #: look best on the PC play each other.
     profiles: list[str] = Field(default_factory=list)
     #: Nothing starts before this. None: not paused.
     paused_until: Optional[datetime] = None
@@ -32,8 +33,8 @@ class AlldayView(BaseModel):
     says: str
     paused_until: Optional[datetime] = None
     automatic: bool  # PathBrain picked the profiles
-    profiles: list[AlldayProfile]  # what it would test against the live settings
-    pairs_today: int  # both halves measured, in the last 24 hours
+    profiles: list[AlldayProfile]  # who is playing: each other, or the live settings when a person picked them
+    pairs_today: int  # in the last 24 hours
 
 
 class AlldaySet(BaseModel):
@@ -61,9 +62,21 @@ class AlldayResult(BaseModel):
     winner: Optional[Literal["live", "rival"]] = None  # None means neither has clearly won
 
 
+class AlldayDuel(BaseModel):
+    """Two of the profiles that are playing each other now, over all their pairs of one kind."""
+
+    a: AlldayProfile
+    b: AlldayProfile
+    pairs: int
+    says: str  # a, measure by measure
+    in_use: bool  # measured in hours when someone may have been using the PC
+    winner: Optional[Literal["a", "b"]] = None  # None means neither has clearly won
+
+
 class AlldayDetail(BaseModel):
     """What opens on a press: the results so far and the profiles that can be chosen."""
 
     live: Optional[AlldayProfile] = None  # None means the firewall could not be read
+    duels: list[AlldayDuel]  # empty when a person picked the profiles
     results: list[AlldayResult]
     choices: list[AlldayProfile]  # best first

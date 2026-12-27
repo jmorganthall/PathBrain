@@ -72,7 +72,7 @@ def _lab(session, cfg, ring: Verdict, grade=None, days: int | None = None) -> Ve
                       profile_names.names_for(session, met) if met else {}, barred)
     source = {"won": "lab", "tie": "lab_tie", "hold": "lab_hold"}[said.outcome]
     return Verdict(fingerprint=said.fingerprint, source=source, policy=LAB_POLICY,
-                   detail=said.detail, duel_champion=ring.duel_champion)
+                   detail=said.detail, duel_champion=ring.duel_champion, proven=bool(said.beat))
 
 
 def now(session) -> Verdict:

@@ -21,6 +21,9 @@ design below) it will
    **unreachable** from the live environment (differs in a non-writable field, the same
    ``environment_signature`` guard the challenger race uses).
 
+**Only a proven winner is applied.** When the PC's pairs decide, a profile that sits on top without
+having won a match (`Verdict.proven`) is no reason to change the settings a person has in use.
+
 The apply is deliberately **mirror, no hysteresis**: the crown itself has none (the
 profile that wins, wins — see ``settings_profile``), and the follower just keeps the
 firewall on whoever that is. The churn ledger is what tells the user whether that
@@ -538,7 +541,9 @@ def _do_check() -> dict:  # noqa: PLR0912, PLR0915 — one linear decision ladde
         result["on_crown"] = on_crown
 
         if not on_crown and result["enabled"]:
-            if target_sqm_off:
+            if not governing.proven:
+                skip = "no profile has won on the PC yet, so the settings in use stay"
+            elif target_sqm_off:
                 skip = "crown is the 'SQM off' profile — the follower never disables shaping"
             elif live_sqm_off:
                 skip = "SQM is currently off on a pipe — the follower never toggles shaping on/off"
