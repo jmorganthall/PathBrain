@@ -241,7 +241,7 @@ def test_the_line_up_shows_the_pc_order_and_why(client, monkeypatch):
 
 
 @pytest.mark.parametrize("decides, enabled, idle, passes", [
-    (True, True, "idle", 1),
+    (True, True, "idle", 2),
     (True, True, "active", 5),  # someone is using the PC
     (True, True, None, 5),  # no PC has checked in
     (True, False, "idle", 5),  # PC testing is off, so the PC gets no turn
@@ -256,23 +256,112 @@ def test_the_nas_steps_back_only_while_a_pc_can_measure(monkeypatch, decides, en
     asked = []
     try:
         with session_scope() as s:
-            save_config(s, {"lab": {"decides_crown": decides, "enabled": enabled}})
+            save_config(s, {"lab": {"decides_crown": decides, "enabled": enabled}, "duel": {"nas_iterations_with_pc": 2}})
         monkeypatch.setattr(duel_mod, "leg_overrides", lambda n, _only: asked.append(n) or {})
         d, applied = _ring(monkeypatch, {CROWN: MID, "pcfast00000x": FAST}, {CROWN: 50.0, "pcfast00000x": 60.0})
     finally:
         desktop.reset()
         with session_scope() as s:
-            save_config(s, {"lab": {"enabled": False}})
+            save_config(s, {"lab": {"enabled": False}, "duel": {"nas_iterations_with_pc": 0}})
     assert d.iterations_run == passes * len(applied)
     assert asked[-1] == passes  # the browser's own cap moves with it
 
 
 def test_the_nas_passes_can_be_changed(client):
     try:
-        assert client.get("/api/duel/config").json()["nas_iterations_with_pc"] == 1
+        assert client.get("/api/duel/config").json()["nas_iterations_with_pc"] == 0
         assert client.put("/api/duel/config", json={"nas_iterations_with_pc": 3}).status_code == 200
         assert client.get("/api/duel/config").json()["nas_iterations_with_pc"] == 3
-        assert client.put("/api/duel/config", json={"nas_iterations_with_pc": 0}).status_code == 422
+        assert client.put("/api/duel/config", json={"nas_iterations_with_pc": -1}).status_code == 422
     finally:
         with session_scope() as s:
-            save_config(s, {"duel": {"nas_iterations_with_pc": 1}})
+            save_config(s, {"duel": {"nas_iterations_with_pc": 0}})
+
+
+# ── The PC measures alone ─────────────────────────────────────────────────────────────
+
+
+@pytest.fixture()
+def pc_alone(monkeypatch):
+    """A free PC and a race that asks nothing of the NAS. ``turns`` is how each PC turn ends."""
+    from datetime import datetime, timezone
+
+    from pathbrain import desktop, pc_leg
+    from pathbrain.models import LabSample
+    from tests.test_lab import _rec
+
+    desktop.reset()
+    desktop.check_in(device="pc", idle="idle", measuring=None, version="1", clock=None)
+    turns = {"ends": lambda n: "measured", "runs": [], "paints": {}}
+    # The firewall the PC-only turn reads is the profile the ring applied last.
+    monkeypatch.setattr(pc_leg, "get_provider", lambda: type("Fw", (), {"discover": lambda self: _applied[-1]})())
+    monkeypatch.setattr(pc_leg, "normalize", lambda live: [{"label": "wan", "fp": live}])
+    monkeypatch.setattr(pc_leg, "fingerprint", lambda settings: settings[0]["fp"])
+
+    def turn(run_id, cfg, *, stopped, beat, **_kw):
+        turns["runs"].append(run_id)
+        if len(turns["runs"]) > 80:
+            duel_mod.cancel()
+        ended = turns["ends"](len(turns["runs"]))
+        if ended == "measured":
+            with session_scope() as s:
+                paint = turns["paints"][s.get(Run, run_id).settings_fingerprint]
+                rec = _rec(fcp=paint["fcp"] + len(turns["runs"]), lcp=paint["lcp"] + len(turns["runs"]),
+                           at=datetime.now(timezone.utc))
+                s.add(LabSample(run_id=run_id, device="pc", seq=0, record=rec))
+        return ended
+
+    monkeypatch.setattr(desktop, "give_turn", turn)
+    with session_scope() as s:
+        save_config(s, {"lab": {"decides_crown": True, "enabled": True}, "duel": {"nas_iterations_with_pc": 0}})
+    yield turns
+    desktop.reset()
+    with session_scope() as s:
+        s.query(LabSample).filter(LabSample.run_id.in_(turns["runs"])).delete()
+        save_config(s, {"lab": {"enabled": False}})
+
+
+def test_the_pc_alone_settles_a_match_and_the_nas_measures_nothing(monkeypatch, pc_alone):
+    pc_alone["paints"] = {CROWN: MID, "pcfast00000x": FAST}
+    d, applied = _ring(monkeypatch, {}, {CROWN: 90.0, "pcfast00000x": 50.0})
+    first = d.matchups[0]
+    assert (first["challenger"], first["verdict"], first["pc"]["pairs"]) == ("pcfast00000x", "challenger", 8)
+    assert d.iterations_run == 0 and len(applied) == len(pc_alone["runs"])
+    with session_scope() as s:
+        runs = s.query(Run).filter(Run.id.in_(pc_alone["runs"])).all()
+        assert {r.status for r in runs} == {RunStatus.PC_ONLY} and {r.job_group for r in runs} == {f"duel-{d.id}"}
+
+
+def test_a_pc_that_gives_no_round_leaves_the_turn_to_the_nas(monkeypatch, pc_alone):
+    pc_alone["paints"] = {CROWN: MID, "pcfast00000x": FAST}
+    pc_alone["ends"] = lambda n: "not_started" if n == 3 else "measured"
+    d, _ = _ring(monkeypatch, {}, {CROWN: 90.0, "pcfast00000x": 50.0})
+    assert d.iterations_run == 5  # one full-depth turn, and the match still ends on the PC's pairs
+    assert d.matchups[0]["verdict"] == "challenger" and d.matchups[0]["pc"]["result"] == "won"
+    with session_scope() as s:
+        lost = s.get(Run, pc_alone["runs"][2])
+        assert lost.status == RunStatus.FAILED and "didn't start" in lost.error
+
+
+def test_settings_that_move_during_a_pc_turn_drop_its_loads(monkeypatch, pc_alone):
+    from pathbrain import pc_leg
+    from pathbrain.domain.lab import LabConfig
+
+    pc_alone["paints"] = {CROWN: MID, "other": MID}
+    _applied[:] = [CROWN]
+    pc_alone["ends"] = lambda n: _applied.append("other") or "measured"
+    run_id, ended = pc_leg.measure("x", "x", LabConfig(), job_group="duel-1", on_created=lambda _id: None)
+    with session_scope() as s:
+        run = s.get(Run, run_id)
+        assert ended == "failed" and run.status == RunStatus.FAILED and "changed mid-run" in run.error
+
+
+def test_background_traffic_still_needs_the_nas(monkeypatch, pc_alone):
+    with session_scope() as s:
+        save_config(s, {"background_load": {"enabled": True}})
+    try:
+        d, applied = _ring(monkeypatch, {}, {CROWN: 90.0, "pcfast00000x": 50.0})
+    finally:
+        with session_scope() as s:
+            save_config(s, {"background_load": {"enabled": False}})
+    assert not pc_alone["runs"] and d.iterations_run == len(applied)
