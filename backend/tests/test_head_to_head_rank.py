@@ -191,3 +191,12 @@ def test_what_another_rule_settled_is_not_remembered(crowned):
         assert "rk-old" in pc_order._remembered(s, ["largest_paint"])
         assert "rk-old" not in pc_order._remembered(s, [])
         s.rollback()
+
+
+def test_a_new_lab_measure_can_be_ranked_by_at_once(client, monkeypatch):
+    monkeypatch.setitem(lab._FROM_RECORD, "longest_wait", lambda r: r.lcp_ms - r.fcp_ms)
+    monkeypatch.setitem(lab.METRIC_WORDS, "longest_wait", "longest wait")
+    _race("rk-a", "rk-b", 8, {"fcp": 200, "lcp": 1000}, {"fcp": 400, "lcp": 600})
+    option = client.get("/api/lab/ranking").json()["options"][-1]
+    assert (option["label"], option["combines"]) == ("Longest wait", False)  # not known to be never 0
+    assert client.get("/api/lab/ranking?measure=longest_wait&days=5").json()["rows"][0]["fingerprint"] == "rk-b"

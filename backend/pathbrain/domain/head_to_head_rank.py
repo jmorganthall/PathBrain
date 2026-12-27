@@ -8,9 +8,9 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-#: What profiles can be ranked by. Any of them alone; several `MULTIPLIED` ones together.
-RankMeasure = Literal["first_paint", "largest_paint", "first_paint_slowest", "largest_paint_slowest",
-                      "time_to_first_byte", "layout_shift", "blocking_time", "long_task_time", "long_task_count"]
+#: What profiles can be ranked by: every measure the lab reads from a page load, and each paint's
+#: slowest load (`head_to_head_rank.offered`). Any alone; several `MULTIPLIED` ones together.
+RankMeasure = str
 #: Times, which are never 0. A product with a measure that can be 0 would be 0 for any page
 #: that has none of it, however slow the page was.
 MULTIPLIED: tuple[RankMeasure, ...] = ("first_paint", "largest_paint", "first_paint_slowest",

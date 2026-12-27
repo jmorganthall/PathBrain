@@ -24,7 +24,6 @@ from datetime import datetime, timezone
 from itertools import combinations
 from math import exp, log
 from statistics import mean, median
-from typing import get_args
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -37,11 +36,10 @@ from .lab_loads import _UNITS
 from .models import LabSample, Run
 from .settings_profile import SQM_OFF_FINGERPRINT
 
-LABELS: dict[RankMeasure, str] = {
+#: Short names. Any other measure goes by the lab's own words for it (`lab.METRIC_WORDS`).
+_SHORT: dict[RankMeasure, str] = {
     "first_paint": "FCP", "largest_paint": "LCP", "first_paint_slowest": "Slowest FCP",
-    "largest_paint_slowest": "Slowest LCP", "time_to_first_byte": "Time to first byte",
-    "layout_shift": "Layout shift", "blocking_time": "Blocking time",
-    "long_task_time": "Long task time", "long_task_count": "Long tasks"}
+    "largest_paint_slowest": "Slowest LCP"}
 DEFAULT_RULE: tuple[RankMeasure, ...] = ("first_paint", "largest_paint")
 
 
@@ -49,18 +47,30 @@ class RuleRefused(ValueError):
     """These measures can't make one ranking."""
 
 
+def offered() -> list[RankMeasure]:
+    """Every measure profiles can be ranked by, the paints first. A new lab measure joins by itself."""
+    return [*_SHORT, *(m for m in lab._FROM_RECORD if m not in _SHORT)]
+
+
+def _name(m: RankMeasure) -> str:
+    return _SHORT[m] if m in _SHORT else lab.METRIC_WORDS[m].capitalize()
+
+
 def checked(asked: Collection[RankMeasure]) -> list[RankMeasure]:
-    rule = [m for m in get_args(RankMeasure) if m in asked]
+    unknown = sorted(set(asked) - set(offered()))
+    if unknown:
+        raise RuleRefused(f"the lab has no measure called {unknown[0]!r}")
+    rule = [m for m in offered() if m in asked]
     if not rule:
         raise RuleRefused("choose at least one measure")
-    zero = [LABELS[m] for m in rule if m not in MULTIPLIED]
+    zero = [_name(m) for m in rule if m not in MULTIPLIED]
     if len(rule) > 1 and zero:
         raise RuleRefused(f"{zero[0]} can be 0, so it can only rank profiles by itself")
     return rule
 
 
 def label(rule: Sequence[RankMeasure]) -> str:
-    return " × ".join(LABELS[m] for m in rule)
+    return " × ".join(_name(m) for m in rule)
 
 
 def _values(w: WindowReading, site: str, rule: Sequence[RankMeasure]) -> Mapping[RankMeasure, float] | None:
@@ -245,9 +255,9 @@ def ranking(session: Session, measures: Collection[RankMeasure] = DEFAULT_RULE, 
             pairs_needed=enough - pairs[fp] if short else 0))
     return Ranking(
         measures=rule, label=label(rule), decides_by=list(grade_rule.current(session)), days=days, condition=condition,
-        options=[RankOption(measure=m, label=LABELS[m], unit=_UNITS[m] if m in _UNITS else "ms",
-                            combines=m in MULTIPLIED) for m in get_args(RankMeasure)],
+        options=[RankOption(measure=m, label=_name(m), unit=_UNITS[m] if m in _UNITS else "ms",
+                            combines=m in MULTIPLIED) for m in offered()],
         pairs=sum(len(m.gaps) for m in matches.values()), pairs_to_rank=enough, rows=rows)
 
 
-__all__ = ["DEFAULT_RULE", "LABELS", "RuleRefused", "ranking"]
+__all__ = ["DEFAULT_RULE", "RuleRefused", "offered", "ranking"]

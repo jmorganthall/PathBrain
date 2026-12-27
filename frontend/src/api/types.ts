@@ -5013,16 +5013,8 @@ export interface LabLoads {
   profiles: { fingerprint: string; name: string; loads: number; left_out: { reason: string; loads: number }[] }[];
 }
 
-export type RankMeasure =
-  | "first_paint"
-  | "largest_paint"
-  | "first_paint_slowest"
-  | "largest_paint_slowest"
-  | "time_to_first_byte"
-  | "layout_shift"
-  | "blocking_time"
-  | "long_task_time"
-  | "long_task_count";
+/** A measure name from `Ranking.options`; the server decides which there are. */
+export type RankMeasure = string;
 
 export interface RankOption {
   measure: RankMeasure;
