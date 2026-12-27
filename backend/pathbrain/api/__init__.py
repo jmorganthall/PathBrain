@@ -33,6 +33,7 @@ from . import (
     routes_firewall,
     routes_results,
     routes_results_table,
+    routes_spread_of_tests,
     routes_run,
     routes_score,
     routes_settings,
@@ -55,6 +56,7 @@ api_router.include_router(routes_night.router, tags=["devices"])
 api_router.include_router(routes_testing_time.router, tags=["devices"])
 api_router.include_router(routes_results.router, tags=["results"])
 api_router.include_router(routes_results_table.router, tags=["results"])
+api_router.include_router(routes_spread_of_tests.router, tags=["results"])
 api_router.include_router(routes_history.router, tags=["history"])
 api_router.include_router(routes_score.router, tags=["score"])
 api_router.include_router(routes_config.router, tags=["config"])

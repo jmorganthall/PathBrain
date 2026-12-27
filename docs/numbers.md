@@ -16,6 +16,10 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 | Fewest pairs before testing treats a match as finished | 8 | `lab._enough_pairs(3)` | The winner doesn't wait for it: whoever is ahead wins. Not set directly. It follows from the next row and asking three questions (first paint, largest paint, smoothness). It takes a clean sweep; mixed results take more. A rule Josh chose asks one question, so it can settle at 7. Josh, 2026-12-27: "That seems arbitrary. A win is a win." |
 | Chance of finishing a match by luck | 0.05 | `lab_stats.ALPHA` | As above. Shared between the questions asked, and tightened for looking again after every pair |
 | Days of pairs the winner rests on | 0 | `domain.head_to_head_rank.GradeRule().days` | 0 means every pair, however old. It is part of the rule in force, so every view uses it. Pick 7 or 30 days in the ranking card on Profile standings; the winner follows only after a press |
+| Profiles that get a shape on the FCP × LCP chart | 10 | `spread_of_tests.TOP` | "Perhaps the top 10", Josh, 2026-12-27. Only for looking, like the next three |
+| Share of a profile's tests its shape covers | 0.8 | `spread_of_tests.KEPT_SHARE` | The rest, furthest from the dot, are left out as outliers |
+| Fewest tests that make a shape | 5 | `spread_of_tests.MIN_TESTS` | |
+| Standard errors a dot is given to move each way | 1.64 | `spread_of_tests.SURE_SIGMA` | About 9 in 10 stay inside. It gives "more tests could put it #1 to #6" |
 | Longest gap inside a pair, in minutes | 30 | `domain.lab.PAIR_GAP_MINUTES` | Two tests further apart than this are not a pair |
 
 ## Who is tested, and how much

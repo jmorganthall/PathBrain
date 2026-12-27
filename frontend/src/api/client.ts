@@ -74,6 +74,7 @@ import type {
   ResultsRunning,
   ResultsSource,
   ResultsTable,
+  TestSpreads,
   VerdictOut,
   AiConfig,
   AiModel,
@@ -714,6 +715,7 @@ export const api = {
   // The Profiles table's page-load columns: one row per profile, opening to its sites
   resultsTable: (source: ResultsSource | null) =>
     request<ResultsTable>(`/results-table${source ? `?source=${source}` : ""}`),
+  testSpread: () => request<TestSpreads>("/lab/test-spread"),
   onFirewall: () => request<OnFirewall>("/settings/on-firewall"),
   resultsRunning: () => request<ResultsRunning | null>("/results-table/running"),
 
