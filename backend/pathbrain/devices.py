@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from sqlalchemy import distinct, func, select
 from sqlalchemy.orm import Session
 
-from . import desktop, device_times, extension_package, forced_test, lock_test, pc_keys, pc_links, pc_rank, test_plans, testing_hours
+from . import desktop, device_times, extension_package, forced_test, pc_keys, pc_links, pc_rank, test_plans, testing_hours
 from .domain.devices import DevicesView, RoundEstimate, TestDevice
 from .domain.lab import LAB_METRICS, LabConfig
 from .lab import METRIC_WORDS, as_utc
@@ -55,7 +55,7 @@ def view(session: Session, cfg: LabConfig, *, token_set: bool) -> DevicesView:
             kind="pc", name=seen.device, state=state, pages=0, measures=measures)
         pcs[seen.device] = known.model_copy(update={
             "state": state, "last_seen": seen.at, "extension_version": seen.version, "updates": seen.updates,
-            "locked_ok": seen.locked_ok, "can_lock_test": seen.can_lock_test and state != "gone",
+            "locked_ok": seen.locked_ok,
             "clock_skew_s": seen.clock_skew_s if skewed else None,
             "cannot_force": forced_test.refusal(seen.device, cfg),
             "joins_next_test": up is not None and up.device == seen.device})
@@ -64,6 +64,7 @@ def view(session: Session, cfg: LabConfig, *, token_set: bool) -> DevicesView:
         pcs[name] = TestDevice(kind="pc", name=name, state="gone", cannot_force=forced_test.OFFLINE, pages=0, measures=measures)
     links = pc_links.current(session)
     hours, now = testing_hours.current(session), datetime.now(timezone.utc)
+    turn = desktop.turn()
     for name, pc in pcs.items():
         pc.has_key = name in keyed
         pc.link = links[name] if name in links else None
@@ -71,11 +72,10 @@ def view(session: Session, cfg: LabConfig, *, token_set: bool) -> DevicesView:
         if pc.hours is not None and testing_hours.open_window(pc.hours, now) is None:
             pc.opens_at = testing_hours.next_open(pc.hours, now)
         pc.rank = ranks[name] if name in ranks else None
-        pc.lock_test = lock_test.latest(name)
         took = device_times.times(session, name)
         pc.round = RoundEstimate(seconds=took.round_s(device_times.pages(cfg)), rounds=took.rounds, basis=took.basis)
         pc.forced_seconds = forced_test.about_seconds(session, name, None, cfg)
-        pc.seconds_left = device_times.left_in_turn(session) if pc.state == "measuring" else None
+        pc.seconds_left = device_times.left_in_turn(session) if turn is not None and turn.device == name and pc.state == "measuring" else None
         pc.last_forced = forced_test.latest_result(session, name, cfg)
     listed = sorted(pcs.values(), key=lambda d: (d.state == "gone", d.rank.place if d.rank else len(pcs) + 1, d.name or ""))
     return DevicesView(

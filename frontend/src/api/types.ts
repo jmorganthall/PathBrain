@@ -5142,14 +5142,6 @@ export interface PcRank {
 
 export type PcLink = "wired" | "wifi";
 
-/** What Test while locked found on one PC, in words. */
-export interface LockTest {
-  device: string | null;
-  at: string;
-  lines: string[];
-  done: boolean;
-}
-
 /** Hours a PC may measure in, on the days they begin (0 is Monday). An end at or before the start
  *  is on the next day. */
 export interface TestingWindow {
@@ -5207,9 +5199,6 @@ export interface TestDevice {
   /** Can its extension install new versions itself? null: the server, not heard from, or too old to say. */
   updates: "on" | "ask" | "none" | null;
   cannot_force: string | null;
-  /** Connected, with an extension that knows the lock test. */
-  can_lock_test: boolean;
-  lock_test: LockTest | null; // null: not run since PathBrain started
   last_forced: ForcedResult | null;
   has_key: boolean; // connected with "Connect this browser", so it can be disconnected
   link: PcLink | null; // as set by a person; null: the server, or not set
