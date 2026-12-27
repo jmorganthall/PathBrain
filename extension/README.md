@@ -170,7 +170,7 @@ page was hidden, the screen drew less often than every 50 ms, a missing first or
 the processor at least 60% busy. PathBrain keeps those loads, leaves them out of the results and
 counts them by profile. A load that is only slow is a result and counts.
 
-**Test while locked** (also a button on PathBrain's Devices page) checks that this computer can still
+**Test while locked** checks that this computer can still
 measure with its screen locked and its display off. `start-lab-browser.cmd` starts the separate profile, in Edge
 (or Chrome: `start-lab-browser.cmd chrome`). Setup steps and the occlusion flags Windows needs are in
 `docs/plan-loaded-ab.md`.

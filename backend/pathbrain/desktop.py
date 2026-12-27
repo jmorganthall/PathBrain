@@ -99,7 +99,7 @@ def forget(device: str) -> None:
 
 
 def check_in(*, device: str | None, idle: str | None, measuring: int | None,
-             version: str | None, clock: datetime | None, can_force: bool = False, can_lock_test: bool = False,
+             version: str | None, clock: datetime | None, can_force: bool = False,
              locked_ok: bool | None = None, page: int = 0, pages: int = 0, updates: SelfUpdate | None = None,
              now: datetime | None = None) -> None:
     """Record one ask from the desktop. ``measuring`` names the run it is measuring for;
@@ -111,7 +111,7 @@ def check_in(*, device: str | None, idle: str | None, measuring: int | None,
     skew = round((clock - now).total_seconds(), 1) if clock else None
     with _lock:
         _checkins[device] = LabCheckIn(at=now, device=device, idle=idle, version=version,
-                                       clock_skew_s=skew, can_force=can_force, can_lock_test=can_lock_test,
+                                       clock_skew_s=skew, can_force=can_force,
                                        locked_ok=locked_ok, updates=updates)
         if (measuring is not None and _turn is not None and _turn.run_id == measuring
                 and _turn.device == device):
@@ -306,6 +306,15 @@ def next_in_hours(chosen: str | None, for_minutes: int, now: datetime | None = N
                 and not _in_lock_test(c.device)]
         able = [d for d in able if _link(d) != "wifi"] or able
         return max(able, key=lambda d: (_scores[d] if d in _scores else 0.0, d), default=None)
+
+
+def taken_back(device: str) -> bool:
+    """Did somebody start using this PC before the turn it was given had begun?"""
+    now = datetime.now(timezone.utc)
+    with _lock:
+        if _turn is None or _turn.started or device not in _checkins:
+            return False
+        return not _may_measure(_checkins[device], now)
 
 
 def ready(now: datetime | None = None, chosen: str | None = None) -> bool:

@@ -26,7 +26,7 @@ def detail(session: Session = Depends(get_session)) -> AlldayDetail:
 @router.put("/allday", response_model=AlldayView)
 def change(ask: AlldaySet, session: Session = Depends(get_session)) -> AlldayView:
     """Turn it on or off, or choose its profiles. While it is on, PathBrain switches the live
-    firewall profile during the testing hours set on a PC, and puts it back after every pair."""
+    firewall profile during the testing hours set on a PC, and puts it back after one or two pairs."""
     try:
         allday.change(session, ask)
     except allday.CannotSet as exc:

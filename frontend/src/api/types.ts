@@ -2433,7 +2433,16 @@ export interface DuelWeatherDistance {
   legs_stamped?: number;
 }
 
+/** Where a match stands on the PC's back-to-back pairs, in words. */
+export interface PcStanding {
+  result: string;
+  pairs: number;
+  detail: string;
+}
+
 export interface DuelMatchup {
+  // Set when the PC decided this match; the Overall fields are then the NAS's old reading.
+  pc?: PcStanding;
   incumbent: string;
   challenger: string;
   // True when the side ahead took an undecided match (not statistically clear, still a win).
@@ -2885,7 +2894,10 @@ export interface DuelLive {
   // The most recent legs in run order — the strip that shows the cadence.
   legs?: DuelLeg[];
   reference?: { fingerprint: string | null; name: string | null; label: string | null };
-  design?: { belt_every: number; seats: number; browser_only: boolean };
+  // `pc_decides`: only the PC's pairs end these matches, so each seat's `pc` is the score.
+  design?: { belt_every: number; seats: number; browser_only: boolean; pc_decides?: boolean };
+  // On a seat: where the match stands on the PC's back-to-back pairs. Null before the first.
+  pc?: PcStanding | null;
   stage?: string;
   // The leg in flight: which profile is on the firewall right now (the belt or a seat),
   // whether it is still being applied or already measuring, and — from the status route —
@@ -2929,6 +2941,8 @@ export interface DuelLeg {
   overall: number | null;
   severity: number | null;
   run_id?: number | null;
+  // Measured on the PC alone, so it has no Overall.
+  pc_only?: boolean;
 }
 
 export interface DuelOpenMatch {
@@ -5195,14 +5209,6 @@ export interface PcRank {
 
 export type PcLink = "wired" | "wifi";
 
-/** What Test while locked found on one PC, in words. */
-export interface LockTest {
-  device: string | null;
-  at: string;
-  lines: string[];
-  done: boolean;
-}
-
 /** Hours a PC may measure in, on the days they begin (0 is Monday). An end at or before the start
  *  is on the next day. */
 export interface TestingWindow {
@@ -5229,7 +5235,6 @@ export interface AlldayView {
   state: "off" | "paused" | "testing" | "restoring" | "waiting";
   says: string;
   paused_until: string | null;
-  every_minutes: number;
   automatic: boolean; // PathBrain picked the profiles
   profiles: AlldayProfile[];
   pairs_today: number;
@@ -5260,9 +5265,6 @@ export interface TestDevice {
   /** Can its extension install new versions itself? null: the server, not heard from, or too old to say. */
   updates: "on" | "ask" | "none" | null;
   cannot_force: string | null;
-  /** Connected, with an extension that knows the lock test. */
-  can_lock_test: boolean;
-  lock_test: LockTest | null; // null: not run since PathBrain started
   last_forced: ForcedResult | null;
   has_key: boolean; // connected with "Connect this browser", so it can be disconnected
   link: PcLink | null; // as set by a person; null: the server, or not set
@@ -5312,6 +5314,9 @@ export interface ResultsSite {
 
 export interface ResultsProfile {
   fingerprint: string;
+  name: string;
+  label: string;
+  is_sqm_off: boolean;
   loads: number;
   forced_loads: number;
   tests: number;

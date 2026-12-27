@@ -48,7 +48,7 @@ from . import desktop
 from . import host_adjust
 from . import host_pressure
 from . import lab
-from . import pc_order
+from . import pc_leg, pc_order
 from .config_store import get_config
 from .database import session_scope
 from .domain.lab import Matchups, NextTest, PcStanding
@@ -1302,9 +1302,10 @@ def iterations_per_round(cfg: dict | None) -> int:
 
 def pc_leg_iterations(cfg: dict) -> int:
     """NAS iterations for a leg the PC is free to measure, when the PC decides the crown
-    (``duel.nas_iterations_with_pc``, 1 by default), never more than an ordinary leg runs."""
-    asked = cfg["nas_iterations_with_pc"] if "nas_iterations_with_pc" in cfg else 1
-    return max(1, min(int(asked), iterations_per_round(cfg)))
+    (``duel.nas_iterations_with_pc``), never more than an ordinary leg runs. 0, the default: the
+    PC measures alone (`pc_leg`)."""
+    asked = cfg["nas_iterations_with_pc"] if "nas_iterations_with_pc" in cfg else 0
+    return max(0, min(int(asked), iterations_per_round(cfg)))
 
 
 #: How many pairs a head-to-head could plausibly add before "how many more rounds?" stops
@@ -3053,11 +3054,13 @@ def contender_order(
 
 #: The reference leg opening/closing a cycle, or a challenger's leg within it.
 class _Leg:
-    __slots__ = ("fp", "role", "run_id", "value", "severity", "why_missing", "index", "position", "crown", "host")
+    __slots__ = ("fp", "role", "run_id", "value", "severity", "why_missing", "index", "position", "crown", "host",
+                 "pc_only")
 
     def __init__(self, fp: str, role: str, run_id: int | None, value: float | None,
                  severity: float | None, why_missing: str | None, index: int, position: int,
-                 crown: dict[str, float] | None = None, host: list[float] | None = None):
+                 crown: dict[str, float] | None = None, host: list[float] | None = None,
+                 pc_only: bool = False):
         self.fp = fp
         self.role = role            # "belt" | "challenger"
         self.run_id = run_id
@@ -3068,6 +3071,7 @@ class _Leg:
         self.position = position    # slot within its cycle (belt = 0)
         self.crown = crown          # {crown metric: subscore} for this leg, or None
         self.host = host            # log host readings (``host_adjust``), or None
+        self.pc_only = pc_only      # measured on the PC alone, so it has no Overall (`pc_leg`)
 
 
 class _Seat:
@@ -3853,7 +3857,7 @@ def _leg_in_flight(fp: str, profile: dict, role: str, seat_index: int | None) ->
 def _ring_live(*, matchups_done: int, inc: dict, seats_list: list[_Seat], current: _Seat | None,
                legs_tape: list[dict], cadence: int, n_seats: int, only_browser: bool,
                min_pairs: int, max_pairs: int, min_margin: float, streak_needed: int,
-               stage: str, leg: dict | None = None) -> dict:
+               stage: str, leg: dict | None = None, pc_decides: bool = False) -> dict:
     """The ring as structured state: every seated match's scoreboard, the recent legs in run
     order, the design it is running under, and the **leg in flight** (``leg``: which
     profile is on the firewall right now, and the run measuring it). The top level is the
@@ -3875,6 +3879,8 @@ def _ring_live(*, matchups_done: int, inc: dict, seats_list: list[_Seat], curren
             for m, v in seat.crown_deltas.items() if any(d is not None for d in v)
         }
         board["lever"] = dict(seat.lever) if seat.lever else None
+        pc = seat.pc or seat.pc_before
+        board["pc"] = pc.model_dump(mode="json") if pc is not None else None
         boards.append(board)
     if boards:
         head = boards[seats_list.index(current)] if current in seats_list else boards[0]
@@ -3915,6 +3921,7 @@ def _ring_live(*, matchups_done: int, inc: dict, seats_list: list[_Seat], curren
             "belt_every": cadence,
             "seats": n_seats,
             "browser_only": only_browser,
+            "pc_decides": pc_decides,
         },
         "stage": stage,
         # Which profile the ring is measuring at this moment — the belt or a seat — so the
@@ -4127,7 +4134,7 @@ def _run_ring(
             matchups_done=len(matchups), inc=inc, seats_list=seated, current=current,
             legs_tape=legs_tape, cadence=cadence, n_seats=n_seats, only_browser=only_browser,
             min_pairs=min_pairs, max_pairs=max_pairs, min_margin=min_margin,
-            streak_needed=streak_needed, stage=stage, leg=leg,
+            streak_needed=streak_needed, stage=stage, leg=leg, pc_decides=pc_decides,
         ))
         if explore_board is not None:
             last_live["explore"] = explore_board
@@ -4146,6 +4153,29 @@ def _run_ring(
         leg_state["phase"] = "measuring"
         last_live["leg"] = dict(leg_state)
         _set_live(duel_id, dict(last_live))
+
+    def _pc_only_leg(fp: str, profile: dict, role: str, position: int, seat: _Seat | None,
+                     run_id: int, ended: str) -> _Leg:
+        _state["run_id"] = None
+        if run_cancelled(run_id):
+            _state["cancel"] = True  # the jobs feed's X on a leg stops the session, as below
+        run_ids.append(run_id)
+        counters["legs"] += 1
+        with session_scope() as session:
+            session.get_one(Duel, duel_id).run_ids = list(run_ids)
+        measured = ended == "measured"
+        who = _leg_in_flight(fp, profile, role, None)
+        leg = _Leg(fp, role, run_id, None, None, None if measured else "the PC's test failed",
+                   counters["legs"], position, pc_only=measured)
+        legs_tape.append({
+            "index": leg.index, "fingerprint": fp, "name": who["name"], "label": who["label"],
+            "role": role, "position": position, "overall": None,
+            "severity": None, "run_id": run_id, "crown": None, "pc_only": measured,
+            **({} if measured else {"failed": leg.why_missing}),
+        })
+        if seat is not None:
+            seat.legs += 1
+        return leg
 
     def _run_leg(fp: str, profile: dict, role: str, position: int, seat: _Seat | None) -> _Leg:
         lease.check()  # never write the firewall on an evicted lease
@@ -4199,14 +4229,25 @@ def _run_ring(
         # Asked before every leg: with a PC free the NAS only opens the run for it; with none
         # the NAS measures at full depth, so the time is not wasted.
         n_iterations = leg_iterations
+        label = f"duel · {profile.get('name') or profile['label']}"
+        notes = f"Duel #{duel_id}: {inc['label']} (belt) vs {opponents}"
         if pc_decides:
             with session_scope() as session:
-                lab_cfg = lab.lab_config(get_config(session))
+                config = get_config(session)
+            lab_cfg = lab.lab_config(config)
             if lab_cfg.enabled and desktop.ready(chosen=lab_cfg.device):
                 n_iterations = pc_leg_iterations(cfg)
+                if n_iterations == 0 and config["background_load"]["enabled"]:
+                    n_iterations = 1  # the NAS's run is what makes the background traffic
+        if n_iterations == 0:
+            run_id, ended = pc_leg.measure(label, notes, lab_cfg, job_group=f"duel-{duel_id}",
+                                           on_created=_leg_run_created)
+            if ended != "no_pc" or _state["cancel"]:
+                return _pc_only_leg(fp, profile, role, position, seat, run_id, ended)
+            n_iterations = leg_iterations  # no round from the PC after all: the NAS measures
         run_id, ok, completed = run_chunk(
-            label=f"duel · {profile.get('name') or profile['label']}",
-            notes=f"Duel #{duel_id}: {inc['label']} (belt) vs {opponents}",
+            label=label,
+            notes=notes,
             iterations=n_iterations,
             teardown=False,  # keep Chromium warm across the whole ladder
             job_group=f"duel-{duel_id}",
@@ -4249,6 +4290,10 @@ def _run_ring(
         return leg
 
     def _resolve(seat: _Seat, leg: _Leg, flanks: list[_Leg]) -> None:
+        if leg.pc_only or (leg.value is not None and flanks and all(f.pc_only for f in flanks)):
+            # No Overall to compare: the PC's own pairs hold this round (`_adjudicate_on_pc`).
+            seat.bad_streak = 0
+            return
         usable = [f for f in flanks if f.value is not None]
         if leg.value is None or not usable:
             seat.bad_streak += 1
@@ -4756,11 +4801,13 @@ def _run_ring(
             # Rotate which seat takes which slot from cycle to cycle, so no seat is always
             # the one nearest (or furthest from) the opening belt leg.
             seat = seated[(cycle + slot) % len(seated)]
+            on_pc = seat.pc or seat.pc_before
+            tally = (f"PC pair {(on_pc.pairs if on_pc is not None else 0) + 1}" if pc_decides else
+                     f"round {seat.sprt.pairs + 1} ({seat.sprt.wins_incumbent}-{seat.sprt.wins_challenger})")
             _live(seat, (
                 f"Match {len(matchups) + 1 + seated.index(seat)} · "
                 f"{inc.get('name') or inc['label']} (belt) defends vs "
-                f"{seat.profile.get('name') or seat.profile['label']} ({seat.why}) — round "
-                f"{seat.sprt.pairs + 1} ({seat.sprt.wins_incumbent}-{seat.sprt.wins_challenger})"
+                f"{seat.profile.get('name') or seat.profile['label']} ({seat.why}) — {tally}"
             ), leg=_leg_in_flight(seat.fp, seat.profile, "challenger", seated.index(seat)))
             pending.append((seat, _run_leg(seat.fp, seat.profile, "challenger", slot + 1, seat)))
         counters["cycles"] += 1

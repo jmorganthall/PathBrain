@@ -1,11 +1,15 @@
 """All-day testing: the live settings against known good profiles, a pair at a time.
 
-At most every `AlldayConfig.every_minutes`, during the hours a person allowed on a PC
-(`testing_hours`; none set means any hour it is idle), one **pair** runs: the settings that are live and one rival are measured back
-to back on that PC, and the live settings go straight back on. So the network is on its own
-settings except for the two or so minutes a rival is measured, whatever goes wrong starts from a
-known place, and other jobs fit in between. A pair costs two switches, whichever side goes first,
-and the order alternates.
+While a PC is free in the hours a person allowed on it (`testing_hours`; none set means any hour
+it is idle), one **set** follows another: two pairs of the settings that are live and one rival,
+measured back to back on that PC as live, rival, rival, live. So a set costs two switches, each
+side goes first once, and it starts and ends on the live settings. Anything that needs the
+pipeline or the firewall waiting its turn ends a set after its first pair, with the live settings
+back on. Between sets the pipeline is free, so queued jobs, monitoring, the crown follower, the
+nightly race and a waiting update all get in.
+
+There is no pause between sets. The write ledger found that one setting took the line down, never
+how often PathBrain wrote (`firewall_guard`), and that setting is never written.
 
 The NAS measures nothing here, so its runs are ``RunStatus.PC_ONLY``: the lab judges them and the
 NAS rankings never see them. Loads from hours that allow a PC in use are judged apart.
@@ -24,6 +28,8 @@ hands each one over once it has been tried enough.
   Pausing, turning it off, a PC that goes away and an error all end in `_put_back`. If the
   firewall doesn't answer, `keep_promises` tries again, also at the next start.
 - Settings somebody changed meanwhile are left as they are.
+- Someone starting to use the PC ends the pair before its next round of page loads, unless the
+  hours allow that.
 - One firewall error pauses it for 12 hours.
 """
 from __future__ import annotations
@@ -37,7 +43,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from . import coordinator, desktop, duel, job_queue, known_good, lab, profile_names, run_now, testing_hours
+from . import coordinator, desktop, duel, job_queue, known_good, lab, profile_names, run_now, testing_hours, update_gate
 from .blind_ab import _settings_of
 from .config_store import get_config, save_config
 from .database import session_scope
@@ -62,10 +68,14 @@ CHOICES = 12
 SETTLE_S = 10.0
 #: Lab measures that aren't milliseconds.
 NOT_MS = ("layout_shift", "long_task_count")
-#: A pair needs about 5 minutes, and never more than twice a turn's own limits.
+#: A pair starts only if its hours have this long left. It needs about 4.
 PAIR_MINUTES = 8
-#: Kept clear before the nightly race.
-NIGHT_MARGIN_MINUTES = 30
+#: Kept clear before the nightly race, so a pair under way ends in time.
+NIGHT_MARGIN_MINUTES = 10
+#: After a pair that didn't work out on the PC, or settings changed by hand.
+RETRY_MINUTES = 5
+#: After finding nothing to switch to.
+NOTHING_MINUTES = 10
 #: Closing the test tab on the PC means "not now": wait this long.
 SHOOED_MINUTES = 60
 #: How long until settings that could not be put back are tried again.
@@ -81,6 +91,7 @@ _not_before = 0.0  # monotonic
 _retry_at = 0.0  # monotonic
 _owes: bool | None = None  # is a pair still open? None: not looked up since the start
 _picks: tuple[float, list[str]] | None = None
+_at_home: list | None = None  # the live settings as read when the set under way began
 
 
 class CannotSet(ValueError):
@@ -97,9 +108,10 @@ class _ChangedByHand(Exception):
 
 def reset() -> None:
     """Forget everything (tests)."""
-    global _running, _restoring, _stop, _not_before, _retry_at, _owes, _picks
+    global _running, _restoring, _stop, _not_before, _retry_at, _owes, _picks, _at_home
     with _lock:
         _running = _restoring = False
+        _at_home = None
         _stop, _not_before, _retry_at, _owes, _picks = None, 0.0, 0.0, None, None
 
 
@@ -240,8 +252,12 @@ def _waiting_for(session: Session, now: datetime) -> tuple[str | None, str | Non
     owner = coordinator.owner()
     if owner and not _running:
         return None, f"Waiting for {coordinator.describe(owner)} to finish."
+    if coordinator.waiting():
+        return None, "Waiting for another test to start."
     if job_queue.pending():
         return None, "Waiting for the jobs in the queue."
+    if update_gate.waiting():
+        return None, "Waiting for PathBrain to update."
     left = run_now.minutes_to_nightly(config, now)
     if left is not None and left < NIGHT_MARGIN_MINUTES:
         return None, "Tonight's race is about to start."
@@ -267,7 +283,7 @@ def step(*, hold: bool = False) -> bool:
     """Scheduler tick: start a pair if one is due. True when it did. ``hold``: the server is short
     of memory or busy, so nothing scheduled may start."""
     global _running, _stop
-    if hold or _running or _owes or time.monotonic() < _not_before:
+    if hold or _running or _owes is not False or time.monotonic() < _not_before:
         return False
     now = _now()
     with session_scope() as session:
@@ -280,26 +296,25 @@ def step(*, hold: bool = False) -> bool:
         lab_cfg = lab.lab_config(get_config(session)).model_copy(update={"device": device})
     with _lock:
         _running, _stop = True, None
-    threading.Thread(target=_drive, args=(device, cfg, lab_cfg), name="pathbrain-allday", daemon=True).start()
+    threading.Thread(target=_drive, args=(device, lab_cfg), name="pathbrain-allday", daemon=True).start()
     return True
 
 
 def _wait(minutes: float) -> None:
     global _not_before
-    _not_before = time.monotonic() + minutes * 60
+    _not_before = max(_not_before, time.monotonic() + minutes * 60)
 
 
 # ── One pair ────────────────────────────────────────────────────────────────────────────
 
 
-def _drive(device: str, cfg: AlldayConfig, lab_cfg: LabConfig) -> None:
-    global _running, _restoring
-    _wait(cfg.every_minutes)
+def _drive(device: str, lab_cfg: LabConfig) -> None:
+    global _running, _restoring, _at_home
     try:
         with coordinator.try_hold(OWNER) as lease:
-            _pair(device, lab_cfg, lease)
+            _set(device, lab_cfg, lease)
     except coordinator.CoordinatorBusy:
-        _wait(1)  # something else got there first
+        pass  # something else got there first
     except coordinator.LeaseRevoked as exc:
         log.error("All-day testing lost the pipeline; the settings go back when it is free: %s", exc)
     except Exception as exc:  # noqa: BLE001 — recorded, never crash the thread
@@ -308,6 +323,7 @@ def _drive(device: str, cfg: AlldayConfig, lab_cfg: LabConfig) -> None:
     finally:
         with _lock:
             _running = _restoring = False
+            _at_home = None
 
 
 def _give_up_today(why: str) -> None:
@@ -316,34 +332,73 @@ def _give_up_today(why: str) -> None:
         _pause(session, _now() + timedelta(hours=12), why)
 
 
-def _pair(device: str, lab_cfg: LabConfig, lease: coordinator.Lease) -> None:
-    global _owes, _restoring
+def _set(device: str, lab_cfg: LabConfig, lease: coordinator.Lease) -> None:
+    """Up to two pairs against one rival, starting and ending on the live settings."""
+    global _at_home
     provider = get_provider()
-    live = provider.discover()
+    live = _at_home = provider.discover()
     baseline = normalize(live)
     home = fingerprint(baseline)
     if is_sqm_off_profile(home) or any("enabled" in p and p["enabled"] is False for p in baseline):
         log.info("All-day testing: SQM is off, so nothing is switched")
+        _wait(NOTHING_MINUTES)
         return
     with session_scope() as session:
         rivals = _rivals(session, live, home)
         if not rivals:
             log.info("All-day testing: no other good profile this firewall can take")
+            _wait(NOTHING_MINUTES)
             return
         rival, home_first = _next_rival(session, home, rivals)
-        names = profile_names.names_for(session, [home, rival])
+    target = _settings_of(rival) or []
+    if not home_first:  # an earlier set ended after its first pair, so this one evens it out
+        _pair(provider, device, lab_cfg, lease, (home, baseline), (rival, target), home_first=False)
+    elif _pair(provider, device, lab_cfg, lease, (home, baseline), (rival, target), home_first=True):
+        _pair(provider, device, lab_cfg, lease, (home, baseline), (rival, target), home_first=False)
+
+
+def _go_on(device: str) -> bool:
+    """May the set's second pair follow at once? Not when anything else is waiting."""
+    with session_scope() as session:
+        now, cfg = _now(), _config(session)
+        return (_stop is None and cfg.enabled and not _paused(cfg, now)
+                and _waiting_for(session, now)[0] == device)
+
+
+def _open_pair(device: str, home: str, rival: str, baseline: list[dict]) -> int:
+    """A new pair on record. One still open is this set's first pair, on the same rival: it closes
+    in the same step, so at no moment is the firewall away from home without a pair that says so."""
+    global _owes
+    with session_scope() as session:
+        for before in session.scalars(select(AlldayPair).where(
+                AlldayPair.finished_at.is_(None), AlldayPair.rival_fingerprint == rival,
+                AlldayPair.home_fingerprint == home)):
+            before.finished_at = _now()
         pair = AlldayPair(device=device, home_fingerprint=home, rival_fingerprint=rival, baseline=baseline)
         session.add(pair)
         session.flush()
         pair_id = pair.id
     _owes = True
-    target = _settings_of(rival) or []
+    return pair_id
+
+
+def _pair(provider, device: str, lab_cfg: LabConfig, lease: coordinator.Lease,
+          here: tuple[str, list[dict]], there: tuple[str, list[dict]], *, home_first: bool) -> bool:
+    """One pair. True: the firewall was left on the rival, because the next pair starts with it."""
+    global _restoring
+    (home, baseline), (rival, _target) = here, there
+    with session_scope() as session:
+        names = profile_names.names_for(session, [home, rival])
+    pair_id = _open_pair(device, home, rival, baseline)
     note: str | None = None
     failed: Exception | None = None
     try:
-        for fp, settings in ((home, baseline), (rival, target)) if home_first else ((rival, target), (home, baseline)):
+        for fp, settings in (here, there) if home_first else (there, here):
             _check(lease)
-            if fingerprint(normalize(provider.discover())) != fp:
+            reads = fingerprint(normalize(provider.discover()))
+            if reads not in (home, rival):
+                raise _ChangedByHand("The firewall settings were changed.")
+            if reads != fp:
                 _switch(provider, pair_id, settings, fp)
                 _settle(lease)
             _measure(provider, pair_id, fp, names[fp], device, lab_cfg, lease)
@@ -352,15 +407,20 @@ def _pair(device: str, lab_cfg: LabConfig, lease: coordinator.Lease) -> None:
         raise  # someone else has the firewall now: `keep_promises` puts it right once it is free
     except (_Halted, _ChangedByHand) as exc:
         note = str(exc)
+        if _stop is None:
+            _wait(RETRY_MINUTES)
     except Exception as exc:  # noqa: BLE001 — told after the settings are back
         failed, note = exc, describe_failure(exc)
     lease.check()
+    if note is None and home_first and _go_on(device):
+        return True
     _restoring = True
     _put_back(provider, pair_id, note)
     if failed is not None:
         raise failed
     log.info("All-day pair %s on %s: %s against %s, %s", pair_id, device, names[home], names[rival],
              note or "both measured")
+    return False
 
 
 def _check(lease: coordinator.Lease) -> None:
@@ -413,14 +473,14 @@ def _measure(provider, pair_id: int, fp: str, name: str, device: str, cfg: LabCo
         run_id = run.id
     problem: str | None = "PathBrain hit an error during it."
     try:
-        outcome = desktop.give_turn(run_id, cfg, stopped=lambda: _stop is not None or lease.revoked, beat=lease.beat)
+        outcome = desktop.give_turn(run_id, cfg, stopped=lambda: _stop is not None or lease.revoked or desktop.taken_back(device), beat=lease.beat)
         lease.check()
         if outcome == "abandoned":
             _wait(SHOOED_MINUTES)
         if fingerprint(normalize(provider.discover())) != fp:
             problem = "The firewall settings were changed during the test."
             raise _ChangedByHand(problem)
-        problem = (_stop or "It was stopped.") if outcome == "stopped" else _ENDED[outcome] if outcome in _ENDED else None
+        problem = (_stop or "Someone started using the PC.") if outcome == "stopped" else _ENDED[outcome] if outcome in _ENDED else None
     finally:
         with session_scope() as session:
             run = session.get_one(Run, run_id)
@@ -499,12 +559,17 @@ def _named(session: Session, fingerprints: list[str]) -> list[AlldayProfile]:
     return [AlldayProfile(fingerprint=fp, name=names[fp]) for fp in fingerprints]
 
 
+def _read_live() -> list:
+    """The person's own settings: during a set, the ones it started from."""
+    return _at_home if _at_home is not None else get_provider().discover()
+
+
 def _shown_rivals(session: Session) -> list[str]:
     """The rivals as last looked up, so an open page doesn't keep asking the firewall."""
     if _picks is not None and time.monotonic() - _picks[0] < PICKS_S:
         return _picks[1]
     try:
-        live = get_provider().discover()
+        live = _read_live()
         return _rivals(session, live, fingerprint(normalize(live)))
     except Exception:  # noqa: BLE001 — the page still shows the switch
         log.warning("All-day testing: the firewall could not be read for the page", exc_info=True)
@@ -514,7 +579,7 @@ def _shown_rivals(session: Session) -> list[str]:
 def view(session: Session) -> AlldayView:
     now, cfg = _now(), _config(session)
     say: Callable[..., AlldayView] = lambda state, says, until=None: AlldayView(
-        enabled=cfg.enabled, state=state, says=says, paused_until=until, every_minutes=cfg.every_minutes,
+        enabled=cfg.enabled, state=state, says=says, paused_until=until,
         automatic=not cfg.profiles, profiles=_named(session, rivals),
         pairs_today=session.scalar(select(func.count(AlldayPair.id)).where(
             AlldayPair.measured.is_(True), AlldayPair.started_at >= now - timedelta(days=1))) or 0)
@@ -558,7 +623,7 @@ def detail(session: Session) -> AlldayDetail:
     """The live settings against every profile they met on a PC, and what can be chosen."""
     cfg = _config(session)
     try:
-        live = get_provider().discover()
+        live = _read_live()
     except Exception:  # noqa: BLE001 — said on the page
         log.warning("All-day testing: the firewall could not be read", exc_info=True)
         return AlldayDetail(results=[], choices=_named(session, cfg.profiles))
