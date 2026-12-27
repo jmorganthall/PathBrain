@@ -13,8 +13,6 @@ class AlldayConfig(BaseModel):
     enabled: bool = False
     #: Fingerprints to test the live settings against. Empty: PathBrain picks the best few.
     profiles: list[str] = Field(default_factory=list)
-    #: A pair starts at most this often. Each takes about 5 minutes and switches twice.
-    every_minutes: int = Field(default=15, ge=10, le=240)
     #: Nothing starts before this. None: not paused.
     paused_until: Optional[datetime] = None
     #: Why PathBrain paused it by itself. None: a person did, or it isn't paused.
@@ -33,7 +31,6 @@ class AlldayView(BaseModel):
     state: Literal["off", "paused", "testing", "restoring", "waiting"]
     says: str
     paused_until: Optional[datetime] = None
-    every_minutes: int
     automatic: bool  # PathBrain picked the profiles
     profiles: list[AlldayProfile]  # what it would test against the live settings
     pairs_today: int  # both halves measured, in the last 24 hours

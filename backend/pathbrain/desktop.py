@@ -308,6 +308,15 @@ def next_in_hours(chosen: str | None, for_minutes: int, now: datetime | None = N
         return max(able, key=lambda d: (_scores[d] if d in _scores else 0.0, d), default=None)
 
 
+def taken_back(device: str) -> bool:
+    """Did somebody start using this PC before the turn it was given had begun?"""
+    now = datetime.now(timezone.utc)
+    with _lock:
+        if _turn is None or _turn.started or device not in _checkins:
+            return False
+        return not _may_measure(_checkins[device], now)
+
+
 def ready(now: datetime | None = None, chosen: str | None = None) -> bool:
     """Has a desktop nobody is using checked in recently?"""
     return next_up(chosen, now) is not None
