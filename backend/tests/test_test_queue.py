@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from pathbrain import allday, coordinator, desktop, first_look, nas_trial, night, stagger_trial, test_queue
+from pathbrain import allday, coordinator, desktop, extension_package, first_look, nas_trial, night, stagger_trial, test_queue
 from pathbrain.database import session_scope
 from pathbrain.domain.lab import LabConfig
 from pathbrain.domain.test_queue import Ask, Want
@@ -194,3 +194,57 @@ def test_a_pc_that_can_gets_ready_during_the_pause_after_a_switch(rig, wants, mo
     assert home[1] <= home[0]
     left = switched[1] - switched[0]
     assert 0.5 < left <= 1.0 if can_wait else left <= 0
+
+
+def _pc(version: str, updates="on") -> None:
+    desktop.check_in(device="PC", idle="idle", measuring=None, version=version, clock=None, can_force=True, updates=updates)
+
+
+def test_testing_makes_room_for_a_pc_to_update_its_extension(rig, wants, monkeypatch):  # noqa: F811
+    """JM-HPDT stayed on the old version for an hour: tests followed each other and none may run."""
+    monkeypatch.setattr(extension_package, "newer_than", {"1": "2"}.get)
+    source = Asked(wants(rig.home, partner=rig.rival), wants(rig.rival, completes=True), wants(rig.rival, partner=rig.home))
+
+    def leg(n):
+        if n == 1:
+            _pc("1")
+        return "measured"
+
+    rig.on_leg = leg
+    assert _serve(monkeypatch, source)
+    assert len(source.told) == 2 and _quantum() == BASE, "the pair is finished first"
+    assert not _serve(monkeypatch, source) and coordinator.owner() is None
+    _pc("2")
+    assert _serve(monkeypatch, source) and len(source.told) == 3
+
+
+def test_an_update_that_does_not_come_holds_testing_up_once(rig, wants, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(extension_package, "newer_than", {"1": "2"}.get)
+    source = Asked(wants(rig.home), wants(rig.home))
+    _pc("1")
+    assert not _serve(monkeypatch, source)
+    monkeypatch.setattr(test_queue, "UPDATE_WAIT_S", 0.0)
+    assert _serve(monkeypatch, source) and len(source.told) == 2
+
+
+def test_no_room_is_made_where_updates_are_off(rig, wants, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(extension_package, "newer_than", {"1": "2"}.get)
+    _pc("1", updates="none")
+    assert _serve(monkeypatch, Asked(wants(rig.home)))
+
+
+def test_the_hourly_check_does_not_take_the_time_an_update_needs(rig, wants, monkeypatch):  # noqa: F811
+    from pathbrain.config_store import save_config
+
+    monkeypatch.setattr(extension_package, "newer_than", {"1": "2"}.get)
+    monkeypatch.setattr(test_queue, "_sources", lambda: (Asked(wants(rig.home)),))
+    _pc("1")
+    with session_scope() as s:
+        save_config(s, {"lab": {"decides_crown": True}})
+        try:
+            assert test_queue.goes_first(s)
+            _pc("2")
+            monkeypatch.setattr(test_queue, "_sources", lambda: ())
+            assert not test_queue.goes_first(s)
+        finally:
+            save_config(s, {"lab": {"decides_crown": False}})
