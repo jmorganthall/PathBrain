@@ -241,7 +241,7 @@ def _turns(session: Session, look: FirstLookPass) -> list[FirstLookTurn]:
 
 
 def _add_round(session: Session, look: FirstLookPass, profiles: list[str], after: str | None = None) -> None:
-    met = {frozenset((x.fingerprint, y.fingerprint)) for x, y in _neighbors(_readings(session))}
+    met = {frozenset((x.fingerprint, y.fingerprint)) for x, y in neighbors(_readings(session))}
     first = session.scalar(select(func.count(FirstLookTurn.id)).where(FirstLookTurn.pass_id == look.id)) or 0
     for i, fp in enumerate(shuffled(profiles, met, after)):
         session.add(FirstLookTurn(pass_id=look.id, place=first + i, fingerprint=fp))
@@ -337,7 +337,7 @@ def tests(home: Home, device: str | None) -> Tests:
     picking_up = True
     while (due_now := _next(look_id, picking_up=picking_up)) is not None:
         turn_id, fp = due_now
-        settings, wont = _settings_to_reach(fp, home)
+        settings, wont = settings_to_reach(fp, home)
         if wont:
             _mark(turn_id, skipped=wont)
             continue
@@ -358,11 +358,12 @@ def _name(fp: str) -> str:
         return profile_names.names_for(session, [fp])[fp]
 
 
-def _settings_to_reach(fp: str, home: Home) -> tuple[list[dict], str | None]:
-    """``(its settings, why it is passed over)``. SQM off has none of its own."""
+def settings_to_reach(fp: str, home: Home, stored: list[dict] | None = None) -> tuple[list[dict], str | None]:
+    """``(its settings, why it is passed over)``. SQM off has none of its own. ``stored``: its
+    settings, if they were looked up already."""
     if fp in (SQM_OFF_FINGERPRINT, home.fingerprint):
         return home.baseline, None
-    target = _known[fp] if fp in _known else _settings_of(fp)
+    target = stored or (_known[fp] if fp in _known else _settings_of(fp))
     writes = _switches(fp, target, home.live, home.fingerprint)
     if writes is None or target is None:
         return [], "This firewall can't be put on it any more."
@@ -380,7 +381,7 @@ def _readings(session: Session) -> list[WindowReading]:
     return lab.window_readings(session, None, days=DAYS, statuses=(RunStatus.FIRST_LOOK,))
 
 
-def _neighbors(readings: list[WindowReading]) -> list[tuple[WindowReading, WindowReading]]:
+def neighbors(readings: list[WindowReading]) -> list[tuple[WindowReading, WindowReading]]:
     """Every two tests that ran one right after the other, cut to the loads both have. Unlike
     `lab._pair_up`, a profile counts with the one before it and the one after it, and two with a
     third between them never pair."""
@@ -414,7 +415,7 @@ def _rows(session: Session) -> list[FirstLookRow]:
         tests[r.fingerprint].append(r)
     met: dict[str, list[FirstLookNeighbor]] = defaultdict(list)
     ahead: dict[str, list[float]] = defaultdict(list)
-    for x, y in _neighbors(readings):
+    for x, y in neighbors(readings):
         for mine, other in ((x, y), (y, x)):
             gaps = {m: _gap(mine, other, m) for m in lab.PAINTS}
             met[mine.fingerprint].append(FirstLookNeighbor(

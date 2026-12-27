@@ -5194,6 +5194,17 @@ export interface AlldayDetail {
   choices: AlldayProfile[];
 }
 
+/** GET /night: a light test of every untried profile, then head-to-heads among the fastest. */
+export interface NightView {
+  state: "off" | "booked" | "waiting" | "testing" | "restoring" | "stopped";
+  says: string;
+  starts_at: string | null; // null: no night is scheduled
+  ends_at: string | null;
+  tested: number;
+  untried: number; // with tested 0 too: not looked up yet tonight
+  playing: AlldayProfile[]; // the fastest so far: a hint, not a winner
+}
+
 /** GET /first-look/plan: what a press would test. */
 export interface FirstLookPlan {
   choices: { profile: AlldayProfile; why: string; can: "any_time" | "untimed"; settings: string[] }[];

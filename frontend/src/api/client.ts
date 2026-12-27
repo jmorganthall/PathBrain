@@ -20,6 +20,7 @@ import type {
   GradePreview,
   QueuePlacement,
   LabMatchups,
+  NightView,
   LabStatus,
   AlldayDetail,
   AlldayView,
@@ -726,6 +727,8 @@ export const api = {
   startFirstLook: (ask: { top: number; loads: number; untimed: boolean; tonight: boolean }) =>
     request<FirstLookView>("/first-look", { method: "POST", body: JSON.stringify(ask) }),
   stopFirstLook: () => request<FirstLookView>("/first-look/stop", { method: "POST" }),
+  night: () => request<NightView>("/night"),
+  stopNight: () => request<NightView>("/night/stop", { method: "POST" }),
   allday: () => request<AlldayView>("/allday"),
   alldayDetail: () => request<AlldayDetail>("/allday/detail"),
   setAllday: (change: { enabled?: boolean; profiles?: string[] }) =>

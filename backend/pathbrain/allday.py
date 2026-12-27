@@ -36,9 +36,9 @@ from .database import session_scope
 from .domain.allday import (AlldayConfig, AlldayDetail, AlldayProfile, AlldayResult, AlldaySet, AlldayView)
 from .domain.lab import HeadToHead, Matchups
 from .domain.pipes import Pipes
-from .domain.test_queue import Ask, Home, Tests, Want
+from .domain.test_queue import Ask, Home, Tests
 from .logging_config import get_logger
-from .models import AlldayPair, Run, RunStatus
+from .models import AlldayPair, Run
 from .settings_overrides import effective_fingerprint, effective_settings
 from .settings_profile import fingerprint, is_sqm_off_profile, normalize, plan_apply, unreachable_fields
 from .timezones import schedule_zone
@@ -212,15 +212,13 @@ def tests(home: Home, device: str | None) -> Tests:
         names = profile_names.names_for(session, [here, rival])
     settings = {here: home.baseline, rival: _settings_of(rival) or []}
     # An earlier set that ended after its first pair is evened out by one that starts on the rival.
-    for first, second in ((here, rival), (rival, here)) if home_first else ((rival, here),):
-        for fp, partner in ((first, second), (second, None)):
-            got = yield Want(fingerprint=fp, settings=settings[fp], partner=partner, completes=partner is None,
-                             label=f"All-day · {names[fp]}", notes=f"All-day testing, on {device}",
-                             kept_as=RunStatus.PC_ONLY)
-            if got.refused:
-                give_up_today(got.why)
-            if got.run_id is None:
-                return
+    for want in test_queue.there_and_back(here, rival, settings, names, label="All-day", device=device,
+                                          only_back=not home_first):
+        got = yield want
+        if got.refused:
+            give_up_today(got.why)
+        if got.run_id is None:
+            return
     log.info("All-day testing on %s: %s against %s, both measured", device, names[here], names[rival])
 
 

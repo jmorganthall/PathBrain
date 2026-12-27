@@ -1,7 +1,7 @@
 """The one queue of tests on a PC: whose turn it is, and everything that happens around a test.
 
-A **source** wants tests (`domain.test_queue.Source`): the first look a person asked for, all-day
-testing, a forced test. It only says which profile it wants next. This module does the rest, the same way for all
+A **source** wants tests (`domain.test_queue.Source`): the first look a person asked for, the
+night, all-day testing, a forced test. It only says which profile it wants next. This module does the rest, the same way for all
 of them:
 
 - **Starting.** Sources are asked in order (`_sources`); the first that wants something and has a
@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import datetime, timezone
 
 from sqlalchemy import func, or_, select
@@ -96,9 +96,9 @@ def reset() -> None:
 
 def _sources() -> Sequence[Source]:
     """Who may want tests, the first to be served first."""
-    from . import allday, first_look  # they import this module
+    from . import allday, first_look, night  # they import this module
 
-    return (first_look, allday)
+    return (first_look, night, allday)
 
 
 # ── What it is doing ────────────────────────────────────────────────────────────────────
@@ -320,6 +320,7 @@ def _serve(source: Source, device: str | None, cfg: LabConfig, lease: coordinato
     failed: Exception | None = None
     note: str | None = None
     tested = 0
+    before: str | None = None  # the profile measured last
     want: Want | None = None
     try:
         want = next(tests, None)
@@ -343,8 +344,9 @@ def _serve(source: Source, device: str | None, cfg: LabConfig, lease: coordinato
                 on = fp
                 _settle(lease)
             run_id = _measure(provider, want, want.device or device, cfg, lease)
-            if want.completes and owed is not None:
-                _edit(owed, measured=True)
+            if want.completes and owed is not None and home.fingerprint in (fp, before):
+                _edit(owed, measured=True)  # a pair of the live settings and the record's other profile
+            before = fp
             tested += 1
             want = _tell(tests, Outcome(run_id=run_id))
     except coordinator.LeaseRevoked:
@@ -367,6 +369,16 @@ def _serve(source: Source, device: str | None, cfg: LabConfig, lease: coordinato
     if failed is not None:
         raise failed
     log.info("%s on %s: %d tested, then your settings back. %s", source.NAME, device, tested, note or "")
+
+
+def there_and_back(a: str, b: str, settings: Mapping[str, list[dict]], names: Mapping[str, str], *,
+                   label: str, device: str | None, only_back: bool = False) -> Iterator[Want]:
+    """Two pairs for two switches: a, b, b, a, so each goes first once. ``only_back``: just the second."""
+    for first, second in ((b, a),) if only_back else ((a, b), (b, a)):
+        for fp, partner in ((first, second), (second, None)):
+            yield Want(fingerprint=fp, settings=settings[fp], partner=partner, completes=partner is None,
+                       label=f"{label} · {names[fp]}", notes=f"{label} head-to-head, on {device}",
+                       kept_as=RunStatus.PC_ONLY)
 
 
 def _tell(tests: Tests, outcome: Outcome) -> Want | None:

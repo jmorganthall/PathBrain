@@ -23,6 +23,7 @@ from . import (
     routes_methodology,
     routes_metrics,
     routes_monitoring,
+    routes_night,
     routes_overall,
     routes_plugins,
     routes_portable,
@@ -45,6 +46,7 @@ api_router.include_router(routes_lab_selftest.router, tags=["lab"])
 api_router.include_router(routes_devices.router, tags=["devices"])
 api_router.include_router(routes_allday.router, tags=["devices"])
 api_router.include_router(routes_first_look.router, tags=["devices"])
+api_router.include_router(routes_night.router, tags=["devices"])
 api_router.include_router(routes_results.router, tags=["results"])
 api_router.include_router(routes_results_table.router, tags=["results"])
 api_router.include_router(routes_history.router, tags=["history"])

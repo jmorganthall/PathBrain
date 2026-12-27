@@ -216,8 +216,11 @@ def _maybe_run_duel() -> bool:
         return False
     if not _schedule_due(now, hour, minute):
         return False
-    from . import first_look
+    from . import first_look, night
 
+    with session_scope() as session:
+        if night.takes_over(session):
+            return False  # the PC's pairs decide, so the test queue has the night
     if first_look.has_tonight():
         _state["duel_last_date"] = today
         log.info("Scheduler: a person booked the first look for tonight, so the race sits out")

@@ -51,7 +51,7 @@ one lands, move it into the rules above in the same PR.
   (`edge_container.py`, `docs/edge-container.md`), on trial: only Force test now uses it and its loads
   count toward nothing (`LabSample.trial`). If it proves itself, the headless browser goes.
 - After those: stamp each load with browser version, extension version and site list; one look-back
-  instead of several; the night on the test queue too, so `duel.py` can go.
+  instead of several; retiring `duel.py`, which only runs the night when the PC doesn't decide.
 
 ## Layout
 
@@ -67,10 +67,13 @@ The head-to-head engine (`backend/pathbrain/`):
   work every second, else every 5); `devices.py`, `testing_hours.py`,
   `pc_rank.py`, `pc_links.py`, `pc_keys.py` — the PCs, their hours, speed, connection and keys.
 - `test_queue.py` — the one queue of tests on a PC: whose turn it is, switching, measuring, stopping,
-  and putting Josh's settings back. All-day pairs (`allday.py`), the first look (`first_look.py`) and
-  Force test now (`forced_test.py`) are its sources: they only say which profile they want next.
-  A new kind of test is one more source. The night race (`duel.py`, through `runner.py` or
-  `pc_leg.py`) still hands out its own turns; nothing else may (`test_test_queue.py`).
+  and putting Josh's settings back. All-day pairs (`allday.py`), the first look (`first_look.py`),
+  the night (`night.py`) and Force test now (`forced_test.py`) are its sources: they only say which
+  profile they want next. A new kind of test is one more source. With the PC not deciding, the old
+  night race (`duel.py`, through `runner.py` or `pc_leg.py`) runs instead and hands out its own
+  turns; nothing else may (`test_test_queue.py`).
+- `night.py` — a light test of every untried profile, then head-to-heads among the fastest. No
+  profile is the one to beat, but one that wins there meets the current winner (`test_night.py`).
 - `head_to_head_rank.py` — rank profiles by any measure, for looking; `grade_rule.py` — the rule in force.
 - `pc_order.py`, `known_good.py` — who is tested next, and which profiles may be tested by day.
 - `results_table.py`, `lab_loads.py`, `lab_arrivals.py` — what the pages show.

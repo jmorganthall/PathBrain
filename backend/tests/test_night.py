@@ -1,0 +1,215 @@
+"""The night (`night`): every profile once, then head-to-heads among the fastest, no crown to beat."""
+from __future__ import annotations
+
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from itertools import pairwise
+
+import pytest
+
+from pathbrain import duel, first_look, lab, night, scheduler, test_queue
+from pathbrain.config_store import save_config
+from pathbrain.database import session_scope
+from pathbrain.domain.lab import LabRecord
+from pathbrain.models import LabSample, Run, RunStatus
+from pathbrain.settings_profile import SQM_OFF_FINGERPRINT
+
+from tests.test_allday import _until, rig  # noqa: F401 — the fixture
+from tests.test_first_look import _is_home, _owed, looks  # noqa: F401 — the fixture
+
+
+def _hours(start: timedelta, minutes: int = 360) -> None:
+    at = datetime.now(timezone.utc) + start
+    with session_scope() as s:
+        save_config(s, {"duel": {"enabled": True, "continuous": False, "hour": at.hour, "minute": at.minute,
+                                 "duration_minutes": minutes, "timezone": "UTC"}})
+
+
+@pytest.fixture()
+def tonight(looks, monkeypatch):  # noqa: F811
+    """The night's hours are on, and the PC's pairs decide."""
+    monkeypatch.setattr(first_look, "_field", lambda session: {fp: {"settings": None} for fp in looks.fps})
+    night.reset()
+    with session_scope() as s:
+        s.query(LabSample).delete()
+        save_config(s, {"lab": {"decides_crown": True}, "night": {"stopped_until": None}})
+    _hours(timedelta(hours=-1))
+    looks.stop_after = lambda n: setattr(looks, "on_leg", lambda i: "measured" if i < n else _stop_now())
+    yield looks
+    night.reset()
+    with session_scope() as s:
+        save_config(s, {"lab": {"decides_crown": False}, "duel": {"enabled": False}, "night": {"stopped_until": None}})
+
+
+def _stop_now() -> str:
+    with session_scope() as s:
+        night.stop(s)
+    return "measured"
+
+
+def _tick() -> bool:
+    test_queue._not_before = 0.0
+    if not test_queue.step():
+        return False
+    _until(lambda: not test_queue.active(), 30)
+    return True
+
+
+def _raced(a: str, b: str, gap_ms: int, pairs: int, start: int = 600) -> None:
+    """``pairs`` head-to-heads in which ``a`` painted ``gap_ms`` sooner, a few percent up and down."""
+    with session_scope() as s:
+        for i in range(pairs):
+            for j, fp in enumerate((a, b)):
+                at = datetime.now(timezone.utc) - timedelta(minutes=start - 20 * i - 5 * j)
+                run = Run(label="x", status=RunStatus.PC_ONLY, settings_fingerprint=fp, started_at=at,
+                          finished_at=at + timedelta(minutes=2))
+                s.add(run)
+                s.flush()
+                ms = 500 + (gap_ms + i if j else 0)
+                s.add(LabSample(run_id=run.id, device="PC", seq=0, received_at=at, record=LabRecord(
+                    v=2, host="wikipedia.org", recorded_at=(at + timedelta(minutes=1)).isoformat(), fcp_ms=ms, lcp_ms=2 * ms)))
+
+
+def test_every_profile_gets_one_light_test_before_any_gets_a_second(client, tonight):
+    assert _tick()
+    order = [fp for fp, _q in tonight.legs]
+    assert sorted(order) == sorted([tonight.home, *tonight.fps, SQM_OFF_FINGERPRINT])
+    assert _is_home(tonight) and _owed() == 0
+    with session_scope() as s:
+        assert not lab.crown_matchups(s).matchups, "a light test never picks a winner"
+        assert s.query(Run).filter(Run.status == RunStatus.FIRST_LOOK).count() == 5
+        assert [p.pairs for p in night.standings(s)] and {p.fingerprint for p in night.standings(s)} == set(order)
+    got = client.get("/api/night").json()
+    assert (got["tested"], got["untried"]) == (5, 0) and got["playing"] == []
+
+
+def test_then_the_fastest_meet_back_to_back_and_everyone_gets_a_turn(client, tonight):
+    assert _tick() and _tick()  # the light tests; then there are none left
+    tonight.legs.clear()
+    tonight.stop_after(24)
+    assert _tick()
+    sets = [tuple(fp for fp, _q in tonight.legs[i:i + 4]) for i in range(0, 24, 4)]
+    assert all(a == d and b == c and a != b for a, b, c, d in sets)
+    assert max(Counter(frozenset(x) for x in sets).values()) <= 2, "no matchup is worked on while others wait"
+    assert _is_home(tonight) and _owed() == 0
+    with session_scope() as s:
+        met = {frozenset((h.a, h.b)): h.pairs for h in lab.crown_matchups(s).matchups}
+    # Two sets on end can also leave their neighboring tests as a fair pair, so there may be more.
+    assert sum(met.values()) >= 12 and len(met) >= 6
+    assert client.get("/api/night").json()["state"] == "stopped" and not _tick()
+
+
+def test_the_live_profile_has_no_special_place(tonight):
+    a, b, c = tonight.fps
+    _raced(a, tonight.home, 100, 9)
+    _raced(a, b, 5, 1, 300)
+    _raced(b, c, 5, 1, 200)
+    with session_scope() as s:
+        assert tonight.home not in night.next_match(s, [tonight.home, a, b, c])
+
+
+def test_a_settled_field_lets_the_next_one_in(tonight, monkeypatch):
+    monkeypatch.setattr(night, "FIELD", 2)
+    a, b, c = tonight.fps
+    _raced(a, b, 100, 9)
+    _raced(b, c, 100, 2, 200)
+    with session_scope() as s:
+        assert set(night.next_match(s, [a, b, c])) == {a, c}
+
+
+def test_one_that_wins_meets_the_current_winner_next(tonight, monkeypatch):
+    """Only a profile that beat the winner replaces it, so that match has to be played."""
+    monkeypatch.setattr(night, "FIELD", 2)
+    a, b, slow = tonight.fps
+    able = [tonight.home, a, b, slow]
+    _raced(a, b, 100, 9)
+    _raced(a, tonight.home, 1, 1, 200)
+    _raced(b, slow, 100, 1, 100)
+    with session_scope() as s:
+        assert set(night.next_match(s, able)) == {a, tonight.home}
+        monkeypatch.setattr(night.verdict, "crown_fingerprint", lambda session: slow)
+        assert night.next_match(s, able) == (a, slow)
+    _raced(a, slow, 100, 9, 2000)
+    with session_scope() as s:
+        assert set(night.next_match(s, able)) == {a, tonight.home}, "settled, so on with the rest"
+
+
+def test_a_restart_goes_on_with_what_is_left(tonight):
+    tonight.on_leg = lambda n: "measured" if n < 3 else "timed_out"
+    assert _tick()
+    first = [fp for fp, _q in tonight.legs[:2]]
+    night.reset()
+    test_queue.reset()
+    test_queue.keep_promises()
+    tonight.legs.clear()
+    tonight.on_leg = lambda n: "measured"
+    assert _tick()
+    assert len(tonight.legs) == 3 and not set(first) & {fp for fp, _q in tonight.legs}
+
+
+def test_it_only_runs_in_its_hours_and_only_when_the_pcs_pairs_decide(client, tonight):
+    _hours(timedelta(hours=2))
+    assert not _tick() and client.get("/api/night").json()["state"] == "booked"
+    _hours(timedelta(hours=-2), minutes=60)
+    assert not _tick()
+    _hours(timedelta(hours=-1))
+    with session_scope() as s:
+        save_config(s, {"lab": {"decides_crown": False}})
+    assert not _tick() and client.get("/api/night").json()["state"] == "off"
+
+
+@pytest.mark.parametrize("decides", [True, False])
+def test_the_old_race_starts_only_when_the_night_is_not_the_queues(tonight, monkeypatch, decides):
+    raced = []
+    monkeypatch.setattr(duel, "start", lambda *a, **k: raced.append(1))
+    monkeypatch.setattr(scheduler, "_schedule_due", lambda *a: True)
+    monkeypatch.setitem(scheduler._state, "duel_last_date", None)
+    with session_scope() as s:
+        save_config(s, {"lab": {"decides_crown": decides}})
+    assert scheduler._maybe_run_duel() is not decides and bool(raced) is not decides
+
+
+def test_a_booked_first_look_has_the_night(client, tonight):
+    client.post("/api/first-look", json={"tonight": True})
+    assert test_queue._sources()[0] is first_look
+    with session_scope() as s:
+        assert test_queue._pick(s, datetime.now(timezone.utc))[0] is first_look
+
+
+def test_stop_in_the_middle_puts_the_settings_back(client, tonight):
+    tonight.on_leg = lambda n: "wait" if n == 3 else "measured"
+    test_queue._not_before = 0.0
+    assert test_queue.step()
+    _until(lambda: len(tonight.legs) == 3)
+    assert client.get("/api/night").json()["state"] == "testing"
+    assert client.post("/api/night/stop").json()["state"] in ("restoring", "stopped")
+    _until(lambda: not test_queue.active())
+    assert _is_home(tonight) and _owed() == 0 and not _tick()
+
+
+def test_one_bad_switch_costs_a_test_and_three_in_a_row_the_night(tonight, monkeypatch):
+    writes = lambda: tonight.calls.count("apply_many")
+    monkeypatch.setattr(night.random, "shuffle", lambda fps: fps.sort(key=lambda fp: fp not in tonight.fps))
+    for n in range(1, 4):
+        # The first switch of each try times out and doesn't land.
+        tonight.fail_next("timeout", land=False)
+        before = writes()
+        assert _tick() and _is_home(tonight) and _owed() == 0
+        assert writes() - before <= 3, "never sent again"
+        with session_scope() as s:
+            assert night._stopped(s, datetime.now(timezone.utc)) is (n == 3)
+    assert not tonight.legs
+
+
+def test_a_pc_that_leaves_pauses_the_night(tonight):
+    tonight.on_leg = lambda n: "stopped" if n == 2 else "measured"
+    assert _tick() and _is_home(tonight) and _owed() == 0
+    assert test_queue.seconds_to_wait() > 200
+    with session_scope() as s:
+        assert not night._stopped(s, datetime.now(timezone.utc))
+
+
+def test_no_two_neighbors_are_the_same_profile(tonight):
+    assert _tick()
+    order = [fp for fp, _q in tonight.legs]
+    assert all(a != b for a, b in pairwise(order)) and max(Counter(order).values()) == 1

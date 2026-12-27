@@ -31,6 +31,9 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 | Profiles in a first look unless you type another number | 20 | `domain.first_look.FirstLookAsk().top` | |
 | Days a first look counts for ordering | 30 | `first_look.DAYS` | |
 | Failed tries before a first look skips a profile | 3 | `first_look.TRIES` | |
+| Fastest profiles that play each other at a time, at night | 4 | `night.FIELD` | More means more matchups before any is settled |
+| Percent one pair can be off | 3 | `night.UNSURE_PCT` | A guess. A profile with few pairs is placed this much better, so one unlucky test doesn't bury it |
+| Firewall errors in a row that end a night | 3 | `night.ERRORS` | |
 | Nights between SQM off races | 3 | `config_store.DEFAULT_CONFIG.duel.sqm_off_every_nights` | |
 
 ## Which page loads and PCs are used
