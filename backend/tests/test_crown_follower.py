@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from pathbrain import coordinator, crown_follower
+from pathbrain import coordinator, crown_follower, verdict
 from pathbrain.config_store import save_config
 from pathbrain.database import session_scope
 from pathbrain.models import CrownEvent, VerdictRecord
@@ -157,17 +157,17 @@ def test_apply_when_enabled_and_off_crown(monkeypatch):
     assert "change(s) written" in (events[0].detail or "")
 
 
-@pytest.mark.parametrize("beat, applied", [([], False), (["someone"], True)])
-def test_a_profile_that_won_nothing_on_the_pc_never_replaces_the_settings_in_use(monkeypatch, beat, applied):
-    """It only sits on top, so there is no winner to follow. One that won a match is applied, also
-    while its other matches are too close to call."""
+@pytest.mark.parametrize("applied", [False, True])
+def test_with_no_winner_on_the_pc_the_settings_in_use_stay_whatever_the_old_scores_say(monkeypatch, applied):
+    """The old scores' best never stands in. A profile that won a match is applied, also while its
+    other matches are too close to call."""
     from pathbrain import lab
     from pathbrain.domain.lab import LabDecision
 
     live, target = _live_norm(), _off_crown_target()
     monkeypatch.setattr(crown_follower, "_compute_field", lambda s: _field_for(_profile(target), _profile(live, 80.0)))
     monkeypatch.setattr(lab, "decide", lambda *a, **k: LabDecision(
-        outcome="tie", fingerprint=fingerprint(target), beat=beat, tied_with=["other"], detail="x"))
+        outcome="tie" if applied else "hold", fingerprint=fingerprint(target) if applied else None, detail="x"))
     _enable()
     with session_scope() as session:
         save_config(session, {"lab": {"decides_crown": True}})
@@ -176,9 +176,25 @@ def test_a_profile_that_won_nothing_on_the_pc_never_replaces_the_settings_in_use
     finally:
         with session_scope() as session:
             save_config(session, {"lab": {"decides_crown": False}})
-    assert result["applied"] is applied and result["governing_source"] == "lab_tie"
+    assert result["applied"] is applied and result["governing_source"] == ("lab_tie" if applied else "lab_hold")
+    assert result["governing_fingerprint"] == (fingerprint(target) if applied else None)
     assert fingerprint(_live_norm()) == fingerprint(target if applied else live)
     assert applied or "no profile has won" in result["apply_skipped"]
+
+
+def test_the_pcs_answer_is_kept_up_to_date_while_the_old_scores_name_nobody(monkeypatch):
+    monkeypatch.setattr(crown_follower, "_compute_field", lambda s: _field_for())
+    with session_scope() as session:
+        save_config(session, {"lab": {"decides_crown": True}})
+        verdict.record(session, verdict.Verdict("old-pick", "lab_tie", "lab", "x"))
+    try:
+        result = crown_follower.check()
+        with session_scope() as session:
+            assert verdict.crown_fingerprint(session) is None
+    finally:
+        with session_scope() as session:
+            save_config(session, {"lab": {"decides_crown": False}})
+    assert (result["governing_source"], result["governing_fingerprint"]) == ("lab_hold", None)
 
 
 def test_disabled_tracks_but_never_writes(monkeypatch):

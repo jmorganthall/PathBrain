@@ -24,7 +24,7 @@ import { api } from "../api/client";
 import type { AlldayView, DevicesView, FirstLookView, LabMatchups, NightView, OnFirewall, VerdictNow } from "../api/types";
 import LabArrivalsCard from "../components/LabArrivalsCard";
 import PageHeader from "../components/PageHeader";
-import Answer, { type Favorites } from "../components/dashboard/Answer";
+import Answer from "../components/dashboard/Answer";
 import Matches from "../components/dashboard/Matches";
 import ProfileMap from "../components/dashboard/ProfileMap";
 import SiteBySite from "../components/dashboard/SiteBySite";
@@ -58,7 +58,7 @@ function usePolled<T>(ask: () => Promise<T>): T | null {
 
 export default function Dashboard() {
   // undefined: being read. null: couldn't be read.
-  const [verdict, setVerdict] = useState<(VerdictNow & { looks_best?: Favorites }) | null | undefined>(undefined);
+  const [verdict, setVerdict] = useState<VerdictNow | null | undefined>(undefined);
   const [met, setMet] = useState<LabMatchups | null | undefined>(undefined);
 
   const judge = useCallback(() => {

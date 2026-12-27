@@ -1885,7 +1885,7 @@ export type AiStreamEvent =
 
 // What named a Verdict's crown: "ring" (every methodology, S20), or "pooled" on a fresh
 // install before the ring has decided anything. When the desktop lab decides: "lab" (won back
-// to back), "lab_tie" (met often enough, nobody won) or "lab_hold" (too little to judge). Older checks and Verdict rows may name a
+// to back), "lab_tie" (won, but another match is too close) or "lab_hold" (no winner yet). Older checks and Verdict rows may name a
 // crowning policy that has since been removed ("fused", "duel", "math", "lcp_first",
 // "fcp_first"), so the field stays a string.
 export type CrownSource = "ring" | "pooled" | "lab" | "lab_tie" | "lab_hold" | string;
@@ -2050,9 +2050,19 @@ export interface CrownFollowStats {
 // ── The Verdict (GET /verdict) ───────────────────────────────────────────────────────
 // The one answer to "which profile is the crown": the profile Auto-apply follows, who named
 // it and why. Every view that marks a crown reads this, never a field of its own.
+// A profile that looks fast on the PC but has won no match yet.
+export interface LooksBest {
+  fingerprint: string;
+  name: string;
+  pairs: number;
+}
+
 export interface VerdictNow {
   policy: string;
+  // null: no winner yet. With the PC deciding, that is until a profile wins a match there.
   fingerprint: string | null;
+  // The early favorites, best first; only filled while there is no winner.
+  looks_best: LooksBest[];
   source: string;
   detail: string;
   duel_champion: DuelChampion | null;

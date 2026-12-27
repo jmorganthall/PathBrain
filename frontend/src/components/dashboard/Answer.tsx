@@ -15,12 +15,9 @@ import { answer, GAP_COLOR, toMatch } from "../BestProfile";
 import { SqmOffChip } from "../SqmOff";
 import { count, MEASURES, ROLE_COLOR, rowOf, say, unitOf, type Cast, type Role } from "./shared";
 
-/** Early favorites the Verdict lists while nobody has won a match. */
-export type Favorites = { fingerprint: string; name: string; pairs: number }[];
-
 interface Props {
   /** undefined while it is being read, null when it couldn't be. */
-  verdict: (VerdictNow & { looks_best?: Favorites }) | null | undefined;
+  verdict: VerdictNow | null | undefined;
   met: LabMatchups | null | undefined;
   table: ResultsTable | null;
   onFirewall: OnFirewall | null;
@@ -114,16 +111,9 @@ export default function Answer({ verdict, met, table, onFirewall, cast, autoAppl
   const best = verdict?.fingerprint ?? null;
   const name = best ? nameOf(best) : "";
   const matches = best && lab && met ? met.matchups.filter((h) => h.a === best || h.b === best).map((h) => toMatch(h, best)) : [];
-  const favorites = verdict?.looks_best ?? [];
 
   const said = !verdict ? null
-    : lab && !best ? {
-        title: "No winner yet",
-        why: favorites.length
-          ? `${listed(favorites.map((f) => f.name))} ${favorites.length === 1 ? "looks" : "look"} best so far. That is an early impression: no profile has won a match yet.`
-          : "Your PCs haven't settled a match between two profiles.",
-      }
-    : lab ? answer(verdict, name, matches, nameOf)
+    : lab ? answer(verdict, name, matches, met?.matchups ?? [], nameOf)
     : { title: best ? `${name} is your best profile` : "No best profile yet", why: "Decided by the NAS's own head-to-heads, not by your PCs." };
 
   const columns: Column[] = [];
