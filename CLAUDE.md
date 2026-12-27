@@ -47,7 +47,6 @@ one lands, move it into the rules above in the same PR.
 
 - **A stored pair.** Today `lab._pair_up` works pairs out again on every read, from which tests ran
   near each other. A pairs table written when the pair is run is being built; judging then reads that.
-- **Running scores** of undecided matches, under the rule in force (#439).
 - **The NAS as one more device.** Edge with the same extension already runs in its own container
   (`edge_container.py`, `docs/edge-container.md`), on trial: only Force test now and trial nights (`nas_trial.py`) use it, and its loads
   count toward nothing (`LabSample.trial`). If it proves itself, the headless browser goes.
@@ -136,7 +135,9 @@ docker compose up --build   # -> http://localhost:8000
 - **Store no derived result.** A cache is fine if it can be emptied safely. A new measure is one
   reader in `lab._FROM_RECORD` and one name in `domain/lab.py`, and re-judges all past pairs.
 - **A winner is shown with its rule and its tally.** Too few pairs, a tie and a trade-off are said as
-  such, with their size (`test_lab_verdict.py`).
+  such, with their size (`test_lab_verdict.py`). An undecided match shows its running score under the
+  rule in force and the fewest pairs still needed (`HeadToHead.enough_pairs`,
+  `test_lab.py::test_an_undecided_match_says_the_fewest_pairs_that_could_settle_it`).
 - **One read says who wins:** `verdict.current()` or `GET /api/verdict`. A page or engine doesn't work
   out its own winner (`test_archguard_chain.py`). A ranking by another rule is fine, if it names the
   rule and moves nothing.

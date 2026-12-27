@@ -28,7 +28,8 @@ It looks at how pages feel on an ordinary connection:
 
 - **First paint (FCP)**: when something first appears.
 - **Largest paint (LCP)**: when the main content is there.
-- **Smoothness**: how steadily the page fills in. Layout shift stands in for this today.
+- **Smoothness**: how steadily the page fills in, in milliseconds: the wait after first paint and the
+  longest freeze. Both are shown. Layout shift still decides until you choose one of them.
 
 It is not a ping, throughput or bufferbloat test. How the line behaves when it is overloaded is out
 of scope.
@@ -584,7 +585,6 @@ docker-compose*.yml  Build (.yml) and pull-from-GHCR (.ghcr.yml) deploys
 ## Where it is heading
 
 - Write each pair down when it is run, instead of working pairs out from timestamps.
-- Read smoothness from how the page fills in, instead of layout shift.
 - Stamp each load with the browser and extension version that measured it.
 - Let the NAS measure as one more device, running Edge with the same extension, and retire the headless
   browser. It is on trial now ([how to add it](docs/edge-container.md)) and its loads don't count yet.
