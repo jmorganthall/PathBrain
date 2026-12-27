@@ -9,6 +9,15 @@ const LABELS: Record<string, string> = {
 
 export const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
 
+/** A chosen rule is named by the server. In the standard one, what isn't a paint is the smoothness measure. */
+const labelOf = (h: LabHeadToHead, metric: string) => (h.grade.length ? metric : LABELS[metric] ?? "smoothness");
+
+/** What the matches are scored on: "FCP × LCP", or "FCP, LCP and smoothness, each by itself". */
+export function scoredOn(h: LabHeadToHead): string {
+  const on = listed(h.judged_on.map((m) => labelOf(h, m)));
+  return h.judged_on.length > 1 ? `${on}, each by itself` : on;
+}
+
 export interface MatchScore {
   /** This side's standing. "split": ahead on one measure and behind on another. */
   state: "ahead" | "behind" | "split" | "even";
@@ -21,12 +30,13 @@ export interface MatchScore {
 export function scoreOf(h: LabHeadToHead, fingerprint: string): MatchScore {
   const isA = h.a === fingerprint;
   const measures = h.judged_on.flatMap((k) => h.metrics.filter((m) => m.metric === k && m.pairs > 0)).map((m) => ({
-    // Whatever is judged that isn't a paint is the smoothness measure.
-    label: LABELS[m.metric] ?? "smoothness", won: isA ? m.a_wins : m.b_wins, lost: isA ? m.b_wins : m.a_wins,
+    label: labelOf(h, m.metric), won: isA ? m.a_wins : m.b_wins, lost: isA ? m.b_wins : m.a_wins,
   }));
+  // A chosen rule needs pairs that measured all of it.
+  const had = h.grade.length ? h.metrics.find((m) => h.judged_on.includes(m.metric))?.pairs ?? 0 : h.pairs;
   const ahead = measures.some((m) => m.won > m.lost);
   const behind = measures.some((m) => m.won < m.lost);
-  return { state: ahead && behind ? "split" : ahead ? "ahead" : behind ? "behind" : "even", measures, more: Math.max(0, h.enough_pairs - h.pairs) };
+  return { state: ahead && behind ? "split" : ahead ? "ahead" : behind ? "behind" : "even", measures, more: Math.max(0, h.enough_pairs - had) };
 }
 
 /** Kept on one line: "2–0" must not break at the dash. */

@@ -10,7 +10,7 @@ import Typography from "@mui/material/Typography";
 import { Link as RouterLink } from "react-router-dom";
 
 import type { LabHeadToHead, LabMatchups, VerdictNow } from "../api/types";
-import { listed as list, scoreOf, scoreSentence, toGo, type MatchScore } from "../utils/matchScore";
+import { listed as list, scoredOn, scoreOf, scoreSentence, toGo, type MatchScore } from "../utils/matchScore";
 import { SqmOffChip } from "./SqmOff";
 
 interface Props {
@@ -56,9 +56,10 @@ function toMatch(h: LabHeadToHead, best: string): Match {
     const size = ms * pct > 0 && Math.abs(ms) >= 0.5 ? `${Math.round(Math.abs(ms)).toLocaleString()} ms` : `${Math.abs(pct).toFixed(1)}%`;
     return { size: pct === 0 ? "even" : size, word: pct === 0 ? "" : pct > 0 ? "faster" : "slower", call: callOf(m.call) };
   });
-  // Anything else that was settled decided the match too, so it is said.
+  // Anything else that was settled decided the match too, so it is said. A chosen grading rule is
+  // the only thing judged, so the result already says it.
   const also = h.metrics
-    .filter((m) => h.judged_on.includes(m.metric) && !PAINTS.some((p) => p.metric === m.metric) && m.call !== "unclear")
+    .filter((m) => !h.grade.length && h.judged_on.includes(m.metric) && !PAINTS.some((p) => p.metric === m.metric) && m.call !== "unclear")
     .map((m) => `${callOf(m.call)} ${OTHERS[m.metric] ?? m.metric}`);
   if (h.outcome === "trade_off") {
     // A site it is worse on refuses the win, so name it, unless that measure is already shown as worse overall.
@@ -175,6 +176,11 @@ export default function BestProfile({ verdict, met, nameOf, isOff, running }: Pr
           <>
             <Typography variant="h5" component="h2" sx={{ textWrap: "balance", overflowWrap: "anywhere" }}>{said.title}</Typography>
             <Typography sx={{ mt: 0.5 }}>{said.why}</Typography>
+            {lab && !!met?.matchups.length && (
+              <Typography color="text.secondary" sx={{ mt: 0.5 }}>
+                Scored on {scoredOn(met.matchups[0])}. Make another rule official below and the same stored pairs are scored again.
+              </Typography>
+            )}
             {lostToOff && <Typography sx={{ mt: 0.5, color: "warning.main" }}>SQM off beat it.</Typography>}
             {best && running && (
               <Typography color="text.secondary" sx={{ mt: 0.5 }}>

@@ -70,6 +70,7 @@ import EmptyState from "../components/EmptyState";
 import ProfileQuadrant from "../components/ProfileQuadrant";
 import ApplyConfirmDialog, { type ApplyConfirm } from "../components/ApplyConfirmDialog";
 import { Blurb, FoldCard, HelpTip } from "../components/Explain";
+import HeadToHeadRanking from "../components/HeadToHeadRanking";
 import BestProfile from "../components/BestProfile";
 import OldScoreNotes from "../components/OldScoreNotes";
 import { usePcDecides } from "../hooks/usePcDecides";
@@ -97,6 +98,7 @@ import { useMetricMeta } from "../utils/metrics";
 import type { ProfileField, ResultsSource } from "../api/types";
 import { buildFields, fmtFieldValue as fmtNumField, profileValue } from "../utils/profileFields";
 import type { FieldDef } from "../utils/profileFields";
+import { scoredOn } from "../utils/matchScore";
 import { withPcOnly } from "../utils/pcProfiles";
 import { rankByMetric, rankColor } from "../utils/ranking";
 
@@ -1538,6 +1540,8 @@ export default function Settings() {
 
       {!pcDecides && oldNotes}
 
+      <HeadToHeadRanking onRuleChanged={() => void load()} />
+
       {!profiles || profiles.length === 0 ? (
         <Card sx={{ mb: 2 }}>
           <CardContent>
@@ -1769,6 +1773,7 @@ export default function Settings() {
             {pcOnly ? (
               <Typography variant="body2" color="text.secondary">
                 Page loads on your PC over the last {loads?.days ?? 7} days. The small line under a number compares it with SQM off.
+                {byLab && !!met?.matchups.length && ` Matches are scored on ${scoredOn(met.matchups[0])}.`}
               </Typography>
             ) : (
             <Blurb
