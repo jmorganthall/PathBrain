@@ -5404,6 +5404,18 @@ export interface ResultsTable {
   running: ResultsRunning | null;
 }
 
+/** One of the front profiles, with the shape its tests make around its dot (GET /lab/test-spread). */
+export interface TestSpread {
+  fingerprint: string;
+  place: number;
+  tests: number;
+  stripped: number;
+  shape: { fcp_ms: number; lcp_ms: number }[]; // empty: too few tests for one
+  slow_test_place: number | null; // the place its slowest test in the shape matches. null: too few tests
+  best_place: number; // the places its dot could still move to with more tests
+  worst_place: number;
+}
+
 export type StaggerMeasure = "first_paint" | "largest_paint" | "wait_after_first_paint" | "longest_freeze";
 
 /** One measure on one site, over every profile and round, in ms. */
