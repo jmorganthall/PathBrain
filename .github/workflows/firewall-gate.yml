@@ -18,12 +18,15 @@ jobs:
       - name: Does this PR touch the firewall path?
         id: touch
         run: |
+          set -euo pipefail
           base="${{ github.event.pull_request.base.sha }}"
           head="${{ github.event.pull_request.head.sha }}"
-          changed=$(git diff --name-only "$base" "$head")
+          changed=$(git diff --name-only "$base...$head")
           echo "$changed"
-          pattern='^backend/pathbrain/(providers/|session_runtime\.py|firewall_guard\.py|duel\.py|profile_test\.py|challenger\.py|refresh\.py|sweep\.py|experiment\.py|crown_follower\.py|baseline_test\.py|api/routes_settings\.py|api/routes_config\.py|api/routes_sweep\.py|api/routes_firewall\.py|main\.py)'
-          if echo "$changed" | grep -Eq "$pattern"; then
+          # Worked out from the code before and after, so a file that stops writing counts too.
+          git worktree add -q /tmp/base "$base"
+          { python3 scripts/firewall_files.py; python3 scripts/firewall_files.py /tmp/base; } | sort -u > /tmp/writes
+          if echo "$changed" | grep -Fxf /tmp/writes; then
             echo "touched=true" >> "$GITHUB_OUTPUT"
           else
             echo "touched=false" >> "$GITHUB_OUTPUT"
@@ -55,4 +58,4 @@ jobs:
         working-directory: backend
         run: |
           pip install -q -r requirements-dev.txt
-          python -m pytest -q tests/test_firewall_guard.py tests/test_session_runtime.py
+          python -m pytest -q tests/test_firewall_guard.py tests/test_session_runtime.py tests/test_firewall_write.py tests/test_firewall_gate.py

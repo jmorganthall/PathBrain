@@ -48,7 +48,6 @@ one lands, move it into the rules above in the same PR.
 - **A stored pair.** Today `lab._pair_up` works pairs out again on every read, from which tests ran
   near each other. A pairs table written when the pair is run is being built; judging then reads that.
 - **Running scores** of undecided matches, under the rule in force (#439).
-- **Quicker PC turns** (#436).
 - **The NAS as one more device.** Edge with the same extension already runs in its own container
   (`edge_container.py`, `docs/edge-container.md`), on trial: only Force test now uses it and its loads
   count toward nothing (`LabSample.trial`). If it proves itself, the headless browser goes.
@@ -65,7 +64,8 @@ one lands, move it into the rules above in the same PR.
 The head-to-head engine (`backend/pathbrain/`):
 
 - `lab.py`, `domain/lab.py` — store loads, say which count, pair them, judge, decide.
-- `desktop.py` — which PC is there and whose turn it is; `devices.py`, `testing_hours.py`,
+- `desktop.py` — which PC is there and whose turn it is (while a session runs, the next PC asks for
+  work every second, else every 5); `devices.py`, `testing_hours.py`,
   `pc_rank.py`, `pc_links.py`, `pc_keys.py` — the PCs, their hours, speed, connection and keys.
 - Four things hand a PC a test, all through `desktop.give_turn`: the night race (`duel.py`, through
   `runner.py` or `pc_leg.py`), all-day pairs (`allday.py`), the first look (`first_look.py`, through
@@ -161,9 +161,9 @@ docker compose up --build   # -> http://localhost:8000
   (`test_firewall_guard.py::test_a_timed_out_write_that_took_is_verified_not_reissued`).
 - **PRs that touch the firewall path need the `## Firewall interaction` section** of
   `.github/pull_request_template.md` (writes per session before/after, on a timeout, on a
-  reboot), measured with `backend/tests/faults.py`'s `FaultyProvider`. CI asks for it by file name
-  (`.github/workflows/firewall-gate.yml`). Its list misses `firewall_write.py`, `allday.py` and
-  `first_look.py`, so fill the section in for those yourself.
+  reboot), measured with `backend/tests/faults.py`'s `FaultyProvider`. CI asks for it
+  (`.github/workflows/firewall-gate.yml`) and finds the files that write by itself
+  (`scripts/firewall_files.py`, `test_firewall_gate.py`), so there is no list to keep up.
 
 ### Engines and config
 
