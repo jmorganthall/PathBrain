@@ -75,8 +75,10 @@ async def lifespan(app: FastAPI):
 
     reconcile_interrupted_current_tests()  # close out any interrupted test-current session
     from .baseline_test import reconcile_interrupted_baseline_tests
+    from .blind_restore import reconcile_interrupted_blind_sessions
     from .duel import reconcile_interrupted_duels
 
+    reconcile_interrupted_blind_sessions()  # restore the firewall if the update cut off a Blind test
     reconcile_interrupted_baseline_tests()  # re-enable SQM if a baseline test was interrupted
     reconcile_interrupted_duels()  # restore the pre-duel baseline if a duel was interrupted
 

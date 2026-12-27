@@ -46,7 +46,7 @@ class MachineReportJSON(TypeDecorator):
 
 
 class LockTest(BaseModel):
-    """What Test while locked found on one PC, in words (`lock_test`)."""
+    """What a PC says during Test while locked (`desktop.lock_testing`)."""
 
     model_config = ConfigDict(extra="forbid")
     device: Optional[str] = Field(default=None, max_length=64)  # None: the extension has no name set
@@ -66,6 +66,14 @@ class PcRank(BaseModel):
     looks: Optional[PcLink] = None  # how it seems to be connected, a guess. None means unclear
 
 
+class RoundEstimate(BaseModel):
+    """How long one full round takes on a PC, and what that rests on (`device_times`)."""
+
+    seconds: float
+    rounds: int
+    basis: Literal["own", "others", "guess"]
+
+
 class TestDevice(BaseModel):
     """One machine that can run tests: the PathBrain server itself, or a PC with the extension."""
 
@@ -76,6 +84,10 @@ class TestDevice(BaseModel):
     state: Literal["measuring", "ready", "in_use", "off_hours", "gone", "idle", "waiting"]
     #: Is it the PC the next test would use, as things stand? Always true for the server.
     joins_next_test: bool = False
+    #: While it measures (or, for the server, waits for a PC): until it is done, estimated.
+    seconds_left: Optional[float] = None  # None: not measuring, or nothing was timed yet
+    round: Optional[RoundEstimate] = None  # what one round takes. None means the server
+    forced_seconds: Optional[float] = None  # what Force test now takes. None means the server
     last_seen: Optional[datetime] = None  # None means not heard from since PathBrain started
     last_measured: Optional[datetime] = None  # None means it has no completed measurement
     tests: int = 0  # tests it has measured in, all time
@@ -85,11 +97,11 @@ class TestDevice(BaseModel):
     updates: Optional[SelfUpdate] = None  # None means the server, not heard from, or too old to say
     #: None: Force test now works on it. Otherwise why not, in words.
     cannot_force: Optional[str] = None
-    can_lock_test: bool = False  # connected, with an extension that knows how (0.7.4 and later)
-    lock_test: Optional[LockTest] = None  # None means not run since PathBrain started
     last_forced: Optional[ForcedResult] = None  # None means it never finished a forced test
     #: It was connected with Connect this browser, so it has a key of its own to take back.
     has_key: bool = False
+    #: Being tried out: only Force test now uses it, and its loads never count for a profile.
+    trial: bool = False
     link: Optional[PcLink] = None  # as set by a person. None means the server, or not set
     hours: Optional[TestingHours] = None  # None means the server, or any time it is idle
     opens_at: Optional[datetime] = None  # when its next hours begin. None: they are on, or it has none
@@ -147,6 +159,8 @@ class ForcedTest(BaseModel):
     round: int = 1
     page: int = 0
     pages: int = 0  # 0: the PC has not said yet
+    #: An estimate (`device_times`). While queued: how long it takes once it starts. None: it is over.
+    seconds_left: Optional[float] = None
 
 
 class ForceAsk(BaseModel):
@@ -164,6 +178,7 @@ class TestPlan(BaseModel):
     start: Literal["session", "quick", "confirm", "unavailable"]
     device: Optional[str] = None  # None means no PC, or one with no name
     loads: Optional[int] = None  # about how many page loads the PC does. None means unknown
+    seconds: Optional[float] = None  # about how long it all takes. None means unknown
     what: str
 
 
@@ -189,5 +204,4 @@ class DevicesView(BaseModel):
     decides_crown: bool = False
     extension_version: Optional[str] = None  # the one this build ships. None: not in this install
     forced: Optional[ForcedTest] = None  # None means none was asked for since PathBrain started
-    forced_seconds: int  # about how long one takes, for the warning
     plans: list[TestPlan]  # every length on offer, shortest first

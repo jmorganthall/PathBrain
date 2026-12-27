@@ -18,7 +18,8 @@ import StorageIcon from "@mui/icons-material/Storage";
 import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 
 import type { DevicesView, ForcedResult, ForcedTest, PcLink, TestDevice } from "../api/types";
-import { fmtAgo, parseApiDate } from "../utils/format";
+import { aboutTime, fmtAgo, parseApiDate } from "../utils/format";
+import { useNow } from "../utils/useNow";
 import { hoursText } from "./TestingHoursDialog";
 
 interface Props {
@@ -29,7 +30,6 @@ interface Props {
   onLink: (device: TestDevice, link: PcLink | null) => void;
   onHours: (device: TestDevice) => void;
   onDisconnect: (device: TestDevice) => void;
-  onLockTest: (device: TestDevice) => void;
 }
 
 export const nameOf = (d: TestDevice) => d.name ?? "Unnamed PC";
@@ -39,9 +39,15 @@ const count = (n: number, word: string) => `${n.toLocaleString()} ${word}${n ===
 const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const titled = (t: ForcedTest) => (t.minutes === null ? "Forced test" : t.minutes === 1 ? "Quick check" : `${t.minutes} minute test`);
 
-/** Is that PC in the middle of its lock test? It doesn't check in meanwhile. */
-const lockTesting = ({ lock_test: test }: TestDevice) =>
-  !!test && !test.done && Date.now() - parseApiDate(test.at).getTime() < 5 * 60_000;
+/** An estimate of the time left, counting down between polls. */
+function TimeLeft({ seconds, starts = false }: { seconds: number; /** It begins a sentence. */ starts?: boolean }) {
+  const now = useNow(true);
+  const [from, setFrom] = useState({ seconds, at: Date.now() });
+  useEffect(() => setFrom({ seconds, at: Date.now() }), [seconds]);
+  const left = from.seconds - Math.max(0, now - from.at) / 1000;
+  const text = left > 0 ? `${aboutTime(left)} left` : "almost done";
+  return <>{starts ? `${sentence(text)}.` : text}</>;
+}
 
 type Tone = "success" | "info" | "warning" | "off";
 const TONES: Record<Tone, string> = { success: "success.main", info: "info.main", warning: "warning.main", off: "text.disabled" };
@@ -56,12 +62,12 @@ function opens(at: string | null): string {
 
 /** The one line under the name: can it test, and if not, when. */
 function statusOf(device: TestDevice, view: DevicesView): { tone: Tone; text: string } {
-  if (lockTesting(device)) return { tone: "info", text: "Running its lock test" };
   if (device.state === "measuring") return { tone: "info", text: "Measuring now" };
   if (device.state === "waiting") return { tone: "info", text: "Waiting while a PC measures" };
   if (device.state === "gone") return { tone: "off", text: device.last_seen ? `Offline, last seen ${fmtAgo(device.last_seen)}` : "Offline" };
   if (device.kind === "pc" && !view.pc_testing_on) return { tone: "off", text: "Online, but testing on PCs is off" };
   if (device.kind === "pc" && view.chosen !== null && view.chosen !== device.name) return { tone: "off", text: `Online, but only ${view.chosen} is used` };
+  if (device.trial) return { tone: "success", text: "On trial. Tests only when you press Force test now" };
   if (device.state === "off_hours") return { tone: "off", text: `Online. Testing hours start ${opens(device.opens_at)}` };
   if (device.state === "in_use") return { tone: "warning", text: "In use. Tests after 5 idle minutes" };
   return { tone: "success", text: device.kind === "pc" && device.joins_next_test ? "Ready, tests next" : "Ready" };
@@ -113,6 +119,9 @@ function Progress({ test, onStop }: { test: ForcedTest; onStop: () => void }) {
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <Typography variant="body2" role="status" sx={{ mb: 0.75, fontVariantNumeric: "tabular-nums" }}>
           {titled(test)}: {going ? `${test.minutes === null ? "" : `round ${test.round}, `}page ${page} of ${test.pages}` : test.message}
+          {test.seconds_left !== null && (test.state === "queued"
+            ? ` Takes ${aboutTime(test.seconds_left)} once it starts.`
+            : <>{going ? ", " : " "}<TimeLeft seconds={test.seconds_left} starts={!going} /></>)}
         </Typography>
         <LinearProgress aria-label={titled(test)} variant={going ? "determinate" : "indeterminate"} value={going ? (100 * (page - 1)) / test.pages : undefined} />
       </Box>
@@ -122,7 +131,7 @@ function Progress({ test, onStop }: { test: ForcedTest; onStop: () => void }) {
 }
 
 /** The last forced test as a table: a row per site, a column per paint. */
-function Result({ result }: { result: ForcedResult }) {
+function Result({ result, trial }: { result: ForcedResult; trial: boolean }) {
   const paints = [...new Set(result.sites.flatMap((s) => s.timings.map((t) => t.label)))];
   const cell = { py: 0.75, borderTop: 1, borderColor: "divider" };
   return (
@@ -151,52 +160,28 @@ function Result({ result }: { result: ForcedResult }) {
           </tbody>
         </Box>
       )}
-      <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{sentence(result.note)} They count for the profile it ran on, but not in head-to-heads, because someone may have been using the PC.</Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{sentence(result.note)} {trial ? "They are shown here only, because this device is on trial." : "They count for the profile it ran on, but not in head-to-heads, because someone may have been using the PC."}</Typography>
     </Box>
   );
 }
 
-/** The two tests a person can start here, and why not when they can't. */
-function Actions({ device, view, onForce, onLockTest }: Props) {
-  const lockable = device.can_lock_test || !!device.lock_test;
-  const running = lockTesting(device);
-  if (device.state === "gone" && !running) {
+/** The test a person can start here, and why not when they can't. */
+function Actions({ device, view, onForce }: Props) {
+  if (device.state === "gone") {
     return (
       <Typography variant="body2">
-        Wake that PC and open its browser. If it stays offline, the PathBrain button in the browser&apos;s toolbar says what is missing.
+        {device.trial
+          ? "Check that the pathbrain-edge container is running on the NAS. Its log says what is missing."
+          : "Wake that PC and open its browser. If it stays offline, the PathBrain button in the browser\u2019s toolbar says what is missing."}
       </Typography>
     );
   }
   return (
     <Box>
-      <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ "& > .MuiButton-root": { flex: { xs: "1 1 auto", sm: "0 0 auto" } } }}>
-        <Button variant="outlined" color="warning" disabled={!!device.cannot_force || running || forcing(view.forced)} onClick={() => onForce(device)}>
-          Force test now
-        </Button>
-        {lockable && (
-          <Button variant="outlined" disabled={!device.can_lock_test || running || forcing(view.forced)} onClick={() => onLockTest(device)}>Test while locked</Button>
-        )}
-      </Stack>
+      <Button variant="outlined" color="warning" sx={{ width: { xs: "100%", sm: "auto" } }} disabled={!!device.cannot_force || forcing(view.forced)} onClick={() => onForce(device)}>
+        Force test now
+      </Button>
       {device.cannot_force && <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{device.cannot_force}</Typography>}
-      {lockable && !running && (
-        <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-          For the locked test, press it, lock the PC within 2 minutes and leave it for 6.
-        </Typography>
-      )}
-    </Box>
-  );
-}
-
-function Lock({ device }: { device: TestDevice }) {
-  const test = device.lock_test;
-  if (!test) return null;
-  const running = lockTesting(device);
-  return (
-    <Box role="status">
-      <Heading>Lock test, {running ? "running now" : fmtAgo(test.at)}{!running && !test.done ? ", stopped part-way" : ""}</Heading>
-      <Box component="ul" sx={{ m: 0, mt: 0.5, pl: 2.5, typography: "body2", "& li": { mb: 0.5 } }}>
-        {test.lines.map((line) => <li key={line}>{line}</li>)}
-      </Box>
     </Box>
   );
 }
@@ -239,9 +224,15 @@ function Facts(props: Props) {
     <Box component="dl" sx={{ m: 0 }}>
       <Fact label="Last test">{device.last_measured ? fmtAgo(device.last_measured) : "None yet"}</Fact>
       {device.tests > 0 && <Fact label="So far">{count(device.tests, "test")}{device.pages ? `, ${count(device.pages, "page")}` : ""}</Fact>}
-      {pc && <Fact label="Rank">{rankText(device, view)}</Fact>}
-      {pc && <Connection {...props} />}
-      {pc && (
+      {pc && !device.trial && <Fact label="Rank">{rankText(device, view)}</Fact>}
+      {device.round && (
+        <Fact label="One round takes">
+          {sentence(aboutTime(device.round.seconds))}
+          {device.round.basis === "own" ? `, from its last ${device.round.rounds}` : device.round.basis === "others" ? ", going by other PCs too" : ", a guess for now"}
+        </Fact>
+      )}
+      {pc && !device.trial && <Connection {...props} />}
+      {pc && !device.trial && (
         <Fact label="Testing hours" note={device.hours && (
           <Box component="ul" sx={{ m: 0, p: 0, listStyle: "none" }}>{hoursText(device.hours).map((t) => <li key={t}>{t}</li>)}</Box>
         )}>
@@ -251,7 +242,6 @@ function Facts(props: Props) {
           </Stack>
         </Fact>
       )}
-      {device.locked_ok && <Fact label="While locked">Can measure</Fact>}
       {device.extension_version && (
         <Fact label="Extension">{device.extension_version}{outdated ? ` (${view.extension_version} is out)` : ""}</Fact>
       )}
@@ -318,7 +308,10 @@ export default function DeviceRow(props: Props) {
             <Typography component="span" sx={{ display: "block", fontWeight: 600, lineHeight: 1.35, overflowWrap: "anywhere" }}>{nameOf(device)}</Typography>
             <Typography component="span" variant="body2" color="text.secondary" sx={{ display: "flex", alignItems: "baseline", gap: 1, mt: 0.25 }}>
               <Box component="span" aria-hidden sx={{ width: 8, height: 8, borderRadius: "50%", flexShrink: 0, bgcolor: TONES[status.tone] }} />
-              {status.text}
+              <span>
+                {status.text}
+                {!running && device.seconds_left !== null && <>, <TimeLeft seconds={device.seconds_left} /></>}
+              </span>
             </Typography>
             {!open && problems.map((p) => (
               <Typography key={p.short} component="span" variant="body2" sx={{ display: "flex", alignItems: "center", gap: 0.5, mt: 0.25, ml: "-4px", color: "warning.main" }}>
@@ -338,12 +331,7 @@ export default function DeviceRow(props: Props) {
           )}
           {pc && !running && <Actions {...props} />}
           <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", md: pc ? "minmax(0, 1fr) minmax(0, 1fr)" : "minmax(0, 28rem)" }, columnGap: 5, rowGap: 2.5, alignItems: "start" }}>
-            {pc && (device.last_forced || device.lock_test) && (
-              <Stack spacing={2.5}>
-                <Lock device={device} />
-                {device.last_forced && <Result result={device.last_forced} />}
-              </Stack>
-            )}
+            {pc && device.last_forced && <Result result={device.last_forced} trial={device.trial} />}
             <Stack spacing={1}>
               <Facts {...props} />
               <More {...props} />

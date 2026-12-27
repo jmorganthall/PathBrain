@@ -41,6 +41,11 @@ def devices(session: Session) -> set[str]:
     return set(session.scalars(select(PcKey.device).where(PcKey.revoked_at.is_(None))))
 
 
+def trials(session: Session) -> set[str]:
+    """The devices being tried out (`domain.lab.ConnectAsk.trial`)."""
+    return set(session.scalars(select(PcKey.device).where(PcKey.revoked_at.is_(None), PcKey.trial)))
+
+
 def any_accepted(session: Session) -> bool:
     return bool(_shared()) or session.scalars(select(PcKey.id).where(PcKey.revoked_at.is_(None)).limit(1)).first() is not None
 
@@ -70,9 +75,9 @@ def connect(session: Session, ask: ConnectAsk) -> Connected:
         _revoke(session, ask.was)
         desktop.forget(ask.was)
     key = secrets.token_urlsafe(32)
-    session.add(PcKey(device=name, key_hash=_hash(key)))
+    session.add(PcKey(device=name, key_hash=_hash(key), trial=ask.trial))
     session.commit()
-    log.info("%s is connected", name)
+    log.info("%s is connected%s", name, ", on trial" if ask.trial else "")
     return Connected(device=name, token=key)
 
 

@@ -163,3 +163,14 @@ def test_a_runs_raw_is_read_in_once_and_never_while_measuring(client, _clean, mo
     with session_scope() as s:
         assert len(results_table.read_in(s, ids)) == 3
         s.query(BenchmarkResult).filter(BenchmarkResult.run_id.in_(ids)).delete()
+
+
+def test_a_profile_only_the_pc_measured_is_named_here(client, _clean):
+    """The NAS's profile list never sees a PC-only run, so this table has to say who it is."""
+    with session_scope() as s:
+        _desktop(s, _run(s, "rt-pc", RunStatus.PC_ONLY, settings=[{"label": "wan", "quantum": 1514}]), 400)
+        _desktop(s, _run(s, "rt-off", RunStatus.PC_ONLY, settings=[{"label": "wan", "enabled": False}]), 600)
+    rows = {r["fingerprint"]: r for r in client.get("/api/results-table?source=desktop").json()["rows"]}
+    assert rows["rt-pc"]["name"] and "1514" in rows["rt-pc"]["label"]
+    assert not rows["rt-pc"]["is_sqm_off"] and rows["rt-off"]["is_sqm_off"]
+    assert "rt-pc" not in {p["fingerprint"] for p in client.get("/api/settings/profiles").json()["profiles"]}

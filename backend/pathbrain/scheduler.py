@@ -216,6 +216,12 @@ def _maybe_run_duel() -> bool:
         return False
     if not _schedule_due(now, hour, minute):
         return False
+    from . import first_look
+
+    if first_look.has_tonight():
+        _state["duel_last_date"] = today
+        log.info("Scheduler: a person booked the first look for tonight, so the race sits out")
+        return False
     try:
         duel.start(int(cfg.get("duration_minutes", 120) or 120), trigger="scheduled")
         _state["duel_last_date"] = today
@@ -391,11 +397,6 @@ def _loop(stop: threading.Event) -> None:
                 stop.wait(_TICK_SECONDS)
                 continue
 
-            # A pair of all-day testing, when it is on and due. Its own thread holds the lock.
-            if allday.step(hold=hold_scheduled):
-                stop.wait(_TICK_SECONDS)
-                continue
-
             enabled, interval_min = _monitoring_config()
             interval_s = max(interval_min * 60.0, 30.0)
             last = _state["last_run_at"]
@@ -415,6 +416,13 @@ def _loop(stop: threading.Event) -> None:
                         execute_run(run_id)  # blocking; runs sequentially in this thread
                 except coordinator.CoordinatorBusy:
                     pass  # someone grabbed the lock between busy() and here; next tick
+
+            # Last, because it goes on for as long as a PC is free: a set of all-day testing. Its
+            # own thread holds the lock, and between sets everything above gets its turn. A first
+            # look somebody asked for goes ahead of it.
+            from . import first_look
+
+            first_look.step(hold=hold_scheduled) or allday.step(hold=hold_scheduled)
         except Exception:  # noqa: BLE001 — never let the scheduler die
             log.exception("Scheduler tick failed")
         stop.wait(_TICK_SECONDS)

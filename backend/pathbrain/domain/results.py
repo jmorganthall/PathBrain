@@ -90,6 +90,9 @@ class Record(BaseModel):
 
 class ProfileRow(BaseModel):
     fingerprint: str
+    name: str = ""
+    label: str = ""  # its settings in one line; empty when no run stored them
+    is_sqm_off: bool = False
     loads: int
     forced_loads: int = 0  # how many of them came from forced tests
     tests: int

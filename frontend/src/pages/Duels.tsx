@@ -689,7 +689,9 @@ function BoutRow({ m }: { m: DuelMatchup }) {
         </Box>
         <Stack direction="row" spacing={1} alignItems="center">
           <Typography variant="caption" color="text.secondary">
-            {m.wins_incumbent}–{m.wins_challenger} in {m.pairs} rounds · {marginPhrase(m)}
+            {m.pc
+              ? `${m.pc.pairs} PC pair${m.pc.pairs === 1 ? "" : "s"}`
+              : `${m.wins_incumbent}–${m.wins_challenger} in ${m.pairs} rounds · ${marginPhrase(m)}`}
           </Typography>
           <VerdictChip m={m} />
           {m.lever && (
@@ -730,7 +732,7 @@ function BoutRow({ m }: { m: DuelMatchup }) {
           )}
         </Stack>
       </Stack>
-      <Tooltip
+      {!m.pc && <Tooltip
         title={`Round wins — holder ${m.wins_incumbent}, challenger ${m.wins_challenger}. LLR ${fmtNum(
           m.llr_incumbent,
           2
@@ -749,11 +751,11 @@ function BoutRow({ m }: { m: DuelMatchup }) {
           <Box sx={{ width: `${incShare}%`, bgcolor: HOLDER_COLOR }} />
           <Box sx={{ width: `${100 - incShare}%`, bgcolor: CHALLENGER_COLOR }} />
         </Box>
-      </Tooltip>
+      </Tooltip>}
       <Typography variant="caption" color="text.secondary">
         {m.reason}
       </Typography>
-      {m.median_crown_delta && Object.keys(m.median_crown_delta).length > 0 && (
+      {!m.pc && m.median_crown_delta && Object.keys(m.median_crown_delta).length > 0 && (
         <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
           Where the margin lived (challenger − holder, median per round):{" "}
           {Object.entries(m.median_crown_delta)
@@ -1085,7 +1087,7 @@ function LegStrip({
             title={
               `Leg ${leg.index} · ${leg.name || leg.label || leg.fingerprint.slice(0, 8)}` +
               `${leg.role === "belt" ? " (belt)" : ""} · Overall ${
-                leg.overall == null ? "unusable" : fmtNum(leg.overall, 1)
+                leg.pc_only ? "measured on the PC" : leg.overall == null ? "unusable" : fmtNum(leg.overall, 1)
               }${leg.severity != null ? ` · weather ${Math.round(leg.severity)}/100` : ""}`
             }
           >
@@ -1100,7 +1102,7 @@ function LegStrip({
                   height: heightOf(leg.overall),
                   borderRadius: 0.5,
                   bgcolor: colorOf(leg.fingerprint),
-                  opacity: leg.overall == null ? 0.25 : 0.9,
+                  opacity: leg.overall == null && !leg.pc_only ? 0.25 : 0.9,
                   borderTop: leg.role === "belt" ? 2 : 0,
                   borderColor: "common.white",
                 }}
@@ -1118,10 +1120,13 @@ function LegStrip({
         ))}
       </Box>
       <Typography variant="caption" color="text.secondary">
-        Legs in run order · height = that leg&apos;s Overall
-        {usable.length > 1 && hi > lo ? ` (${fmtNum(lo, 1)}–${fmtNum(hi, 1)})` : ""} ·{" "}
+        Legs in run order ·{" "}
+        {usable.length === 0 ? "" : "height = that leg's Overall"}
+        {usable.length > 1 && hi > lo ? ` (${fmtNum(lo, 1)}–${fmtNum(hi, 1)})` : ""}
+        {usable.length === 0 ? "" : " · "}
         <SideDot color={HOLDER_COLOR} />
-        belt legs carry a white cap · the bar under each leg is its measured weather.
+        belt legs carry a white cap
+        {usable.length === 0 ? "." : " · the bar under each leg is its measured weather."}
       </Typography>
     </Box>
   );
@@ -1552,10 +1557,49 @@ function ExploreShareLine({ explore }: { explore: DuelExplore }) {
   );
 }
 
+// When the PC decides, a match is its back-to-back page loads and nothing the NAS scored.
+function PcRingBoard({ live, incName }: { live: DuelLive; incName: string }) {
+  const leg = live.leg ?? null;
+  return (
+    <Box sx={{ mt: 2, p: 2, borderRadius: 1, border: 1, borderColor: "divider" }}>
+      <Typography variant="body2" sx={{ fontWeight: 700 }}>
+        <SideDot color={HOLDER_COLOR} />
+        {incName} (defending)
+      </Typography>
+      <ProfileLegBar fingerprint={live.reference?.fingerprint ?? null} leg={leg} color={HOLDER_COLOR} />
+      {(live.seats ?? []).map((b, i) => {
+        const color = SEAT_COLORS[i % SEAT_COLORS.length];
+        const pairs = b.pc?.pairs ?? 0;
+        return (
+          <Box key={b.challenger.fingerprint ?? i} sx={{ pt: 1, mt: 1, borderTop: 1, borderColor: "divider" }}>
+            <Typography variant="body2" sx={{ fontWeight: 700 }}>
+              <SideDot color={color} />
+              {b.challenger.name || b.challenger.label || "challenger"}
+            </Typography>
+            <ProfileLegBar fingerprint={b.challenger.fingerprint} leg={leg} color={color} />
+            <Typography variant="body2">
+              {pairs === 0 ? "No finished back-to-back pair on the PC yet." : `So far on the PC: ${b.pc!.detail}.`}
+            </Typography>
+            <Typography variant="caption" color="text.secondary">
+              {b.challenger.why}
+            </Typography>
+          </Box>
+        );
+      })}
+      {live.legs && live.legs.length > 0 && (
+        <Box sx={{ mt: 1 }}>
+          <LegStrip legs={live.legs} seats={live.seats ?? []} reference={live.reference} />
+        </Box>
+      )}
+    </Box>
+  );
+}
+
 function RingBoard({ live }: { live: DuelLive }) {
   const seats = live.seats ?? [];
   const incName =
     live.reference?.name || live.reference?.label || live.incumbent.name || live.incumbent.label || "belt";
+  if (live.design?.pc_decides) return <PcRingBoard live={live} incName={incName} />;
   // A single seat keeps the full one-match scoreboard, with the leg strip above it when
   // the ring reports one. Sessions recorded by the pair engine carry neither.
   const leg = live.leg ?? null;
@@ -3112,11 +3156,11 @@ export default function Duels() {
               />
               <NumField
                 label="NAS iterations when a PC is measuring"
-                value={cfg?.nas_iterations_with_pc ?? 1}
+                value={cfg?.nas_iterations_with_pc ?? 0}
                 disabled={!cfg || busy}
-                min={1}
+                min={0}
                 onCommit={(v) => void patch({ nas_iterations_with_pc: Math.round(v) })}
-                helper="Used when your PC decides the winner and is free to measure. The NAS's scores decide nothing then, so 1 leaves the most time for your PC. With no PC free, the number above applies."
+                helper="Used when your PC decides the winner and is free to measure. The NAS's scores decide nothing then, so 0 skips its turn and leaves the most time for your PC. With no PC free, the number above applies."
               />
               <NumField
                 label="Belt leg every N legs"

@@ -203,8 +203,8 @@ def update_duel_config(payload: DuelScheduleUpdate) -> dict:
             )
         updates["iterations_per_round"] = int(payload.iterations_per_round)
     if payload.nas_iterations_with_pc is not None:
-        if not 1 <= payload.nas_iterations_with_pc <= 25:
-            raise HTTPException(status_code=422, detail="nas_iterations_with_pc must be between 1 and 25")
+        if not 0 <= payload.nas_iterations_with_pc <= 25:
+            raise HTTPException(status_code=422, detail="nas_iterations_with_pc must be between 0 and 25")
         updates["nas_iterations_with_pc"] = payload.nas_iterations_with_pc
     if payload.belt_every is not None:
         if not 2 <= int(payload.belt_every) <= 6:
@@ -388,7 +388,7 @@ def _leg_progress(session: Session, live: dict | None) -> None:
     if run is None:
         return
     if run.status in (RunStatus.RUNNING, RunStatus.PENDING):
-        leg["run"] = _run_entry(run, _per_iteration_estimate(session), holder=None, parent_id=None)
+        leg["run"] = _run_entry(session, run, _per_iteration_estimate(session), holder=None, parent_id=None)
     else:
         # The run has landed; the ring is scoring it and choosing the next leg.
         leg["run"] = {

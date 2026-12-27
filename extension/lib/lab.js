@@ -36,6 +36,9 @@
     page_timeout_ms: [25000, 1000, 28000],
     /** After the load event, wait this long so late paints (LCP) land before the page is left. */
     settle_ms: [3000, 0, 20000],
+    /** How long the test tab may take to open, and a loaded page to answer. A frozen page never does. */
+    open_tab_ms: [15000, 1000, 28000],
+    answer_ms: [5000, 2000, 20000],
     /** How long the blank page between two loads may take. Leaving a page sends its record. */
     leave_page_ms: [5000, 500, 20000],
     /** Every load gets this page size, however big the window it sits behind. */
@@ -144,17 +147,18 @@
   /**
    * One asked-for page load as PathBrain gets it: the record plus its flags. ``sent`` holds the
    * messages the tab sent (a site can pass through a page before its real one, so the last
-   * counts), ``page`` what the loaded page said about itself, null when it never answered.
+   * counts), ``page`` what the loaded page said about itself, null when it never answered
+   * (``stuck``: it was there, but frozen).
    * With the display off, Windows can make the browser draw only every 100 ms, which would
    * round every paint up to the next step: that is ``slow_drawing``.
    */
-  function outcome({ site, at, loaded, page, sent, offline, cpu, slept = false }, { max_frame_ms, busy_cpu_pct } = settings()) {
+  function outcome({ site, at, loaded, page, sent, offline, cpu, slept = false, stuck = false }, { max_frame_ms, busy_cpu_pct } = settings()) {
     const flags = [];
     if (slept) flags.push("asleep");
     if (offline) flags.push("offline");
     const last = page && sent.length ? sent[sent.length - 1] : null;
     if (!last) {
-      flags.push("no_page");
+      flags.push(stuck ? "timeout" : "no_page");
       return { passed: false, frame_ms: null, record: { v: 2, host: site, recorded_at: new Date(at).toISOString(), way: WAY, flags } };
     }
     const { record } = last;
@@ -180,7 +184,7 @@
   /** Did the browser draw at all? True once any load was drawn, false when none that arrived was,
    *  null when nothing arrived to tell by. */
   function drew(got) {
-    const arrived = got.filter((g) => !g.record.flags.includes("no_page"));
+    const arrived = got.filter((g) => g.record.fcp_ms !== undefined);
     return arrived.length ? arrived.some((g) => !g.record.flags.some((f) => NOT_DRAWN.includes(f))) : null;
   }
 

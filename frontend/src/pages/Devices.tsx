@@ -1,5 +1,5 @@
 // Devices: every machine that can run tests, what each is doing now, and a way to start one.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -20,13 +20,15 @@ import type { DevicesView, PcLink, TestDevice, TestingHours, TestPlan } from "..
 import ForceTestDialog from "../components/ForceTestDialog";
 import ConnectBrowser, { JustConnected } from "../components/ConnectBrowser";
 import AlldayCard from "../components/AlldayCard";
-import DeviceRow, { forcing, nameOf } from "../components/DeviceRow";
+import FirstLook from "../components/FirstLook";
+import DeviceRow, { forcing } from "../components/DeviceRow";
 import { ExtensionDownloadIcon } from "../components/ExtensionDownload";
 import LabArrivalsCard from "../components/LabArrivalsCard";
 import Loading from "../components/Loading";
 import PageHeader from "../components/PageHeader";
 import TestingHoursDialog from "../components/TestingHoursDialog";
 import { useQueuedAction } from "../hooks/useQueuedAction";
+import { aboutTime } from "../utils/format";
 
 const POLL_MS = 10_000;
 /** While a forced test runs, so its progress keeps up. */
@@ -53,13 +55,22 @@ export default function Devices() {
       setError(e instanceof Error ? e.message : "Couldn't read the devices");
     }
   }, []);
+  // The timer skips a turn while its last look is still on its way, so a slow server isn't asked
+  // again and again.
+  const asked = useRef(false);
+  const poll = useCallback(async () => {
+    if (asked.current || document.visibilityState !== "visible") return;
+    asked.current = true;
+    await refresh();
+    asked.current = false;
+  }, [refresh]);
 
   const busy = forcing(view?.forced);
   useEffect(() => {
     void refresh();
-    const t = window.setInterval(() => void refresh(), busy ? FAST_POLL_MS : POLL_MS);
+    const t = window.setInterval(() => void poll(), busy ? FAST_POLL_MS : POLL_MS);
     return () => window.clearInterval(t);
-  }, [refresh, busy]);
+  }, [refresh, poll, busy]);
 
   const save = async (lab: { enabled?: boolean; device?: string | null }) => {
     setSaving(true);
@@ -121,16 +132,6 @@ export default function Devices() {
     await refresh();
   };
 
-  const lockTest = async (device: TestDevice) => {
-    try {
-      await api.lockTest(device.name);
-      setToast(`Lock ${nameOf(device)} within 2 minutes, then leave it for 6.`);
-    } catch (e) {
-      setToast(e instanceof Error ? e.message : "Couldn't start it");
-    }
-    await refresh();
-  };
-
   const stopForced = async () => {
     try {
       await api.forceTestStop();
@@ -179,17 +180,19 @@ export default function Devices() {
               </Stack>
               <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>
                 {plan?.what}
-                {plan?.loads ? ` About ${plan.loads.toLocaleString()} page loads on the PC.` : ""} Your firewall settings don&apos;t change.
+                {plan?.loads ? ` About ${plan.loads.toLocaleString()} page loads on the PC.` : ""}
+                {plan?.seconds ? ` Done in ${aboutTime(plan.seconds)}.` : ""} Your firewall settings don&apos;t change.
               </Typography>
             </CardContent>
           </Card>
           <Card sx={{ mb: 2 }}>
             {view.devices.map((d) => (
-              <DeviceRow key={`${d.kind}:${d.name ?? ""}`} device={d} view={view} onForce={(pc) => setAsking({ device: pc.name, minutes: null })} onStop={() => void stopForced()}
-                onLink={(pc, link) => void setLink(pc.name, link)} onHours={setHoursOf} onDisconnect={(pc) => void disconnect(pc.name ?? "")} onLockTest={(pc) => void lockTest(pc)} />
+              <DeviceRow key={`${d.kind}:${d.name ?? ""}`} device={d} view={view} onForce={(pc) => (pc.trial ? void force(pc.name, null) : setAsking({ device: pc.name, minutes: null }))} onStop={() => void stopForced()}
+                onLink={(pc, link) => void setLink(pc.name, link)} onHours={setHoursOf} onDisconnect={(pc) => void disconnect(pc.name ?? "")} />
             ))}
             <ConnectBrowser sites={view.sites} devices={view.devices} />
           </Card>
+          <FirstLook onError={setToast} />
           <AlldayCard onError={setToast} />
           <LabArrivalsCard compact />
           <Card>
@@ -222,7 +225,7 @@ export default function Devices() {
       {queue.dialog}
       {hoursOf && <TestingHoursDialog device={hoursOf} onClose={() => setHoursOf(null)} onSave={(h) => saveHours(hoursOf, h)} />}
       {asking && view && (
-        <ForceTestDialog name={asking.device ?? "the unnamed PC"} seconds={asking.minutes === null ? view.forced_seconds : asking.minutes * 60}
+        <ForceTestDialog name={asking.device ?? "the unnamed PC"} seconds={(asking.minutes === null ? view.devices.find((d) => d.kind === "pc" && d.name === asking.device)?.forced_seconds : view.plans.find((p) => p.minutes === asking.minutes)?.seconds) ?? null}
           action={asking.minutes === null ? undefined : `Start the ${asking.minutes} minute test`}
           onCancel={() => setAsking(null)} onConfirm={() => void force(asking.device, asking.minutes)} />
       )}

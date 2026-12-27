@@ -326,7 +326,6 @@ DEFAULT_CONFIG: dict = {
     "allday": {
         "enabled": False,
         "profiles": [],
-        "every_minutes": 15,
         "paused_until": None,
         "paused_because": None,
     },
@@ -355,6 +354,8 @@ DEFAULT_CONFIG: dict = {
             "away_seconds": 60,
             "page_timeout_ms": 25000,
             "settle_ms": 3000,
+            "open_tab_ms": 15000,
+            "answer_ms": 5000,
             "leave_page_ms": 5000,
             "view_width": 1280,
             "view_height": 800,
@@ -610,8 +611,9 @@ DEFAULT_CONFIG: dict = {
         "iterations_per_round": 5,
         # The same, for a leg the PC is free to measure when the PC decides the crown
         # (`duel.pc_leg_iterations`): the NAS's scores decide nothing then, and the PC waits
-        # for them. With no PC free, a leg runs `iterations_per_round`.
-        "nas_iterations_with_pc": 1,
+        # for them. 0: no NAS pass, the PC measures alone (`pc_leg`), a third less time per leg.
+        # With no PC free, a leg runs `iterations_per_round`.
+        "nas_iterations_with_pc": 0,
         # The ring's shape (see `duel._run_ring`). `belt_every`: the belt's reference leg
         # recurs every N legs — 3 (the default, `duel.DEFAULT_BELT_EVERY`) is B C D B C D,
         # a third more challenger legs per hour at up to two legs' distance from the belt;

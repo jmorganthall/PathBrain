@@ -11,11 +11,12 @@ import Typography from "@mui/material/Typography";
 
 import { api } from "../api/client";
 import type { QueueStatus } from "../api/types";
+import { aboutTime } from "../utils/format";
 
 export default function ForceTestDialog({ name, seconds, action = "Force test now", onCancel, onConfirm }: {
   name: string;
-  /** About how long the test takes. */
-  seconds: number;
+  /** About how long the test takes on that PC; null: unknown. */
+  seconds: number | null;
   /** The confirm button. */
   action?: string;
   onCancel: () => void;
@@ -27,14 +28,13 @@ export default function ForceTestDialog({ name, seconds, action = "Force test no
     api.jobQueue().then(setQueue).catch(() => undefined);
   }, []);
   const waits = queue && (queue.busy || queue.queue_depth > 0);
-  const minutes = Math.max(1, Math.round(seconds / 60));
   return (
     <Dialog open onClose={onCancel} maxWidth="sm" fullWidth>
       <DialogTitle>Test now on {name}?</DialogTitle>
       <DialogContent>
         <Typography variant="body2">It runs even if someone is using {name}. Their own tab stays in front.</Typography>
         <Box component="ul" sx={{ pl: 2.5, my: 1.5, typography: "body2", "& li": { mb: 0.5 } }}>
-          <li>A tab group named PathBrain opens in their browser and loads pages for about {minutes} {minutes === 1 ? "minute" : "minutes"}. The browser shows a bar saying PathBrain is debugging it. That's expected.</li>
+          <li>A tab group named PathBrain opens in their browser and loads pages{seconds === null ? "" : ` for ${aboutTime(seconds)}`}. The browser shows a bar saying PathBrain is debugging it. That's expected.</li>
           <li>Heavy use, such as a video call or a download, can spoil the results. Pages loaded while the PC is very busy aren't used.</li>
           <li>Firewall settings don't change. It measures the ones in use now.</li>
           <li>Its page loads count for the profile in use now, but not in head-to-heads, because someone may be using the PC.</li>

@@ -41,7 +41,7 @@ import MetricDelta from "../components/MetricDelta";
 import { HelpTip } from "../components/Explain";
 import { useMetricMeta, useMetricOrder } from "../utils/metrics";
 import { joinLabels, overallShares, useMethodology } from "../utils/methodology";
-import { fmtDateTime, fmtDuration, metricValue, parseApiDate, runRemainingMs } from "../utils/format";
+import { fmtDateTime, fmtDuration, metricValue, parseApiDate, runRemainingMs, runTotalMs } from "../utils/format";
 
 const isRunning = (s: string) => ["running", "pending", "queued"].includes(s.toLowerCase());
 
@@ -244,7 +244,7 @@ export default function RunDetail() {
             status={run.status}
             etaMs={
               isRunning(run.status)
-                ? runRemainingMs(run.started_at, run.iterations, estimate?.per_iteration_ms, now)
+                ? runRemainingMs(run.started_at, run.iterations, estimate, now)
                 : null
             }
           />
@@ -254,10 +254,7 @@ export default function RunDetail() {
       {isRunning(run.status) && (() => {
         const started = run.started_at ? parseApiDate(run.started_at).getTime() : null;
         const elapsedMs = started != null ? Math.max(now - started, 0) : null;
-        const estTotalMs =
-          estimate?.per_iteration_ms != null
-            ? estimate.per_iteration_ms * (run.iterations || 1)
-            : null;
+        const estTotalMs = runTotalMs(estimate, run.iterations);
         const haveEta = elapsedMs != null && estTotalMs != null;
         const overdue = haveEta && elapsedMs >= estTotalMs;
         const pct = haveEta ? Math.min((elapsedMs / estTotalMs) * 100, 100) : null;

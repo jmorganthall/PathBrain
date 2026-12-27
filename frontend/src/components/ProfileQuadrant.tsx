@@ -20,6 +20,9 @@ import type { FieldDef } from "../utils/profileFields";
 import { fmtFieldValue } from "../utils/profileFields";
 import { SQM_OFF_COLOR } from "./SqmOff";
 
+/** Whole numbers for ms-sized values, two decimals for small ones. */
+const roundTick = (v: number) => String(Math.abs(v) >= 100 ? Math.round(v) : Number(v.toFixed(2)));
+
 // A scatter of profiles over any two numeric fields. When both axes are
 // higher-is-better the top-right corner is "best" (the default Speed × Smoothness
 // view); for lower-is-better fields the per-axis "↑/↓ better" hints make the good
@@ -56,12 +59,14 @@ function QuadrantTooltip({
   xField,
   yField,
   sizeField,
+  counted,
 }: {
   active?: boolean;
   payload?: Array<{ payload: Point }>;
   xField: FieldDef;
   yField: FieldDef;
   sizeField?: FieldDef | null;
+  counted: string;
 }) {
   if (!active || !payload || !payload.length) return null;
   const p = payload[0].payload;
@@ -102,7 +107,7 @@ function QuadrantTooltip({
         </Typography>
       )}
       <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
-        {p.iterations} iteration(s){p.confident ? "" : " — limited data"}
+        {p.iterations.toLocaleString()} {counted}{p.iterations === 1 ? "" : "s"}{p.confident ? "" : " — limited data"}
       </Typography>
     </Box>
   );
@@ -132,6 +137,7 @@ export default function ProfileQuadrant({
   currentFingerprint,
   coLeaders,
   thresholds,
+  counted = "iteration",
   onSelect,
 }: {
   profiles: SettingsProfile[];
@@ -147,6 +153,8 @@ export default function ProfileQuadrant({
   // Per-metric effective scoring thresholds (keyed by metric key), for the saturated-axis
   // warning. Omitted → no warning shown.
   thresholds?: Record<string, MetricThreshold>;
+  // What `iterations` counts here, in the singular.
+  counted?: string;
   // Called with a profile's fingerprint when its dot is clicked (for the select-and-act
   // panel). Omitted → dots aren't clickable.
   onSelect?: (fingerprint: string) => void;
@@ -256,6 +264,8 @@ export default function ProfileQuadrant({
     return MIN_OPACITY + (1 - MIN_OPACITY) * good;
   };
 
+  const crowned = points.some((p) => p.isBest);
+  const thin = points.some((p) => !p.confident);
   return (
     <Box>
       {saturated.length > 0 && (
@@ -291,6 +301,7 @@ export default function ProfileQuadrant({
               dataKey="x"
               name={xField.label}
               domain={["dataMin", "dataMax"]}
+              tickFormatter={roundTick}
               tick={{ fill: theme.palette.text.secondary, fontSize: 12 }}
               label={{
                 value: `${xField.label} (${arrow(xField.higherIsBetter)})`,
@@ -305,6 +316,7 @@ export default function ProfileQuadrant({
               dataKey="y"
               name={yField.label}
               domain={["dataMin", "dataMax"]}
+              tickFormatter={roundTick}
               tick={{ fill: theme.palette.text.secondary, fontSize: 12 }}
               label={{
                 value: `${yField.label} (${arrow(yField.higherIsBetter)})`,
@@ -320,7 +332,7 @@ export default function ProfileQuadrant({
             <ReferenceLine x={xMid} stroke={theme.palette.divider} />
             <ReferenceLine y={yMid} stroke={theme.palette.divider} />
             <Tooltip
-              content={<QuadrantTooltip xField={xField} yField={yField} sizeField={shadeField} />}
+              content={<QuadrantTooltip xField={xField} yField={yField} sizeField={shadeField} counted={counted} />}
               cursor={{ strokeDasharray: "3 3" }}
             />
             <Scatter name="Confident" data={confident} fill={goodColor} onClick={handleDotClick} cursor={dotCursor}>
@@ -392,16 +404,11 @@ export default function ProfileQuadrant({
       <Typography variant="caption" color="text.secondary">
         {bothHigher ? (
           <>
-            Top-right is best: <b>high {xField.label} and high {yField.label}</b>. The{" "}
-            <b style={{ color: bestColor }}>ringed</b> dot is the crowned profile — the
-            highest Overall under the current methodology; grey dots don’t yet have enough
-            iterations to trust.
+            Top-right is best: <b>high {xField.label} and high {yField.label}</b>. {crowned && <>The <b style={{ color: bestColor }}>ringed</b> dot is the crowned profile{thin ? "; grey dots don’t yet have enough iterations to trust" : ""}.</>}
           </>
         ) : (
           <>
-            Each axis is labelled with its “better” direction. The{" "}
-            <b style={{ color: bestColor }}>ringed</b> dot is the crowned profile — the
-            highest Overall under the current methodology; grey dots are limited-data profiles.
+            Each axis is labelled with its “better” direction. {crowned && <>The <b style={{ color: bestColor }}>ringed</b> dot is the crowned profile{thin ? "; grey dots are limited-data profiles" : ""}.</>}
           </>
         )}
         {points.some((p) => p.isCoLeader && !p.isBest) ? (

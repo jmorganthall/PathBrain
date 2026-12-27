@@ -3540,7 +3540,7 @@ def test_the_live_ring_lists_every_seat_and_the_legs_in_order():
     # The top level is the seat being measured, so the one-match readers still work.
     assert live["challenger"]["fingerprint"] == "ccc" and live["incumbent"]["fingerprint"] == "aaa"
     assert live["reference"]["name"] == "Alpha"
-    assert live["design"] == {"belt_every": 2, "seats": 2, "browser_only": True}
+    assert live["design"] == {"belt_every": 2, "seats": 2, "browser_only": True, "pc_decides": False}
     assert live["legs"] == legs
     assert live["leg"] is None  # nothing on the firewall yet
     leg = duel_mod._leg_in_flight("ccc", c.profile, "challenger", 1)

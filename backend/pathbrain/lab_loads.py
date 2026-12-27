@@ -76,7 +76,7 @@ def stored(session: Session, *, days: int, now: datetime | None = None) -> Store
     return [(sample, run, fp) for sample, run, fp in session.execute(
         select(LabSample, Run, effective_fingerprint().label("fp"))
         .join(Run, LabSample.run_id == Run.id)
-        .where(LabSample.received_at >= since)
+        .where(LabSample.received_at >= since, LabSample.trial.is_(False))
         .order_by(LabSample.id)
     )]
 

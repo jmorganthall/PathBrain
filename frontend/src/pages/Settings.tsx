@@ -22,9 +22,11 @@ import ListItemIcon from "@mui/material/ListItemIcon";
 import ListSubheader from "@mui/material/ListSubheader";
 import ListItemText from "@mui/material/ListItemText";
 import Menu from "@mui/material/Menu";
+import Popover from "@mui/material/Popover";
 import MenuItem from "@mui/material/MenuItem";
 import Select from "@mui/material/Select";
 import TextField from "@mui/material/TextField";
+import Switch from "@mui/material/Switch";
 import Snackbar from "@mui/material/Snackbar";
 import Stack from "@mui/material/Stack";
 import Table from "@mui/material/Table";
@@ -60,14 +62,16 @@ import type {
   SettingsDiagnostics,
   SettingsImpact,
   SettingsProfile,
+  VerdictNow,
 } from "../api/types";
 import Loading from "../components/Loading";
 import EmptyState from "../components/EmptyState";
 import ProfileQuadrant from "../components/ProfileQuadrant";
 import ApplyConfirmDialog, { type ApplyConfirm } from "../components/ApplyConfirmDialog";
 import { Blurb, FoldCard, HelpTip } from "../components/Explain";
-import FrozenNotice from "../components/FrozenNotice";
-import RetiredScoresNotice from "../components/RetiredScoresNotice";
+import HeadToHeadRanking from "../components/HeadToHeadRanking";
+import BestProfile from "../components/BestProfile";
+import OldScoreNotes from "../components/OldScoreNotes";
 import { usePcDecides } from "../hooks/usePcDecides";
 import PageHeader from "../components/PageHeader";
 import {
@@ -85,6 +89,7 @@ import PublishIcon from "@mui/icons-material/Publish";
 import RestorePageIcon from "@mui/icons-material/Restore";
 import MergeIcon from "@mui/icons-material/CallMerge";
 import ScienceIcon from "@mui/icons-material/Science";
+import FilterListIcon from "@mui/icons-material/FilterList";
 import ViewColumnIcon from "@mui/icons-material/ViewColumn";
 import CheckIcon from "@mui/icons-material/Check";
 import { fmtDateTime, fmtDuration } from "../utils/format";
@@ -92,6 +97,7 @@ import { useMetricMeta } from "../utils/metrics";
 import type { ProfileField, ResultsSource } from "../api/types";
 import { buildFields, fmtFieldValue as fmtNumField, profileValue } from "../utils/profileFields";
 import type { FieldDef } from "../utils/profileFields";
+import { withPcOnly } from "../utils/pcProfiles";
 import { rankByMetric, rankColor } from "../utils/ranking";
 
 
@@ -633,10 +639,15 @@ function HeirsCard({
   );
 }
 
+/** "PC matches won–lost" where every column is from the PC. */
+const shortLabel = (label: string) => { const s = label.replace(/^PC /, ""); return s.charAt(0).toUpperCase() + s.slice(1); };
+const LOADS_KEY = `${LOAD_PREFIX}loads`;
+const NO_TIES = new Set<string>();
+
 export default function Settings() {
   const { frozen } = useFrozen();
   const navigate = useNavigate();
-  const [profiles, setProfiles] = useState<SettingsProfile[] | null>(null);
+  const [nasProfiles, setProfiles] = useState<SettingsProfile[] | null>(null);
   const [bestDiff, setBestDiff] = useState<ProfileDiff | null>(null);
   const [impact, setImpact] = useState<SettingsImpact | null>(null);
   const [diag, setDiag] = useState<SettingsDiagnostics | null>(null);
@@ -651,11 +662,11 @@ export default function Settings() {
   const [completeOnly, setCompleteOnly] = useState(true);
   // Completion comes from the raw connection probes, which runs skip by default; offer its
   // column only when some profile actually carries it.
-  const hasCompletion = (profiles ?? []).some((p) => p.completion != null);
+  const hasCompletion = (nasProfiles ?? []).some((p) => p.completion != null);
   // Hide "dead weight" profiles that rank worse than running with SQM off: if a shaper
   // profile can't even beat the unshaped link, it's not worth looking at. On by default;
   // only has an effect once a baseline "SQM off" profile has been measured.
-  const [hideBelowBaseline, setHideBelowBaseline] = useState(true);
+  const [hideBelowPicked, setHideBelowBaseline] = useState<boolean | null>(null);
   // Outliers: profiles far outside the field on a crown metric / the Overall (server-flagged,
   // robust z over profile medians). Hiding is a VIEW choice (let the scatter fit the pack);
   // re-running is an EVIDENCE choice (is the reading real?). Both read the same flag.
@@ -689,11 +700,15 @@ export default function Settings() {
   // numeric fields, both from the server.
   // The crown as the Verdict names it (the profile Auto-apply follows), and why. Every
   // crown mark on this page reads it; the per-metric #1s are "fastest on this metric".
-  const [bestFingerprint, setBestFingerprint] = useState<string | null>(null);
-  const [crownWhy, setCrownWhy] = useState<string | null>(null);
+  // undefined while it is being read, null when it couldn't be.
+  const [verdict, setVerdict] = useState<VerdictNow | null | undefined>(undefined);
+  const bestFingerprint = verdict?.fingerprint ?? null;
+  const crownWhy = verdict?.detail ?? null;
+  // Kept from earlier: the PC has not tested it enough to say so itself.
+  const unproven = verdict?.source === "lab_hold";
   // Profiles statistically tied with the crown (within run-to-run noise). Flagged "tied"
   // so a co-leader isn't mistaken for decisively behind the crown.
-  const [coLeaders, setCoLeaders] = useState<Set<string>>(new Set());
+  const [pooledTies, setCoLeaders] = useState<Set<string>>(new Set());
   const [currentFingerprint, setCurrentFingerprint] = useState<string | null>(null);
   const [responseFields, setResponseFields] = useState<ProfileField[]>([]);
   // The crown's heirs (limited-data / stale profiles that could still beat it) + the
@@ -717,6 +732,10 @@ export default function Settings() {
   // Nothing comparable under the current methodology yet: the field is ordered by the
   // previous version's standings until fresh runs arrive.
   const pcDecides = usePcDecides();
+  // That bar is an old score, so it hides nothing by itself once a PC decides.
+  const hideBelowBaseline = hideBelowPicked ?? !pcDecides;
+  // Tied on the NAS's scores says nothing about a crown the PC decides.
+  const coLeaders = pcDecides ? NO_TIES : pooledTies;
   const [seedInfo, setSeedInfo] = useState<SeededField | null>(null);
   // The recent-evidence window sizing the "Overall (recent)" drift-lens column.
   const [crownWindow, setCrownWindow] = useState(100);
@@ -759,6 +778,7 @@ export default function Settings() {
     }
   });
   const [colMenu, setColMenu] = useState<HTMLElement | null>(null);
+  const [filterMenu, setFilterMenu] = useState<HTMLElement | null>(null);
   // The current methodology's crown metric set (from the profiles response's `overall_metrics`,
   // fcp/lcp/worst_void_fraction under v11). Declared up here (before the column memos) because the
   // crown metrics are pinned as their own standings columns, so they must be excluded from the
@@ -790,16 +810,20 @@ export default function Settings() {
     const kept = localStorage.getItem("settingsLoadSource");
     return kept === "desktop" || kept === "nas" ? kept : null;
   });
+  // Once a PC decides the crown, the NAS's record is history: out of the way until asked for.
+  const [showOld, setShowOld] = useState(() => localStorage.getItem("settingsShowOldNas") === "1");
+  const pcOnly = pcDecides && !showOld;
   const onLanded = useRef<() => void>(() => undefined);
-  const { table: loads, running: runningNow, failed: loadsFailed, reload: reloadLoads } = useLiveResults(loadSource, () => onLanded.current());
+  const { table: loads, running: runningNow, failed: loadsFailed, reload: reloadLoads } = useLiveResults(pcOnly ? "desktop" : loadSource, () => onLanded.current());
+  const profiles = useMemo(() => nasProfiles && (pcDecides ? withPcOnly(nasProfiles, loads) : nasProfiles), [nasProfiles, loads, pcDecides]);
   const loadRows = useMemo(() => new Map((loads?.rows ?? []).map((r) => [r.fingerprint, r])), [loads]);
   const [landed, setLanded] = useState<Map<string, Change>>(new Map());
   // Row order kept while tests run, so arriving numbers never move a row being read.
   const [held, setHeld] = useState<string[] | null>(null);
   const [openSites, setOpenSites] = useState<Set<string>>(new Set());
   const allFields = useMemo(
-    () => [...loadFields(loads), ...buildFields(profiles ?? [], responseFields, metricMeta)],
-    [loads, profiles, responseFields, metricMeta]
+    () => [...loadFields(loads), ...buildFields(profiles ?? [], responseFields, metricMeta).map((f) => (pcDecides ? { ...f, label: `Old NAS ${f.label}` } : f))],
+    [loads, profiles, responseFields, metricMeta, pcDecides]
   );
   const fieldByKey = useMemo(() => {
     const m = new Map(allFields.map((f) => [f.key, f]));
@@ -814,6 +838,7 @@ export default function Settings() {
   // below baseline. No baseline yet ⇒ no-op.
   const filteredProfiles = useMemo(() => {
     if (!profiles) return profiles;
+    if (pcOnly) return profiles.filter((p) => loadRows.has(p.fingerprint));
     if (!hideBelowBaseline) return profiles;
     return profiles.filter(
       (p) =>
@@ -822,27 +847,33 @@ export default function Settings() {
         p.pct_vs_sqm_off == null ||
         p.pct_vs_sqm_off >= 0
     );
-  }, [profiles, hideBelowBaseline, currentFingerprint]);
+  }, [profiles, hideBelowBaseline, currentFingerprint, pcOnly, loadRows]);
   const hiddenCount = (profiles?.length ?? 0) - (filteredProfiles?.length ?? 0);
   // "Hide outliers": drop server-flagged outliers from the table + scatter. The crown and
   // the live profile are always kept — you must always be able to see the best and where
   // you are, however odd either reads.
   const visibleProfiles = useMemo(() => {
-    if (!filteredProfiles || !hideOutliers) return filteredProfiles;
+    if (!filteredProfiles || !hideOutliers || pcOnly) return filteredProfiles;
     return filteredProfiles.filter(
       (p) => !p.outlier || p.fingerprint === currentFingerprint || p.fingerprint === bestFingerprint
     );
-  }, [filteredProfiles, hideOutliers, currentFingerprint, bestFingerprint]);
+  }, [filteredProfiles, hideOutliers, currentFingerprint, bestFingerprint, pcOnly]);
   const hiddenOutliers = (filteredProfiles?.length ?? 0) - (visibleProfiles?.length ?? 0);
   const outlierCount = outliers?.count ?? 0;
+  const filtersOn = [completeOnly, hideBelowBaseline && hasBaseline, hideOutliers && outlierCount > 0, weatherLens].filter(Boolean).length;
   // One line describing why a profile is flagged: "FCP +6.2σ (worse), Overall −4.1σ (worse)".
   const outlierWhy = (o: ProfileOutlier) =>
     o.metrics.map((m) => `${m.label} ${m.z > 0 ? "+" : ""}${m.z}σ (${m.side})`).join(", ");
   // Profiles shown on the scatter, after the baseline + min-iterations filters.
   const plotProfiles = useMemo(
-    () => (visibleProfiles ?? []).filter((p) => p.iterations >= minIterPlot),
-    [visibleProfiles, minIterPlot]
+    () =>
+      pcOnly
+        // The chart counts evidence in iterations; on the PC that is page loads.
+        ? (visibleProfiles ?? []).map((p) => ({ ...p, iterations: loadRows.get(p.fingerprint)?.loads ?? 0, confident: true }))
+        : (visibleProfiles ?? []).filter((p) => p.iterations >= minIterPlot),
+    [visibleProfiles, minIterPlot, pcOnly, loadRows]
   );
+  const onlyOld = pcDecides && loads?.source === "desktop" ? (profiles ?? []).filter((p) => !loadRows.has(p.fingerprint)).length : 0;
 
   const toggleColumn = useCallback((key: string) => {
     setExtraCols((prev) => {
@@ -861,8 +892,8 @@ export default function Settings() {
     [overallMetrics]
   );
   const columnMenuFields = useMemo(
-    () => allFields.filter((f) => !shownColumnKeys.has(f.key)),
-    [allFields, shownColumnKeys]
+    () => allFields.filter((f) => !shownColumnKeys.has(f.key) && (!pcOnly || (f.key.startsWith(LOAD_PREFIX) && f.key !== LOADS_KEY))),
+    [allFields, shownColumnKeys, pcOnly]
   );
   const extraFields = useMemo(
     () =>
@@ -873,27 +904,30 @@ export default function Settings() {
     [extraCols, fieldByKey, shownColumnKeys]
   );
 
-  const loadCols = useMemo(() => extraFields.filter((f) => f.key.startsWith(LOAD_PREFIX)), [extraFields]);
-  const otherCols = useMemo(() => extraFields.filter((f) => !f.key.startsWith(LOAD_PREFIX)), [extraFields]);
+  const loadCols = useMemo(() => {
+    const picked = extraFields.filter((f) => f.key.startsWith(LOAD_PREFIX));
+    const count = fieldByKey(LOADS_KEY);
+    // With the NAS's run counts gone, how much stands behind a row is always shown.
+    return pcOnly && count ? [...picked.filter((f) => f.key !== LOADS_KEY), count] : picked;
+  }, [extraFields, pcOnly, fieldByKey]);
+  const otherCols = useMemo(() => (pcOnly ? [] : extraFields.filter((f) => !f.key.startsWith(LOAD_PREFIX))), [extraFields, pcOnly]);
   // What each pooled metric is compared with: SQM off's own, the best-measured one if several.
   const sqmOff = useMemo(
     () => (profiles ?? []).filter((p) => p.is_sqm_off).sort((a, b) => b.iterations - a.iterations)[0] ?? null,
     [profiles]
   );
 
+  // A sort on a column that is hidden with the old data falls back to the fastest LCP first.
+  const sortShown = !pcOnly || orderBy === "label" || orderBy.startsWith(LOAD_PREFIX);
+  const sortBy: SortKey = sortShown ? orderBy : `${LOAD_PREFIX}largest_paint`;
+  const sortDir: SortDir = sortShown ? order : "asc";
   const handleSort = useCallback((key: SortKey) => {
     setHeld(null);
     setPage(0); // re-sorting should land you on the first page
-    setOrderBy((prev) => {
-      if (prev === key) {
-        setOrder((o) => (o === "asc" ? "desc" : "asc"));
-        return prev;
-      }
-      const bestLow = key.startsWith(LOAD_PREFIX) && fieldByKey(key)?.higherIsBetter === false;
-      setOrder(key === "primary" || key === "label" || bestLow ? "asc" : "desc");
-      return key;
-    });
-  }, [fieldByKey]);
+    const bestLow = key.startsWith(LOAD_PREFIX) && fieldByKey(key)?.higherIsBetter === false;
+    setOrder(key === sortBy ? (sortDir === "asc" ? "desc" : "asc") : key === "primary" || key === "label" || bestLow ? "asc" : "desc");
+    setOrderBy(key);
+  }, [fieldByKey, sortBy, sortDir]);
 
   const sortedProfiles = useMemo(
     () => {
@@ -902,17 +936,17 @@ export default function Settings() {
         const at = new Map(held.map((fp, i) => [fp, i]));
         return [...visibleProfiles].sort((a, b) => (at.get(a.fingerprint) ?? held.length) - (at.get(b.fingerprint) ?? held.length));
       }
-      const field = fieldByKey(orderBy);
-      const sorted = [...visibleProfiles].sort((a, b) => compareProfiles(a, b, orderBy, order, field));
+      const field = fieldByKey(sortBy);
+      const sorted = [...visibleProfiles].sort((a, b) => compareProfiles(a, b, sortBy, sortDir, field));
       // Under the default order the crown leads, wherever the field's ordering puts it: row 1
       // is the profile Auto-apply follows.
-      if (orderBy === "primary" && order === "asc" && bestFingerprint) {
+      if (sortBy === "primary" && sortDir === "asc" && bestFingerprint) {
         const i = sorted.findIndex((p) => p.fingerprint === bestFingerprint);
         if (i > 0) sorted.unshift(...sorted.splice(i, 1));
       }
       return sorted;
     },
-    [visibleProfiles, orderBy, order, bestFingerprint, held, fieldByKey]
+    [visibleProfiles, sortBy, sortDir, bestFingerprint, held, fieldByKey]
   );
 
   // Paginate the (sorted) profiles table — 25/page by default. Sorting + the column
@@ -942,11 +976,8 @@ export default function Settings() {
       setMinIterations(p.min_iterations);
       api
         .verdict(1)
-        .then((v) => {
-          setBestFingerprint(v.verdict.fingerprint);
-          setCrownWhy(v.verdict.detail);
-        })
-        .catch(() => {});
+        .then((v) => setVerdict(v.verdict))
+        .catch(() => setVerdict((was) => was ?? null)); // keep the last answer over none
       setOverallMetrics(p.overall_metrics ?? []);
       setCoLeaders(new Set(p.co_leaders ?? []));
       setCurrentFingerprint(p.current_fingerprint);
@@ -988,7 +1019,7 @@ export default function Settings() {
     setHeld((h) => h ?? (sortedProfiles ?? []).map((p) => p.fingerprint));
     const [now, table] = await Promise.all([load(), reloadLoads()]);
     if (!now || !table) return; // the page says it could not refresh; there is nothing to compare
-    const moved = changes(before, snapshot(now, table));
+    const moved = changes(before, snapshot(pcDecides ? withPcOnly(now, table) : now, table));
     if ([...moved.values()].some((c) => c.tested)) setLanded(moved);
   };
   // Tests over: the next look at the table is in its real order again.
@@ -1376,23 +1407,51 @@ export default function Settings() {
 
   if (loading) return <Loading label="Loading settings analysis…" />;
 
+  const isOff = (fp: string) => !!profiles?.some((p) => p.fingerprint === fp && p.is_sqm_off);
+  const nameOf = (fp: string) => {
+    const p = profiles?.find((x) => x.fingerprint === fp);
+    return p ? p.name || p.label : null;
+  };
+  // What a test did to the old scores and the old order goes with them.
+  const shownLanded = [...landed.values()].filter((c) => !pcOnly || c.tested)
+    .map((c) => (pcOnly ? { ...c, rank: null, moved: c.moved.filter((m) => m.label !== "Overall") } : c));
+  // The chart opens on page loads too; an old score is only plotted when picked.
+  const untouched = pcDecides && !axesTouched.current && !weatherLens;
+  const xShown = (pcOnly || untouched) && !xKey.startsWith(LOAD_PREFIX) ? `${LOAD_PREFIX}first_paint` : xKey;
+  const yShown = (pcOnly || untouched) && !yKey.startsWith(LOAD_PREFIX) ? `${LOAD_PREFIX}largest_paint` : yKey;
+  const shadeShown = (pcOnly || untouched) && !sizeKey.startsWith(LOAD_PREFIX) ? `${LOAD_PREFIX}smoothness` : sizeKey;
+  const plotFields = pcOnly ? allFields.filter((f) => f.key.startsWith(LOAD_PREFIX)) : allFields;
+  const oldNotes = (
+    <OldScoreNotes retired={pcDecides} impact={impact} saturation={saturation} seeded={seedInfo} fading={crownFading}
+      weather={weatherSuspect} host={hostSuspect} ranking={ranking} sources={scoreSources} ringRated={ringRated} poolSeeded={seeded}
+      onRace={frozen("race") || raceRunning || testRunning || refreshRunning || applying ? null : () => setRaceOpen(true)} />
+  );
+
   return (
     <Box>
       <PageHeader
         title="Profile standings"
         icon={<InsightsIcon />}
-        lead="Which firewall settings score best. Every distinct set of settings is a profile, ranked here by its measured Overall."
+        lead={pcDecides ? "Which firewall settings load pages fastest on your PC." : "Which firewall settings score best."}
         more={
           <>
             Each run is stamped with the firewall settings live when it ran, and runs with the
-            same settings group into a profile. A profile is <b>confident</b> once it has{" "}
-            {minIterations} total iterations; below that it is shown but never crowned.
-            Iterations, not run count, are the bar: one 15-iteration run carries far more signal
-            than fifteen single-iteration runs. Profiles the duel ladder has measured head to head
-            are placed by those results first; the rest are ordered by their pooled Overall.
+            same settings group into a profile.{" "}
+            {pcDecides ? (
+              <>
+                Only back-to-back tests on your PC pick the best one, because both profiles then
+                get the same network conditions. Every usable page load is kept, and shows in the table.
+              </>
+            ) : (
+              <>
+                A profile is <b>confident</b> once it has {minIterations} total iterations; below
+                that it is shown but never crowned. Profiles measured head to head are placed by
+                those results first; the rest are ordered by their pooled Overall.
+              </>
+            )}
           </>
         }
-        actions={
+        actions={!frozen("race") && (
           <Tooltip title="Measure the under-tested profiles that could still beat the best one, a little at a time, and drop any that fall behind. Your settings are restored afterwards.">
             <span>
               <Badge
@@ -1405,18 +1464,15 @@ export default function Settings() {
                   variant="contained"
                   startIcon={<ScienceIcon />}
                   onClick={() => setRaceOpen(true)}
-                  disabled={frozen("race") || raceRunning || testRunning || refreshRunning || applying}
+                  disabled={raceRunning || testRunning || refreshRunning || applying}
                 >
                   Race challengers
                 </Button>
               </Badge>
             </span>
           </Tooltip>
-        }
+        )}
       />
-
-      {pcDecides && <RetiredScoresNotice />}
-      <FrozenNotice kinds={["race", "refresh", "profile_test"]} />
 
       {error && (
         <Alert
@@ -1472,177 +1528,12 @@ export default function Settings() {
         </Alert>
       )}
 
-      {impact && <ImpactBanner impact={impact} />}
+      <BestProfile verdict={verdict} nameOf={nameOf} isOff={isOff}
+        running={runningNow || testRunning || raceRunning || refreshRunning ? null : currentFingerprint} />
 
-      {saturation.some((s) => s.flagged) && (
-        <Alert severity="warning" sx={{ mb: 2 }}>
-          <Typography variant="body2" sx={{ fontWeight: 700, mb: 0.5 }}>
-            Methodology check — {saturation.filter((s) => s.flagged).length === 1 ? "a metric is" : "metrics are"} too
-            lenient to rank your profiles
-          </Typography>
-          These metrics score ~100 for most profiles, so they can&apos;t tell them apart. Re-anchor
-          “best” to fix it:
-          <Box component="ul" sx={{ mt: 1, mb: 0, pl: 3 }}>
-            {saturation
-              .filter((s) => s.flagged)
-              .map((s) => (
-                <li key={s.key}>
-                  <b>{s.label}</b> saturates {Math.round(s.saturated_fraction * 100)}% of {s.profiles} profiles (best{" "}
-                  {s.best}
-                  {s.unit})
-                  {s.suggested_best != null ? (
-                    <>
-                      {" "}
-                      — suggest best →{" "}
-                      <b>
-                        {s.suggested_best}
-                        {s.unit}
-                      </b>{" "}
-                      (the fastest you’ve measured).{" "}
-                      <Button
-                        size="small"
-                        variant="text"
-                        color="inherit"
-                        sx={{ p: 0, minWidth: 0, textDecoration: "underline", verticalAlign: "baseline" }}
-                        onClick={() =>
-                          navigate(
-                            `/methodology?reanchor=${encodeURIComponent(s.key)}&best=${s.suggested_best}` +
-                              `&saturated=${saturation.filter((x) => x.flagged).length}`,
-                          )
-                        }
-                      >
-                        Re-anchor →
-                      </Button>
-                    </>
-                  ) : (
-                    "."
-                  )}
-                </li>
-              ))}
-          </Box>
-        </Alert>
-      )}
+      {!pcDecides && oldNotes}
 
-      {/* Which verdict is placing which profiles. The endpoint now returns the field in the
-          primary order — the ring where it has real head-to-head evidence, pooled where it
-          hasn't — and saying so is the difference between a ranking and an unexplained list.
-          The table below is user-sortable, so this describes the data, not the current sort. */}
-      {ranking === "fused" && scoreSources && (
-        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 2 }}>
-          <b>Order:</b> one Overall scale — {scoreSources.fused} profile{scoreSources.fused === 1 ? "" : "s"} placed by
-          the fused Overall (pooled record and head-to-head rounds fitted together), {scoreSources.shrunk} by
-          the shrunk pooled Overall{scoreSources.pooled > 0 ? `, ${scoreSources.pooled} by the raw pooled Overall` : ""}.
-          <HelpTip title="Where the ring has fought a profile its pooled record and its rounds are fitted together into one Overall; everywhere else the profile's reading is shrunk toward the field by exactly as much as its own noise warrants, so a lucky five-iteration reading sits where it probably belongs rather than above the crown. All three are estimates on the same Overall scale, which is what lets them be sorted together." />
-        </Typography>
-      )}
-      {ranking === "ring" && (ringRated > 0 || seeded > 0) && (
-        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 2 }}>
-          <b>Order:</b> {ringRated} profile{ringRated === 1 ? "" : "s"} placed by head-to-head duel
-          results, then {seeded} by pooled Overall.
-          <HelpTip title="Profiles measured head to head under shared weather are placed by the duel ladder. The rest have no rounds on record and are seeded by their pooled Overall, which also decides who gets raced next. A paired comparison beats an average over conditions that were never held equal." />
-        </Typography>
-      )}
-
-      {seedInfo && (
-        <Alert severity="info" sx={{ mb: 2 }}>
-          <Typography variant="body2" sx={{ fontWeight: 700, mb: 0.5 }}>
-            {seedInfo.current_crown
-              ? `${seedInfo.profiles_without_data} profile${seedInfo.profiles_without_data === 1 ? "" : "s"} ranked under the previous methodology have no data under this one yet`
-              : "No profile has a comparable run under the current methodology yet"}
-          </Typography>
-          <Typography variant="body2">
-            {seedInfo.current_crown
-              ? "The current crown defends; until they are measured, heirs, races and duels draw the rest of the field from the standings under "
-              : "Until fresh runs arrive, heirs, races and duels are ordered by the standings under "}
-            <b>{seedInfo.version}</b>
-            {seedInfo.best_name ? (
-              <>
-                , where <b>{seedInfo.best_name}</b> was the crown
-                {seedInfo.best_prior_overall != null ? ` (Overall ${seedInfo.best_prior_overall.toFixed(1)})` : ""}
-              </>
-            ) : null}
-            {seedInfo.current_crown
-              ? " — it is the first profile the ladder challenges with. Start with “Race these”, a duel, or “Re-run profiles” (top N, winner-first)."
-              : `. ${seedInfo.profiles_without_data} profile${seedInfo.profiles_without_data === 1 ? "" : "s"} await new data — start with “Race these” or a duel.`}
-            <HelpTip title="A seed only decides the order in which profiles get measured. Nothing from the previous version is scored under this one; a profile enters the standings only once it reaches the iteration minimum on the current site list, and a crown measured under this version is never displaced by the seed." />
-          </Typography>
-        </Alert>
-      )}
-
-      {crownFading && (
-        <Alert
-          severity="warning"
-          sx={{ mb: 2 }}
-          action={
-            <Button
-              size="small"
-              color="inherit"
-              onClick={() => setRaceOpen(true)}
-              disabled={frozen("race") || raceRunning || testRunning || refreshRunning || applying}
-            >
-              Race challengers
-            </Button>
-          }
-        >
-          <Typography variant="body2" sx={{ fontWeight: 700, mb: 0.5 }}>
-            The best profile&apos;s recent runs are worse than its record
-          </Typography>
-          <b>{crownFading.label}</b>: its last {crownFading.recent_n} runs median <b>{crownFading.recent}</b>{" "}
-          against <b>{crownFading.prior}</b> before ({crownFading.delta}, beyond the ±{crownFading.threshold} noise).
-          Re-measure it before trusting its rank.
-        </Alert>
-      )}
-
-      {weatherSuspect && (
-        <Alert
-          severity="info"
-          sx={{ mb: 2 }}
-          action={
-            <Button
-              size="small"
-              color="inherit"
-              onClick={() => setRaceOpen(true)}
-              disabled={frozen("race") || raceRunning || testRunning || refreshRunning || applying}
-            >
-              Race challengers
-            </Button>
-          }
-        >
-          <Typography variant="body2" sx={{ fontWeight: 700, mb: 0.5 }}>
-            The best profile may owe its rank to good network conditions
-          </Typography>
-          <b>{weatherSuspect.label}</b> beats the field under like conditions (+{weatherSuspect.delta_median}{" "}
-          vs others in the same weather, {Math.round(weatherSuspect.coverage * 100)}% coverage) but not on
-          the raw ranking. A head-to-head race settles it.
-        </Alert>
-      )}
-
-      {hostSuspect && (
-        <Alert
-          severity="info"
-          sx={{ mb: 2 }}
-          action={
-            <Button
-              size="small"
-              color="inherit"
-              onClick={() => setRaceOpen(true)}
-              disabled={frozen("race") || raceRunning || testRunning || refreshRunning || applying}
-            >
-              Race challengers
-            </Button>
-          }
-        >
-          <Typography variant="body2" sx={{ fontWeight: 700, mb: 0.5 }}>
-            The best profile may owe its rank to a faster measuring machine
-          </Typography>
-          With the host's own speed priced out, <b>{hostSuspect.name ?? hostSuspect.label}</b> reads{" "}
-          {hostSuspect.overall_host_adjusted.toFixed(2)} (raw {hostSuspect.overall != null ? hostSuspect.overall.toFixed(2) : "—"}) against the
-          crown <b>{hostSuspect.crown_name ?? hostSuspect.crown_label}</b> at{" "}
-          {hostSuspect.crown_overall_host_adjusted != null ? hostSuspect.crown_overall_host_adjusted.toFixed(2) : "—"} (raw{" "}
-          {hostSuspect.crown_overall != null ? hostSuspect.crown_overall.toFixed(2) : "—"}). Nothing is re-ranked; a head-to-head
-          race on one machine settles it.
-        </Alert>
-      )}
+      <HeadToHeadRanking onRuleChanged={() => void load()} />
 
       {!profiles || profiles.length === 0 ? (
         <Card sx={{ mb: 2 }}>
@@ -1693,8 +1584,7 @@ export default function Settings() {
               sx={{ mb: 0.5 }}
             >
               <Typography variant="h6">
-                Profiles ({rowCount}
-                {hideBelowBaseline && hiddenCount > 0 ? ` of ${profiles.length}` : ""})
+                Profiles{pcOnly && !loads ? "" : ` (${rowCount}${!pcOnly && hideBelowBaseline && hiddenCount > 0 ? ` of ${profiles.length}` : ""})`}
               </Typography>
               {/* The controls wrap onto as many lines as they need instead of overlapping the
                   heading — on a phone there is room for about one of them per line. */}
@@ -1705,7 +1595,7 @@ export default function Settings() {
                   startIcon={<ViewColumnIcon />}
                   onClick={(e) => setColMenu(e.currentTarget)}
                 >
-                  Columns{extraCols.length ? ` (${extraCols.length})` : ""}
+                  Columns{loadCols.length + otherCols.length ? ` (${loadCols.length + otherCols.length})` : ""}
                 </Button>
                 <Menu anchorEl={colMenu} open={Boolean(colMenu)} onClose={() => setColMenu(null)}>
                   {groupFields(columnMenuFields).flatMap((g) => [
@@ -1720,66 +1610,13 @@ export default function Settings() {
                     )),
                   ])}
                 </Menu>
-                {(hasCompletion || showCompletion) && (
-                  <Chip
-                    size="small"
-                    variant={showCompletion ? "filled" : "outlined"}
-                    color={showCompletion ? "primary" : "default"}
-                    onClick={() => setShowCompletion((v) => !v)}
-                    label={showCompletion ? "Hide completion detail" : "Show completion detail"}
-                  />
-                )}
-                {/* Re-run profiles lives here (not in the scatter card) so it's reachable even with
-                    <2 comparable profiles — exactly the state right after a methodology change
-                    quarantines history, when re-collecting comparable data matters most. It runs
-                    over all stored profiles, so it never needs the scatter's ≥2-comparable gate. */}
-                <Tooltip title="Benchmark every stored profile again, or just the top N best performers, then restore your current settings.">
-                  <span>
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      startIcon={<ScienceIcon />}
-                      onClick={() => setRefreshOpen(true)}
-                      disabled={frozen("refresh") || raceRunning || testRunning || refreshRunning || applying}
-                    >
-                      Re-run profiles
-                    </Button>
-                  </span>
-                </Tooltip>
-              </Stack>
-            </Stack>
-            <Blurb
-              sx={{ mb: 0 }}
-              more={
-                <>
-                  <b>Overall</b> and the crown-metric columns show each profile&apos;s standing
-                  (1 = best), <span style={{ color: "hsl(120,70%,55%)" }}>green</span> →{" "}
-                  <span style={{ color: "hsl(0,70%,55%)" }}>red</span>. Hover a cell for the raw
-                  measurement. The crown metrics are ranked on raw measurements within the field, so
-                  no single metric can dominate and re-grading can&apos;t move the crown; only
-                  re-measuring can.
-                  <br />
-                  <b>Best</b> is the highest Overall that meets the iteration minimum. The winner
-                  wins by any margin; profiles within run-to-run noise of it are marked{" "}
-                  <b>tied</b>, for information only.
-                  <br />
-                  <b>vs weather</b> compares a profile to what other profiles deliver under the
-                  same measured conditions. Positive means it beats the field in like weather. A
-                  weather-beater is a cue to race it, never a re-rank.
-                  {showCompletion && (
-                    <>
-                      <br />
-                      <b>Compl.</b> is the secondary Completion score (DNS/TCP/TLS/jitter/loss), a
-                      diagnostic that doesn&apos;t affect ranking.
-                    </>
-                  )}
-                </>
-              }
-            >
-              Each score column is a standing (1 = best), green → red. Hover a header for what it
-              means; <b>Columns</b> adds any metric.
-            </Blurb>
-            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
+{!pcOnly && (<>
+                <Button size="small" variant="outlined" startIcon={<FilterListIcon />} onClick={(e) => setFilterMenu(e.currentTarget)}>
+                  Filters{filtersOn ? ` (${filtersOn})` : ""}
+                </Button>
+                <Popover anchorEl={filterMenu} open={Boolean(filterMenu)} onClose={() => setFilterMenu(null)}
+                  anchorOrigin={{ vertical: "bottom", horizontal: "left" }}>
+            <Stack spacing={0.5} alignItems="flex-start" sx={{ px: 2, py: 1.5, maxWidth: 420 }}>
             <Tooltip title="Runs scored under an older methodology, or missing a measurement the current one needs, are left out. Untick to count every completed run.">
               <FormControlLabel
                 control={
@@ -1847,7 +1684,7 @@ export default function Settings() {
                   }
                 />
               </Tooltip>
-              {outlierCount > 0 && (
+              {outlierCount > 0 && !frozen("refresh") && (
                 <Tooltip
                   title={
                     `Re-measure the ${outlierCount} flagged profile${outlierCount === 1 ? "" : "s"} to find out whether ` +
@@ -1894,8 +1731,97 @@ export default function Settings() {
               />
             </Tooltip>
             </Stack>
-            <LiveStrip running={runningNow} landed={[...landed.values()]} onResort={held ? () => setHeld(null) : null} />
-            {loads && (
+                </Popover>
+</>)}
+                {!pcOnly && (hasCompletion || showCompletion) && (
+                  <Chip
+                    size="small"
+                    variant={showCompletion ? "filled" : "outlined"}
+                    color={showCompletion ? "primary" : "default"}
+                    onClick={() => setShowCompletion((v) => !v)}
+                    label={showCompletion ? "Hide completion detail" : "Show completion detail"}
+                  />
+                )}
+                {/* Re-run profiles lives here (not in the scatter card) so it's reachable even with
+                    <2 comparable profiles — exactly the state right after a methodology change
+                    quarantines history, when re-collecting comparable data matters most. It runs
+                    over all stored profiles, so it never needs the scatter's ≥2-comparable gate. */}
+                {!frozen("refresh") && !pcOnly && (
+                <Tooltip title="Benchmark every stored profile again, or just the top N best performers, then restore your current settings.">
+                  <span>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={<ScienceIcon />}
+                      onClick={() => setRefreshOpen(true)}
+                      disabled={frozen("refresh") || raceRunning || testRunning || refreshRunning || applying}
+                    >
+                      Re-run profiles
+                    </Button>
+                  </span>
+                </Tooltip>
+                )}
+              </Stack>
+            </Stack>
+            {pcOnly ? (
+              <Typography variant="body2" color="text.secondary">
+                Page loads on your PC over the last {loads?.days ?? 7} days. The small line under a number compares it with SQM off.
+              </Typography>
+            ) : (
+            <Blurb
+              sx={{ mb: 0 }}
+              more={
+                <>
+                  <b>Overall</b> and the crown-metric columns show each profile&apos;s standing
+                  (1 = best), <span style={{ color: "hsl(120,70%,55%)" }}>green</span> →{" "}
+                  <span style={{ color: "hsl(0,70%,55%)" }}>red</span>. Hover a cell for the raw
+                  measurement. The crown metrics are ranked on raw measurements within the field, so
+                  no single metric can dominate and re-grading can&apos;t move the crown; only
+                  re-measuring can.
+                  <br />
+                  <b>Best</b> is the highest Overall that meets the iteration minimum. The winner
+                  wins by any margin; profiles within run-to-run noise of it are marked{" "}
+                  <b>tied</b>, for information only.
+                  <br />
+                  <b>vs weather</b> compares a profile to what other profiles deliver under the
+                  same measured conditions. Positive means it beats the field in like weather. A
+                  weather-beater is a cue to race it, never a re-rank.
+                  {showCompletion && (
+                    <>
+                      <br />
+                      <b>Compl.</b> is the secondary Completion score (DNS/TCP/TLS/jitter/loss), a
+                      diagnostic that doesn&apos;t affect ranking.
+                    </>
+                  )}
+                </>
+              }
+            >
+              Each score column is a standing (1 = best), green → red. Hover a header for what it
+              means; <b>Columns</b> adds any metric.
+            </Blurb>
+            )}
+            <LiveStrip running={runningNow} landed={shownLanded} onResort={held ? () => setHeld(null) : null} />
+            {pcDecides && (
+              <FormControlLabel
+                sx={{ mt: 1, ml: -1 }}
+                control={
+                  <Switch checked={showOld} onChange={(e) => {
+                    localStorage.setItem("settingsShowOldNas", e.target.checked ? "1" : "0");
+                    setHeld(null);
+                    setPage(0);
+                    setScatterFp(null);
+                    setShowOld(e.target.checked);
+                  }} />
+                }
+                label={
+                  <Typography variant="body2">
+                    Show old NAS data
+                    {onlyOld > 0 && <Typography component="span" variant="body2" color="text.secondary">{` (${onlyOld} ${showOld ? "" : "more "}profile${onlyOld === 1 ? " has" : "s have"} nothing else)`}</Typography>}
+                  </Typography>
+                }
+              />
+            )}
+            {loads && !pcOnly && (
               <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
                 <Typography variant="body2" id="load-source">Page loads from</Typography>
                 <ToggleButtonGroup
@@ -1915,7 +1841,7 @@ export default function Settings() {
                 </ToggleButtonGroup>
               </Stack>
             )}
-            {loads && (
+            {loads && !pcOnly && (
               <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1, mb: 0 }}>
                 {loads.source === "desktop" && loads.rows.length === 0 ? (
                   <>No page loads from the PC count yet. <RouterLink to="/devices" style={{ color: "inherit" }}>Start a test on the Devices page</RouterLink>.</>
@@ -1929,28 +1855,47 @@ export default function Settings() {
             {loadsFailed && (
               <Alert severity="warning" sx={{ mt: 1 }}>Couldn&apos;t read the page loads. Any shown may be old. Reload the page to try again.</Alert>
             )}
+            {pcOnly && rowCount === 0 ? (
+              <Typography sx={{ mt: 2 }}>
+                {loads ? <>No page loads from your PC yet. <RouterLink to="/devices" style={{ color: "inherit" }}>Start a test on Devices</RouterLink>.</> : "Reading the page loads…"}
+              </Typography>
+            ) : (<>
             <TableContainer sx={{ mt: 1 }}>
               <Table size="small">
                 <TableHead>
+                  {pcDecides && showOld && (
+                    <TableRow>
+                      <TableCell colSpan={2} />
+                      {loadCols.length > 0 && <TableCell colSpan={loadCols.length}><Box component="span" sx={{ position: "sticky", left: 8 }}>{loads?.source === "nas" ? "Old NAS page loads" : "Your PC"}</Box></TableCell>}
+                      <TableCell colSpan={99}><Box component="span" sx={{ position: "sticky", left: 8 }}>Old NAS data</Box></TableCell>
+                    </TableRow>
+                  )}
                   <TableRow>
                     {/* The primary order needs its own column, or it becomes unreachable
                         the moment you sort by anything else — a default you can't get back
                         to is a default that quietly stops being one. */}
+{!pcOnly && (<>
                     <SortHeader
                       id="primary"
-                      label="#"
-                      orderBy={orderBy}
-                      order={order}
+                      label={pcDecides ? "Old rank" : "#"}
+                      orderBy={sortBy}
+                      order={sortDir}
                       onSort={handleSort}
                       tip="Primary order: duel results place the profiles that have fought; pooled Overall places the rest. The dot says which verdict placed each row."
                     />
-                    <SortHeader id="label" label="Profile" orderBy={orderBy} order={order} onSort={handleSort} tip={COLUMN_TIPS.label} />
+</>)}
+                    <SortHeader id="label" label="Profile" orderBy={sortBy} order={sortDir} onSort={handleSort} tip={COLUMN_TIPS.label} />
+                    {loadCols.map((f) => (
+                      <SortHeader key={f.key} id={f.key} label={pcOnly ? shortLabel(f.label) : f.label} align="right" orderBy={sortBy} order={sortDir}
+                        onSort={handleSort} tip={loadTip(f.key, loads)} />
+                    ))}
+{!pcOnly && (<>
                     <SortHeader
                       id="count"
                       label="Runs"
                       align="right"
-                      orderBy={orderBy}
-                      order={order}
+                      orderBy={sortBy}
+                      order={sortDir}
                       onSort={handleSort}
                       tip={COLUMN_TIPS.count}
                     />
@@ -1958,15 +1903,11 @@ export default function Settings() {
                       id="iterations"
                       label="Iterations"
                       align="right"
-                      orderBy={orderBy}
-                      order={order}
+                      orderBy={sortBy}
+                      order={sortDir}
                       onSort={handleSort}
                       tip={COLUMN_TIPS.iterations}
                     />
-                    {loadCols.map((f) => (
-                      <SortHeader key={f.key} id={f.key} label={f.label} align="right" orderBy={orderBy} order={order}
-                        onSort={handleSort} tip={loadTip(f.key, loads)} />
-                    ))}
                     {/* Overall + the current methodology's crown metrics (the corner inputs),
                         shown as standings (1 = best) — sorting still keys off the raw score. */}
                     {rankedMetrics.map((m) => {
@@ -1979,8 +1920,8 @@ export default function Settings() {
                           id={m.key}
                           label={inert ? `${m.label} ⚠` : m.label}
                           align="right"
-                          orderBy={orderBy}
-                          order={order}
+                          orderBy={sortBy}
+                          order={sortDir}
                           onSort={handleSort}
                           tip={
                             inert
@@ -1995,8 +1936,8 @@ export default function Settings() {
                         id="overall_recent"
                         label={`Overall (${crownWindow})`}
                         align="right"
-                        orderBy={orderBy}
-                        order={order}
+                        orderBy={sortBy}
+                        order={sortDir}
                         onSort={handleSort}
                         tip={COLUMN_TIPS.overall_recent}
                       />
@@ -2006,8 +1947,8 @@ export default function Settings() {
                         id="overall_shrunk"
                         label="Shrunk"
                         align="right"
-                        orderBy={orderBy}
-                        order={order}
+                        orderBy={sortBy}
+                        order={sortDir}
                         onSort={handleSort}
                         tip={COLUMN_TIPS.overall_shrunk}
                       />
@@ -2017,8 +1958,8 @@ export default function Settings() {
                         id="overall_host_adjusted"
                         label="Host-adj"
                         align="right"
-                        orderBy={orderBy}
-                        order={order}
+                        orderBy={sortBy}
+                        order={sortDir}
                         onSort={handleSort}
                         tip={COLUMN_TIPS.overall_host_adjusted}
                       />
@@ -2027,8 +1968,8 @@ export default function Settings() {
                       id="weather_relative"
                       label="vs weather"
                       align="right"
-                      orderBy={orderBy}
-                      order={order}
+                      orderBy={sortBy}
+                      order={sortDir}
                       onSort={handleSort}
                       tip={COLUMN_TIPS.weather_relative}
                     />
@@ -2036,8 +1977,8 @@ export default function Settings() {
                       id="pct_vs_sqm_off"
                       label="% vs SQM off"
                       align="right"
-                      orderBy={orderBy}
-                      order={order}
+                      orderBy={sortBy}
+                      order={sortDir}
                       onSort={handleSort}
                       tip={COLUMN_TIPS.pct_vs_sqm_off}
                     />
@@ -2045,8 +1986,8 @@ export default function Settings() {
                       id="overall_p25"
                       label="Overall IQR"
                       align="right"
-                      orderBy={orderBy}
-                      order={order}
+                      orderBy={sortBy}
+                      order={sortDir}
                       onSort={handleSort}
                       tip={COLUMN_TIPS.overall_p25}
                     />
@@ -2054,8 +1995,8 @@ export default function Settings() {
                       id="min"
                       label="Smoothness range"
                       align="right"
-                      orderBy={orderBy}
-                      order={order}
+                      orderBy={sortBy}
+                      order={sortDir}
                       onSort={handleSort}
                       tip={COLUMN_TIPS.min}
                     />
@@ -2065,8 +2006,8 @@ export default function Settings() {
                         id={f.key}
                         label={f.label}
                         align="right"
-                        orderBy={orderBy}
-                        order={order}
+                        orderBy={sortBy}
+                        order={sortDir}
                         onSort={handleSort}
                         tip={metricMeta(f.key).description}
                       />
@@ -2076,8 +2017,8 @@ export default function Settings() {
                         id="completion"
                         label="Compl."
                         align="right"
-                        orderBy={orderBy}
-                        order={order}
+                        orderBy={sortBy}
+                        order={sortDir}
                         onSort={handleSort}
                         tip={COLUMN_TIPS.completion}
                       />
@@ -2085,11 +2026,12 @@ export default function Settings() {
                     <SortHeader
                       id="last_seen"
                       label="Last seen"
-                      orderBy={orderBy}
-                      order={order}
+                      orderBy={sortBy}
+                      order={sortDir}
                       onSort={handleSort}
                       tip={COLUMN_TIPS.last_seen}
                     />
+</>)}
                     <TableCell align="right">Apply</TableCell>
                   </TableRow>
                 </TableHead>
@@ -2098,7 +2040,8 @@ export default function Settings() {
                     const isActive = p.fingerprint === currentFingerprint;
                     const isBaseline = p.is_sqm_off;
                     const loadRow = loadRows.get(p.fingerprint);
-                    const change = landed.get(p.fingerprint);
+                    const change = shownLanded.find((c) => c.fingerprint === p.fingerprint);
+                    const oldRow = pcDecides && loads?.source === "desktop" && !loadRow;
                     const isTesting = runningNow?.fingerprint === p.fingerprint;
                     const isOpen = openSites.has(p.fingerprint);
                     // Where the ring stops having an opinion and pooled takes over. Shown
@@ -2106,7 +2049,7 @@ export default function Settings() {
                     // groups are interleaved and a divider would be a lie.
                     const prev = idx > 0 ? (pagedProfiles ?? [])[idx - 1] : undefined;
                     const crossesInto =
-                      orderBy === "primary" &&
+                      sortBy === "primary" &&
                       ranking === "ring" &&
                       p.verdict_source &&
                       p.verdict_source !== "ring" &&
@@ -2124,9 +2067,13 @@ export default function Settings() {
                     )}
                     <TableRow
                       // A new key restarts the fade each time this profile is tested again.
-                      key={`${p.fingerprint}-${p.count}`}
+                      key={`${p.fingerprint}-${p.count}-${loadRow?.tests ?? 0}`}
                       selected={isActive}
                       sx={{
+                        // Old NAS numbers step back: the rank, every column after the page loads, and a whole row with nothing newer.
+                        ...(pcDecides && showOld
+                          ? { [oldRow ? "& > td:not(:last-of-type)" : `& > td:first-of-type, & > td:nth-of-type(n+${3 + loadCols.length}):not(:last-of-type)`]: { opacity: 0.6 } }
+                          : {}),
                         ...(isActive ? { "& td": { bgcolor: "action.selected" } } : {}),
                         // SQM off is tinted across the whole row, so it reads as the one to compare with.
                         ...(isBaseline
@@ -2139,6 +2086,7 @@ export default function Settings() {
                         "@media (prefers-reduced-motion: no-preference)": change?.tested ? { animation: "landed 3s ease-out" } : {},
                       }}
                     >
+{!pcOnly && (<>
                       <TableCell sx={{ whiteSpace: "nowrap" }}>
                         <Tooltip
                           title={
@@ -2171,7 +2119,8 @@ export default function Settings() {
                           </Stack>
                         </Tooltip>
                       </TableCell>
-                      <TableCell sx={{ maxWidth: 360, minWidth: 240 }}>
+</>)}
+                      <TableCell sx={{ maxWidth: 360, minWidth: pcOnly ? { xs: 150, sm: 240 } : 240 }}>
                         <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
                           {loads && !loadRow && <Box sx={{ width: 20 }} />}
                           {loadRow && (
@@ -2226,7 +2175,7 @@ export default function Settings() {
                                 crownWhy ? ` ${crownWhy}` : ""
                               }`}
                             >
-                              <Chip size="small" color="success" label="crown" />
+                              {unproven ? <Chip size="small" variant="outlined" label="top spot, not proven" /> : <Chip size="small" color="success" label="crown" />}
                             </Tooltip>
                           )}
                           {p.fingerprint !== bestFingerprint && coLeaders.has(p.fingerprint) && (
@@ -2234,6 +2183,7 @@ export default function Settings() {
                               <Chip size="small" variant="outlined" color="info" label="tied" />
                             </Tooltip>
                           )}
+{!pcOnly && (<>
                           {p.weather_beater && (
                             <Tooltip title="Weather-beater: judged against the weather its runs actually faced (severity from each run's own DNS/TCP/TLS/latency readings), this profile outperforms the field far more than its raw rank suggests — it may have been sampled in unusually harsh conditions. There may be something here: race it. Informational only; the crown stays raw.">
                               <Chip size="small" variant="outlined" color="secondary" label="weather-beater" />
@@ -2249,7 +2199,10 @@ export default function Settings() {
                               <Chip size="small" variant="outlined" color="warning" label="fading form" />
                             </Tooltip>
                           )}
-                          {!p.confident && (
+                          {oldRow && (
+                            <Chip size="small" variant="outlined" label="old NAS data only" />
+                          )}
+                          {!p.confident && p.count > 0 && (
                             <Chip size="small" variant="outlined" color="warning" label="limited data" />
                           )}
                           {p.outlier && (
@@ -2264,15 +2217,17 @@ export default function Settings() {
                               <Chip size="small" variant="outlined" color="error" label="outlier" />
                             </Tooltip>
                           )}
+</>)}
                         </Box>
                       </TableCell>
-                      <TableCell align="right">{p.count}</TableCell>
-                      <TableCell align="right">{p.iterations}</TableCell>
                       {loadCols.map((f) => (
                         <TableCell key={f.key} align="right">
                           {loads && <LoadCell field={f.key} row={loadRow} table={loads} isOff={isBaseline} />}
                         </TableCell>
                       ))}
+{!pcOnly && (<>
+                      <TableCell align="right">{p.count}</TableCell>
+                      <TableCell align="right">{p.iterations}</TableCell>
                       {/* Standings (1 = best) per Overall + crown metric, green→red. The
                           raw 0–100 subscore + metric value are in the hover title. */}
                       {rankedMetrics.map((m) => {
@@ -2396,7 +2351,7 @@ export default function Settings() {
                         {p.overall_p25 != null ? `${p.overall_p25}–${p.overall_p75}` : "—"}
                       </TableCell>
                       <TableCell align="right">
-                        {p.min}–{p.max}
+                        {p.count > 0 ? `${p.min}–${p.max}` : "—"}
                       </TableCell>
                       {otherCols.map((f) => (
                         <TableCell key={f.key} align="right">
@@ -2447,9 +2402,10 @@ export default function Settings() {
                         </TableCell>
                       )}
                       <TableCell>{fmtDateTime(p.last_seen)}</TableCell>
+</>)}
                       <TableCell align="right">
                         <Stack direction="row" spacing={1} justifyContent="flex-end">
-                          {!p.confident && (
+                          {!p.confident && !pcOnly && (
                             <Tooltip title={`Apply this profile, benchmark it for a number of iterations you choose (pre-filled with the ${Math.max(0, minIterations - p.iterations)} it still needs to reach the ${minIterations}-iteration minimum), then restore your current settings. Queues behind any other firewall operation.`}>
                               <span>
                                 <Button
@@ -2527,11 +2483,12 @@ export default function Settings() {
                 rowsPerPageOptions={[25, 50, 100]}
               />
             )}
+            </>)}
           </CardContent>
         </Card>
       )}
 
-      {profiles && profiles.length >= 2 && allFields.length > 0 && (
+      {(pcOnly ? plotProfiles.length >= 2 : (profiles?.length ?? 0) >= 2) && plotFields.length > 0 && (
         <Card sx={{ mb: 2 }}>
           <CardContent>
             <Stack
@@ -2543,6 +2500,7 @@ export default function Settings() {
             >
               <Typography variant="h6">Profile scatter</Typography>
               <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+{!pcOnly && (<>
                 <Tooltip title="Hide profiles with fewer than this many total iterations from the scatter (the table below is unaffected). 0 shows all.">
                   <TextField
                     label="Min iterations"
@@ -2556,26 +2514,28 @@ export default function Settings() {
                     sx={{ width: 130 }}
                   />
                 </Tooltip>
-                <AxisSelect label="X axis" value={xKey} fields={allFields} onChange={pickX} />
-                <AxisSelect label="Y axis" value={yKey} fields={allFields} onChange={pickY} />
-                <AxisSelect label="Shade" value={sizeKey} fields={allFields} onChange={pickShade} />
+</>)}
+                <AxisSelect label="X axis" value={xShown} fields={plotFields} onChange={pickX} />
+                <AxisSelect label="Y axis" value={yShown} fields={plotFields} onChange={pickY} />
+                <AxisSelect label="Shade" value={shadeShown} fields={plotFields} onChange={pickShade} />
               </Stack>
             </Stack>
-            {minIterPlot > 0 && (
+            {!pcOnly && minIterPlot > 0 && (
               <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1 }}>
-                Showing {plotProfiles.length} of {profiles.length} profiles with ≥ {minIterPlot}{" "}
+                Showing {plotProfiles.length} of {profiles?.length ?? 0} profiles with ≥ {minIterPlot}{" "}
                 iteration{minIterPlot === 1 ? "" : "s"}.
               </Typography>
             )}
             <ProfileQuadrant
               profiles={plotProfiles}
-              xField={fieldByKey(xKey) ?? allFields[0]}
-              yField={fieldByKey(yKey) ?? allFields[0]}
-              shadeField={fieldByKey(sizeKey) ?? null}
-              bestFingerprint={bestFingerprint}
+              xField={fieldByKey(xShown) ?? plotFields[0]}
+              yField={fieldByKey(yShown) ?? plotFields[0]}
+              shadeField={fieldByKey(shadeShown) ?? null}
+              bestFingerprint={unproven ? null : bestFingerprint}
               currentFingerprint={currentFingerprint}
               coLeaders={[...coLeaders]}
               thresholds={metricThresholds}
+              counted={pcOnly ? "page load" : "iteration"}
               onSelect={setScatterFp}
             />
             {scatterFp &&
@@ -2616,13 +2576,16 @@ export default function Settings() {
                           ? " · tied"
                           : ""}
                         {sp.fingerprint === currentFingerprint ? " · active" : ""}
-                        {sp.outlier ? " · outlier" : ""}
+                        {sp.outlier && !pcOnly ? " · outlier" : ""}
                       </Typography>
                       <Typography variant="caption" color="text.secondary">
+                        {pcOnly ? `${(loadRows.get(sp.fingerprint)?.loads ?? 0).toLocaleString()} page loads on your PC` : (<>
                         Overall {sp.overall ?? "—"} · {sp.iterations} iteration
                         {sp.iterations === 1 ? "" : "s"}
                         {sp.confident ? "" : " · limited data"}
+                        </>)}
                       </Typography>
+{!pcOnly && (<>
                       {sp.outlier && (
                         <Typography variant="caption" color="warning.main" component="div">
                           Outlier: {outlierWhy(sp.outlier)}
@@ -2660,6 +2623,7 @@ export default function Settings() {
                             );
                           })}
                       </Box>
+</>)}
                     </Box>
                     <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
                       <Button
@@ -2669,7 +2633,7 @@ export default function Settings() {
                       >
                         Open profile
                       </Button>
-                      <Tooltip title="Temporarily apply this profile, benchmark it for a number of iterations you choose, then restore your current settings. You'll pick the count and see the exact changes first.">
+                      {!pcOnly && <Tooltip title="Temporarily apply this profile, benchmark it for a number of iterations you choose, then restore your current settings. You'll pick the count and see the exact changes first.">
                         <span>
                           <Button
                             size="small"
@@ -2684,7 +2648,7 @@ export default function Settings() {
                             Test
                           </Button>
                         </span>
-                      </Tooltip>
+                      </Tooltip>}
                       <Tooltip title="Write this profile's shaper settings to the firewall now. You'll preview the exact changes and confirm first.">
                         <span>
                           <Button
@@ -2708,7 +2672,7 @@ export default function Settings() {
         </Card>
       )}
 
-      {heirs && heirs.items.length > 0 && (
+      {!pcDecides && heirs && heirs.items.length > 0 && (
         <HeirsCard
           heirs={heirs}
           onRace={() => setRaceOpen(true)}
@@ -2716,8 +2680,11 @@ export default function Settings() {
         />
       )}
 
-      {bestDiff && <ProfileDiffCard diff={bestDiff} showCompletion={showCompletion} />}
+      {!pcDecides && bestDiff && <ProfileDiffCard diff={bestDiff} showCompletion={showCompletion} />}
 
+      {pcDecides && showOld && oldNotes}
+
+{!pcOnly && (<>
       {/* Pointers, not copies: the pages that qualify these standings. */}
       <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 2 }}>
         Related: <Button size="small" sx={{ p: 0, minWidth: 0, textTransform: "none" }} onClick={() => navigate("/overall")}>Best profile</Button>
@@ -2727,6 +2694,7 @@ export default function Settings() {
         <Button size="small" sx={{ p: 0, minWidth: 0, textTransform: "none" }} onClick={() => navigate("/weather")}>Weather (what conditions do to these scores)</Button>
       </Typography>
 
+</>)}
       {diag && (
         <FoldCard
           title="Data health"

@@ -40,8 +40,8 @@ from .metrics import METRICS
 from .models import BenchmarkResult, LabSample, Run, RunSiteLoads, RunStatus, Score
 from .profile_aggregates import _comparable_runs, median_se
 from .raw_access import browser_url_observations
-from .settings_overrides import effective_fingerprint
-from .settings_profile import is_sqm_off_profile
+from .settings_overrides import effective_fingerprint, effective_settings
+from .settings_profile import is_sqm_off_profile, summarize
 
 log = get_logger("results_table")
 
@@ -281,6 +281,14 @@ def _records(session: Session, source: Source, days: int) -> Mapping[str, Record
     return out
 
 
+def _settings_of(session: Session, fps: list[str]) -> Mapping[str, list]:
+    """Each profile's settings, from its newest run that stored them."""
+    newest = (select(func.max(Run.id)).where(effective_fingerprint().in_(fps), effective_settings().is_not(None))
+              .group_by(effective_fingerprint()))
+    return {fp: settings for fp, settings in session.execute(
+        select(effective_fingerprint(), effective_settings()).where(Run.id.in_(newest)))}
+
+
 def running(session: Session) -> RunningNow | None:
     """The test in progress. Cheap: the page asks every few seconds."""
     row = session.execute(
@@ -320,8 +328,15 @@ def build(session: Session, *, source: Source | None = None, days: int = 7) -> R
     sites, rows = rows_from(loads)
 
     records = _records(session, chosen, days)
+    # Said here, because a profile only a PC has measured is in no NAS ranking to look it up in.
+    names = profile_names.names_for(session, [r.fingerprint for r in rows])
+    settings = _settings_of(session, [r.fingerprint for r in rows])
     for r in rows:
         r.record = records[r.fingerprint]
+        r.name = names[r.fingerprint]
+        stored = settings[r.fingerprint] if r.fingerprint in settings else None
+        r.label = summarize(stored) if stored else ""
+        r.is_sqm_off = is_sqm_off_profile(r.fingerprint, stored)
     label, unit = _smoothness_words(chosen, lab_metric)
     return ResultsTable(
         source=chosen, sources=(["desktop"] if desktop else []) + ["nas"], days=days, sites=sites,

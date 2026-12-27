@@ -2,16 +2,18 @@
 always put back, whatever goes wrong."""
 from __future__ import annotations
 
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from tests.faults import FaultyProvider
 
-from pathbrain import coordinator, allday, desktop, job_queue, lab, testing_hours
+from pathbrain import allday, coordinator, desktop, duel, job_queue, lab, scheduler, testing_hours, update_gate, updates
 from pathbrain.config_store import save_config
 from pathbrain.database import session_scope
 from pathbrain.domain.lab import LabRecord
+from pathbrain.domain.update import PressResult
 from pathbrain.domain.testing_hours import TestingHours, TestingWindow
 from pathbrain.models import AlldayPair, FirewallWrite, LabSample, Run, RunStatus, TestingHoursSetting
 from pathbrain.providers import mock as mock_mod
@@ -45,6 +47,7 @@ def rig(monkeypatch):
                         "allday": {"enabled": True, "profiles": [fw.rival], "paused_until": None, "paused_because": None}})
         testing_hours.choose(s, "PC", TestingHours(windows=[ALWAYS]))
     desktop.check_in(device="PC", idle="idle", measuring=None, version="1", clock=None, can_force=True)
+    allday.keep_promises()  # as at every start: nothing is owed
 
     fw.legs = []  # (fingerprint, quantum live while the PC measured)
     fw.on_leg = lambda n: "measured"
@@ -65,6 +68,7 @@ def rig(monkeypatch):
                     fcp_ms=500 if fp == fw.home else 520, lcp_ms=900)))
         return got
 
+    fw.give_turn = desktop.give_turn
     monkeypatch.setattr(desktop, "give_turn", turn)
     yield fw
     allday.halt("test over")
@@ -93,7 +97,7 @@ def _quantum() -> int:
 
 
 def _pair() -> AlldayPair:
-    """Run one pair to its end and return its row."""
+    """Run one set to its end and return its last pair."""
     allday._not_before = 0.0
     assert allday.step()
     _until(lambda: not allday.active())
@@ -125,17 +129,153 @@ def test_it_ships_off_and_off_or_paused_means_nothing_starts(client, rig):
     assert allday.step()
 
 
-def test_a_pair_costs_two_switches_and_the_sides_take_turns(rig):
+def _only_one(monkeypatch):
+    """Something is waiting, so a set ends after its first pair."""
+    monkeypatch.setattr(allday, "_go_on", lambda device: False)
+
+
+def test_a_set_is_two_pairs_for_two_switches_and_ends_on_the_live_settings(rig):
     row = _pair()
-    assert rig.legs == [(rig.home, BASE), (rig.rival, 3000)]
-    assert (row.measured, row.note, _quantum(), rig.reconfigures) == (True, None, BASE, 2)
+    live, rival = (rig.home, BASE), (rig.rival, 3000)
+    assert rig.legs == [live, rival, rival, live]
+    assert (_quantum(), rig.reconfigures) == (BASE, 2)
+    with session_scope() as s:
+        pairs = s.query(AlldayPair).all()
+        assert len(pairs) == 2 and all(p.measured and p.finished_at and p.note is None for p in pairs)
+        assert row.baseline == pairs[0].baseline
+        assert lab.head_to_head(s, rig.home, rig.rival).pairs == 2
+    assert allday.step()  # the next set follows at once
+    _until(lambda: not allday.active())
+    assert rig.reconfigures == 4
+
+
+@pytest.mark.parametrize("why", ["job", "session", "race", "update", "off"])
+def test_a_set_ends_after_its_first_pair_when_something_is_waiting(rig, monkeypatch, why):
+    def leg(n):
+        if n == 2:
+            if why == "job":
+                monkeypatch.setattr(job_queue, "pending", lambda: [{"ticket_id": 1}])
+            elif why == "session":
+                monkeypatch.setattr(coordinator, "waiting", lambda: 1)
+            elif why == "race":
+                monkeypatch.setattr(duel, "active", lambda: True)
+            elif why == "update":
+                monkeypatch.setattr(update_gate, "waiting", lambda: True)
+            else:
+                desktop.check_in(device="PC", idle="active", measuring=None, version="1", clock=None, can_force=True)
+        return "measured"
+
+    rig.on_leg = leg
+    row = _pair()
+    assert len(rig.legs) == 2 and row.measured and row.finished_at is not None
+    assert (_quantum(), rig.reconfigures, coordinator.owner()) == (BASE, 2, None)
+    assert not allday.step()
+
+
+def test_the_race_reads_the_live_settings_and_not_a_rival_when_it_takes_over(rig):
+    """The race takes what is on the firewall when it gets the pipeline as the settings to restore."""
+    found = []
+
+    def race():
+        with coordinator.hold("duel#1"):
+            found.append(_quantum())
+
+    waiter = threading.Thread(target=race)
+
+    def leg(n):
+        if n == 2:
+            waiter.start()
+            _until(lambda: coordinator.waiting() == 1)
+        return "measured"
+
+    rig.on_leg = leg
+    assert _pair().measured
+    waiter.join(5)
+    assert found == [BASE] and len(rig.legs) == 2
+
+
+def test_a_waiting_update_gets_in_after_the_pair_with_the_live_settings_on(rig, monkeypatch):
+    found = []
+
+    def press():
+        found.append(_quantum())
+        return PressResult(triggered=True)
+
+    monkeypatch.setattr(update_gate, "POLL_S", 0.01)
+    monkeypatch.setattr(update_gate, "HOLD_S", 0.05)
+    monkeypatch.setattr(update_gate, "_press", press)
+    monkeypatch.setattr(updates, "self_update_config", lambda: {"configured": True})
+    rig.on_leg = lambda n: "measured" if n != 2 or update_gate.request("when_idle").waiting else "timed_out"
+    try:
+        assert _pair().measured and len(rig.legs) == 2
+        _until(lambda: found)
+        assert found == [BASE]
+        _until(lambda: coordinator.owner() is None)
+    finally:
+        update_gate._reset_for_tests()
+
+
+def test_monitoring_gets_its_turn_between_sets(rig, monkeypatch):
+    stop, order = threading.Event(), []
+    monkeypatch.setattr(scheduler, "_monitoring_config", lambda: (True, 60))
+    monkeypatch.setitem(scheduler._state, "last_run_at", None)
+    monkeypatch.setattr(scheduler, "_active_run_exists", lambda: False)
+    monkeypatch.setattr(scheduler, "create_run", lambda **_kw: 1)
+    monkeypatch.setattr(scheduler, "execute_run", lambda _id: order.append("monitoring"))
+
+    def step(*, hold=False):
+        order.append("all-day")
+        stop.set()
+        return True
+
+    monkeypatch.setattr(allday, "step", step)
+    scheduler._loop(stop)
+    assert order == ["monitoring", "all-day"]
+
+
+def test_a_set_cut_short_is_evened_out_by_the_next(rig, monkeypatch):
+    with monkeypatch.context() as m:
+        _only_one(m)
+        _pair()
     rig.legs.clear()
     _pair()
     assert rig.legs == [(rig.rival, 3000), (rig.home, BASE)]
     assert (_quantum(), rig.reconfigures) == (BASE, 4)
 
 
-def test_the_lab_judges_its_pairs_and_the_nas_rankings_never_see_them(rig):
+def test_stopping_anywhere_in_the_second_pair_puts_the_settings_back(client, rig):
+    rig.on_leg = lambda n: "wait" if n == 3 else "measured"
+    assert allday.step()
+    _until(lambda: len(rig.legs) == 3)
+    with session_scope() as s:  # the firewall is on the rival, and exactly one pair says so
+        assert s.query(AlldayPair).filter(AlldayPair.finished_at.is_(None)).count() == 1
+    detail = client.get("/api/allday/detail").json()
+    assert detail["live"]["fingerprint"] == rig.home  # never the profile it is on for a moment
+    client.put("/api/allday", json={"enabled": False})
+    _until(lambda: not allday.active())
+    assert _quantum() == BASE and rig.reconfigures == 2 and _last().finished_at is not None
+
+
+def test_nothing_starts_until_it_is_known_that_nothing_is_owed(rig):
+    allday._owes = None
+    assert not allday.step()
+
+
+def test_somebody_starting_to_use_the_pc_ends_the_turn_before_its_page_loads(rig):
+    cfg = lab.LabConfig(enabled=True, device="PC")
+    seen = []
+
+    def stopped():
+        seen.append(desktop.taken_back("PC"))
+        desktop.check_in(device="PC", idle="active", measuring=None, version="1", clock=None, can_force=True)
+        return seen[-1]
+
+    assert rig.give_turn(1, cfg, stopped=stopped, poll_s=0.01) == "stopped"
+    assert seen == [False, True]
+
+
+def test_the_lab_judges_its_pairs_and_the_nas_rankings_never_see_them(rig, monkeypatch):
+    _only_one(monkeypatch)
     _pair()
     with session_scope() as s:
         h = lab.head_to_head(s, rig.home, rig.rival)
@@ -153,7 +293,7 @@ def test_nothing_is_written_unless_a_pc_is_ready_and_the_pipeline_is_free(rig, m
     elif why == "queue":
         monkeypatch.setattr(job_queue, "pending", lambda: [{"ticket_id": 1}])
     elif why == "night":
-        soon = datetime.now(timezone.utc) + timedelta(minutes=20)
+        soon = datetime.now(timezone.utc) + timedelta(minutes=8)
         with session_scope() as s:
             save_config(s, {"duel": {"enabled": True, "continuous": False, "hour": soon.hour, "minute": soon.minute, "timezone": "UTC"}})
     elif why == "lab off":
@@ -197,7 +337,8 @@ def test_a_pc_that_goes_away_mid_pair_puts_the_settings_back(rig):
 
 
 @pytest.mark.parametrize("lands", [True, False])
-def test_a_switch_that_times_out_is_never_reissued(client, rig, lands):
+def test_a_switch_that_times_out_is_never_reissued(client, rig, monkeypatch, lands):
+    _only_one(monkeypatch)
     rig.fail_next("timeout", land=lands)
     _pair()
     assert _quantum() == BASE
@@ -261,6 +402,7 @@ def test_a_write_by_another_job_since_is_left_alone(rig):
                           started_at=datetime.now(timezone.utc) - timedelta(minutes=5)))
         s.add(FirewallWrite(op="apply_many", owner="crown-follow", outcome="ok", reconfigures=1))
     mock_mod._OVERRIDES["quantum"] = 3000
+    allday._owes = None
     allday.keep_promises()
     assert _quantum() == 3000 and rig.reconfigures == 0 and _last().finished_at is not None
 
@@ -335,16 +477,18 @@ def test_sqm_off_is_never_used_and_nothing_runs_while_it_is_off(client, rig):
         rig.set_pipe_enabled(uuid, True)
 
 
-def test_one_pair_at_a_time_and_not_more_often_than_asked(rig):
+def test_one_set_at_a_time_and_a_pc_that_fails_is_given_a_few_minutes(rig):
     rig.on_leg = lambda n: "wait"
     assert allday.step() and not allday.step()
     allday.halt("enough")
     _until(lambda: not allday.active())
-    assert not allday.step()
-    assert 13 * 60 < allday._not_before - time.monotonic() <= 15 * 60
+    rig.on_leg = lambda n: "not_started"
+    _pair()
+    assert not allday.step() and 4 * 60 < allday._not_before - time.monotonic() <= 5 * 60
 
 
-def test_the_details_show_results_and_choices(client, rig):
+def test_the_details_show_results_and_choices(client, rig, monkeypatch):
+    _only_one(monkeypatch)
     _pair()
     got = client.get("/api/allday/detail").json()
     assert got["live"]["fingerprint"] == rig.home

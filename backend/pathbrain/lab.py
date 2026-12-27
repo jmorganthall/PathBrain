@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import functools
 from collections import Counter, defaultdict
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from itertools import combinations
 from statistics import median
@@ -28,8 +28,9 @@ from statistics import median
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import desktop, pc_links
+from . import desktop, pc_keys, pc_links
 from .background_load import condition_of
+from .domain.head_to_head_rank import RankMeasure
 from .domain.lab import (
     FLAG_WORDS,
     PAIR_GAP_MINUTES,
@@ -114,10 +115,10 @@ def store_batch(session: Session, batch: LabBatch) -> LabStored:
     now = datetime.now(timezone.utc)
     links = pc_links.current(session)
     link = links[batch.device] if batch.device in links else None
-    any_time = desktop.was_any_time(batch.window_id)
+    any_time, trial = desktop.was_any_time(batch.window_id), batch.device in pc_keys.trials(session)
     for seq, rec in enumerate(batch.records):
         session.add(LabSample(received_at=now, run_id=batch.window_id, device=batch.device,
-                              link=link, any_time=any_time, seq=seq, record=rec))
+                              link=link, any_time=any_time, trial=trial, seq=seq, record=rec))
     session.commit()
     log.info("Lab: stored %d load(s) for run %s from %s", len(batch.records), batch.window_id,
              batch.device or "an unnamed device")
@@ -149,8 +150,9 @@ def load_condition(run: Run, sample: LabSample) -> str | None:
 
 #: Runs whose page loads count for the profile they ran on: finished, with the firewall's settings
 #: read before and after. Head-to-heads take ``JUDGED`` ones only (`window_readings`): a forced
-#: test has no back-to-back partner, and someone may have been using the PC.
-FINISHED = (*JUDGED, RunStatus.FORCED)
+#: test has no back-to-back partner, and someone may have been using the PC. A first look is one
+#: test each, for deciding where to look next (`first_look`), not for picking a winner.
+FINISHED = (*JUDGED, RunStatus.FORCED, RunStatus.FIRST_LOOK)
 
 
 def why_not_counted(rec: LabRecord, run: Run, fingerprint: str | None) -> str | None:
@@ -182,7 +184,7 @@ def summary(session: Session, *, days: int = 7, now: datetime | None = None) -> 
     rows = session.execute(
         select(LabSample, Run, effective_fingerprint().label("fp"))
         .join(Run, LabSample.run_id == Run.id)
-        .where(Run.status.in_(FINISHED), LabSample.received_at >= since)
+        .where(Run.status.in_(FINISHED), LabSample.received_at >= since, LabSample.trial.is_(False))
     ).all()
     groups: dict[tuple[str, str | None], dict] = {}
     for sample, run, fp in rows:
@@ -258,7 +260,8 @@ def _matched(x: WindowReading, y: WindowReading) -> tuple[WindowReading, WindowR
 
 
 def window_readings(session: Session, fingerprints: set[str] | None, *, days: int = 7,
-                    now: datetime | None = None) -> list[WindowReading]:
+                    now: datetime | None = None,
+                    statuses: Collection[RunStatus] = JUDGED) -> list[WindowReading]:
     """Each completed run's per-site medians, oldest first, for the head-to-heads: a forced
     test's loads count for its profile but never reach this. Only loads that count
     (`summary`'s rules) go into a median. Read from raw every time, so nothing derived is
@@ -271,7 +274,7 @@ def window_readings(session: Session, fingerprints: set[str] | None, *, days: in
     rows = session.execute(
         select(LabSample, Run, effective_fingerprint().label("fp"))
         .join(Run, LabSample.run_id == Run.id)
-        .where(Run.status.in_(JUDGED), LabSample.received_at >= since)
+        .where(Run.status.in_(statuses), LabSample.received_at >= since, LabSample.trial.is_(False))
         .order_by(LabSample.id)
     ).all()
     runs: dict[int, tuple[Run, str, LabSample]] = {}
@@ -372,7 +375,8 @@ def _pair_up(readings: list[WindowReading], a: str, b: str) -> list[tuple[Window
 
 
 def _judge(pairs: list[tuple[WindowReading, WindowReading]], a: str, b: str, *, days: int,
-           condition: str | None, smoothness: str | None, rule: LabRule = "typical") -> HeadToHead:
+           condition: str | None, smoothness: str | None, rule: LabRule = "typical",
+           grade: Sequence[RankMeasure] = ()) -> HeadToHead:
     """Judge a against b, each metric on its own.
 
     In every pair, each site is compared only with itself; the pair's gap is the median over
@@ -383,7 +387,10 @@ def _judge(pairs: list[tuple[WindowReading, WindowReading]], a: str, b: str, *, 
 
     Under the "typical_and_slow" ``rule`` each paint's slowest load per site and round is one
     more question, and nobody wins while clearly worse on any one site. The site check reuses
-    the limit of the whole-match questions: more sites can only refuse a win, never make one."""
+    the limit of the whole-match questions: more sites can only refuse a win, never make one.
+
+    A ``grade`` a person chose (`grade_rule`) replaces all of that with one question: who is
+    clearly better on it."""
     slow_too = rule == "typical_and_slow"
     judged_on = [*PAINTS, *(SLOW_PAINTS if slow_too else ()), *([smoothness] if smoothness else [])]
     pct: dict[str, list[float]] = defaultdict(list)
@@ -444,10 +451,27 @@ def _judge(pairs: list[tuple[WindowReading, WindowReading]], a: str, b: str, *, 
         outcome = "unclear" if len(pairs) >= _enough_pairs(len(judged_on)) else "too_few_pairs"
     if slow_too and winner and any(c.better != winner for c in site_calls):
         outcome, winner = "trade_off", None
+    if grade:
+        by_grade = _graded(pairs, grade)
+        metrics.append(by_grade)
+        judged_on, site_calls = [by_grade.metric], []
+        winner = by_grade.call if by_grade.call != "unclear" else None
+        outcome = "won" if winner else "unclear" if by_grade.pairs >= _enough_pairs(1) else "too_few_pairs"
     return HeadToHead(
-        a=a, b=b, days=days, condition=condition, rule=rule, judged_on=judged_on, pairs=len(pairs), outcome=outcome,
+        a=a, b=b, days=days, condition=condition, rule=rule, grade=list(grade), judged_on=judged_on, pairs=len(pairs), outcome=outcome,
         winner=winner, paint_distance_pct=round(median(distances), 2) if distances else None,
         metrics=metrics, site_calls=site_calls, results=results)
+
+
+def _graded(pairs: list[tuple[WindowReading, WindowReading]], grade: Sequence[RankMeasure]) -> MetricMatch:
+    """One matchup on a chosen grading rule, as one more metric named after the rule."""
+    from . import head_to_head_rank
+
+    gaps = head_to_head_rank.rule_match(pairs, grade).gaps
+    return MetricMatch(
+        metric=head_to_head_rank.label(grade), pairs=len(gaps), a_wins=sum(g > 0 for g in gaps),
+        b_wins=sum(g < 0 for g in gaps), ties=sum(g == 0 for g in gaps),
+        gap_pct=round(median(gaps), 2) if gaps else None, call=_clear(gaps, 1))
 
 
 class SmoothnessRefused(ValueError):
@@ -480,24 +504,33 @@ def head_to_head(session: Session, a: str, b: str, *, days: int = 7, condition: 
     """Profile a against profile b over their back-to-back windows under one load
     ``condition`` (None: an ordinary link), judged by `_judge`. Judged from raw on every
     read, so another ``smoothness`` measure or ``rule`` (None: the configured one) re-judges
-    all past testing."""
+    all past testing. Asking for either sets a chosen grading rule (`grade_rule`) aside."""
+    from . import grade_rule
+
+    grade = grade_rule.current(session) if smoothness is None and rule is None else ()
     readings = [r for r in window_readings(session, {a, b}, days=days, now=now) if r.condition == condition]
     return _judge(_pair_up(readings, a, b), a, b, days=days, condition=condition,
-                  smoothness=_smoothness(session, smoothness), rule=rule or _rule(session))
+                  smoothness=_smoothness(session, smoothness), rule=rule or _rule(session), grade=grade)
 
 
 def matchups(session: Session, *, days: int = 7, condition: str | None = CROWN_CONDITION,
-             rule: LabRule | None = None, now: datetime | None = None) -> Matchups:
+             rule: LabRule | None = None, grade: Sequence[RankMeasure] | None = None,
+             now: datetime | None = None) -> Matchups:
     """Every two profiles that met back to back under ``condition``, each judged as in
-    `head_to_head`."""
+    `head_to_head`. ``grade`` tries a grading rule (empty: the standard one); None takes the one
+    in force."""
+    from . import grade_rule
+
+    if grade is None:
+        grade = grade_rule.current(session) if rule is None else ()
     smoothness, rule = _smoothness(session, None), rule or _rule(session)
     readings = [r for r in window_readings(session, None, days=days, now=now) if r.condition == condition]
-    out = Matchups(days=days, condition=condition)
+    out = Matchups(days=days, condition=condition, grade=list(grade))
     for a, b in combinations(sorted({r.fingerprint for r in readings}), 2):
         pairs = _pair_up(readings, a, b)
         if pairs:
             out.matchups.append(_judge(pairs, a, b, days=days, condition=condition, smoothness=smoothness,
-                                       rule=rule))
+                                       rule=rule, grade=grade))
     return out
 
 
@@ -530,9 +563,9 @@ def describe(h: HeadToHead, fp: str) -> str:
         gap = m.gap_pct * sign
         wins = m.a_wins if fp == h.a else m.b_wins
         size = f"{abs(gap):.0f}% {'better' if gap > 0 else 'worse'}" if gap else "even"
-        parts.append(f"{METRIC_WORDS[m.metric]} {size} ({wins} of {m.pairs}"
+        parts.append(f"{METRIC_WORDS[m.metric] if m.metric in METRIC_WORDS else m.metric} {size} ({wins} of {m.pairs}"
                      f"{'' if m.call != 'unclear' else ', not settled'})")
-    if h.rule == "typical_and_slow":
+    if h.rule == "typical_and_slow" and not h.grade:
         worse = [c for c in h.site_calls if (c.better == "a") != (fp == h.a)]
         parts += [f"clearly worse on {c.site} ({METRIC_WORDS[c.metric]} {abs(c.gap_pct):.0f}%)" for c in worse]
     return ", ".join(parts)
@@ -558,7 +591,8 @@ def decide(found: Matchups, sitting: str | None, names: Mapping[str, str],
         return names[fp] if fp in names else fp[:8]
 
     def edge(h: HeadToHead, fp: str) -> float:
-        return (h.paint_distance_pct or 0.0) * (1 if fp == h.a else -1)
+        lead = next(m.gap_pct for m in h.metrics if m.metric in h.judged_on) if h.grade else h.paint_distance_pct
+        return (lead or 0.0) * (1 if fp == h.a else -1)
 
     if not any(sitting in (h.a, h.b) for h in met):
         unbeaten = {w for wins in beaten_by.values() for w in wins} - set(beaten_by)

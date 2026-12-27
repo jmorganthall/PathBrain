@@ -297,7 +297,7 @@ export default function History() {
                                 ? runRemainingMs(
                                     r.started_at,
                                     r.iterations,
-                                    estimate?.per_iteration_ms,
+                                    estimate,
                                     now,
                                   )
                                 : null
