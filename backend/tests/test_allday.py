@@ -547,10 +547,10 @@ def picking(rig, monkeypatch):
             s.add(Run(label="seed", status=RunStatus.COMPLETE, settings=settings, settings_fingerprint=fp))
         save_config(s, {"allday": {"profiles": []}})
     rig.fast, rig.next, rig.slow = rig.fps.values()
-    _raced(rig.fast, rig.next, 10, 1, 900, light=True)
+    _raced(rig.fast, rig.next, 100, 1, 900, light=True)
     _raced(rig.next, rig.home, 100, 1, 800, light=True)
     _raced(rig.home, rig.slow, 100, 1, 700, light=True)
-    _raced(SQM_OFF_FINGERPRINT, rig.fast, 300, 1, 600, light=True)
+    _raced(SQM_OFF_FINGERPRINT, rig.fast, 30, 1, 600, light=True)
     return rig
 
 

@@ -9,11 +9,12 @@ import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 import { Link as RouterLink } from "react-router-dom";
 
-import type { LabMatchups, OnFirewall, ResultsProfile, ResultsReading, ResultsTable, VerdictNow } from "../../api/types";
+import type { LabMatchups, OnFirewall, ResultsMeasure, ResultsProfile, ResultsReading, ResultsTable, VerdictNow } from "../../api/types";
 import { listed, scoredOn } from "../../utils/matchScore";
 import { answer, GAP_COLOR } from "../BestProfile";
+import { measured as onPage } from "../PageLoads";
 import { SqmOffChip } from "../SqmOff";
-import { count, MEASURES, ROLE_COLOR, rowOf, say, unitOf, type Cast, type Role } from "./shared";
+import { MEASURES, ROLE_COLOR, rowOf, say, unitOf, type Cast, type Role } from "./shared";
 
 interface Props {
   /** undefined while it is being read, null when it couldn't be. */
@@ -39,18 +40,27 @@ function Gap({ reading, unit }: { reading: ResultsReading; unit: "ms" | "score" 
   );
 }
 
+/** A measure as the page shows it. A paint comes from the scale that picks the winner, and so does its gap to SQM off. */
+function readingOf(row: ResultsProfile, off: ResultsProfile | null, key: ResultsMeasure, table: ResultsTable): ResultsReading {
+  if (key === "smoothness") return row.readings[key];
+  const value = onPage(row, key, table), base = off && onPage(off, key, table);
+  const gap = value == null || base == null ? null : value - base;
+  return { value, vs_off: gap, call: gap === null ? null : gap < 0 ? "better" : gap > 0 ? "worse" : "unclear" };
+}
+
 /** What a page load takes: one row per measure, one column per profile the page points at. */
 function Measured({ columns, table }: { columns: Column[]; table: ResultsTable }) {
   const measures = MEASURES.filter((m) => m.key !== "smoothness" || table.smoothness_label);
+  const off = columns.find((c) => c.role === "off")?.row ?? null;
   const head = { py: 1, pl: 2, fontWeight: 400, textAlign: "right" as const, verticalAlign: "bottom", color: "text.secondary", typography: "body2" };
   const cell = { py: 1.25, pl: 2, textAlign: "right" as const, verticalAlign: "top", borderTop: 1, borderColor: "divider" };
-  const gaps = columns.some((c) => c.role !== "off" && c.row && measures.some((m) => c.row!.readings[m.key].call));
+  const gaps = columns.some((c) => c.role !== "off" && c.row && measures.some((m) => readingOf(c.row!, off, m.key, table).call));
   return (
     <Box>
       <Box component="table" sx={{ width: "100%", borderCollapse: "collapse", fontVariantNumeric: "tabular-nums" }}>
         <caption style={{ captionSide: "top", textAlign: "left" }}>
           <Typography component="span" variant="body2" color="text.secondary">
-            A typical page load on your PCs, last {count(table.days, "day")}
+            A typical page load on your PCs
           </Typography>
         </caption>
         <thead>
@@ -79,7 +89,7 @@ function Measured({ columns, table }: { columns: Column[]; table: ResultsTable }
                 {m.key === "smoothness" ? table.smoothness_label : m.label}
               </Box>
               {columns.map((c, i) => {
-                const r = c.row?.readings[m.key];
+                const r = c.row && readingOf(c.row, off, m.key, table);
                 return (
                   <Box component="td" key={c.role} sx={{ ...cell, pt: { xs: 0.25, sm: 1.25 }, pl: { xs: i ? 1.5 : 0, sm: 2 }, borderTop: { xs: 0, sm: 1 } }}>
                     <Box component="span" sx={{ typography: "h6", fontWeight: 600, whiteSpace: "nowrap" }}>{say(r?.value, unitOf(m.key, table))}</Box>
@@ -98,7 +108,7 @@ function Measured({ columns, table }: { columns: Column[]; table: ResultsTable }
       )}
       {gaps && (
         <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-          Under each number: the gap to SQM off on the same days.
+          Corrected for the hour each profile was tested in. Under each number: the gap to SQM off.
         </Typography>
       )}
     </Box>

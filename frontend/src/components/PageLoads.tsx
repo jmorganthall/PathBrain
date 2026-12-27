@@ -34,6 +34,14 @@ const MEASURES: { key: ResultsMeasure; label: string }[] = [
 ];
 
 /** Only the PC records how the page fills in. */
+const PAINTS = ["first_paint", "largest_paint"] as const;
+type Paint = (typeof PAINTS)[number];
+const isPaint = (key: string): key is Paint => PAINTS.some((p) => p === key);
+/** The paint as plainly measured, slow hours and all. */
+const RAW = "raw_";
+/** On the PC the paints are read off the scale that picks the winner, so the table can't disagree with it. */
+export const measured = (r: ResultsProfile, key: ResultsMeasure, t: ResultsTable) =>
+  t.source === "desktop" && isPaint(key) ? r.on_scale?.[key] ?? null : r.readings[key].value;
 const PC_ONLY: ResultsMeasure[] = ["wait_after_first_paint", "longest_freeze"];
 const measuresOf = (t: ResultsTable) =>
   MEASURES.filter((m) => (m.key === "smoothness" ? t.smoothness_label : t.source === "desktop" || !PC_ONLY.includes(m.key)));
@@ -58,9 +66,14 @@ export function loadFields(t: ResultsTable | null): FieldDef[] {
       return r ? get(r) : null;
     },
   });
+  const onPc = t.source === "desktop";
   return [
+    ...(onPc ? [field("place", "PC place", "", false, (r) => r.on_scale?.place ?? null)] : []),
     ...measuresOf(t).map((m) =>
-      field(m.key, `${where} ${m.label}`, unitOf(m.key, t), false, (r) => r.readings[m.key].value)),
+      field(m.key, `${where} ${m.label}`, unitOf(m.key, t), false, (r) => measured(r, m.key, t))),
+    ...(onPc ? MEASURES.filter((m) => isPaint(m.key)).map((m) =>
+      field(RAW + m.key, `${where} ${m.label} as measured`, "ms", false, (r) => r.readings[m.key].value)) : []),
+    ...(onPc ? [field("pairs", "PC comparisons", "", true, (r) => r.on_scale?.pairs ?? null)] : []),
     field("spread", `${where} LCP spread`, "ms", false, (r) => r.spread),
     field("matches", `${where} matches won–lost`, "", true, ({ record: x }) => (x.won + x.lost + x.unsettled ? x.won - x.lost : null)),
     field("loads", `${where} page loads`, "", true, (r) => r.loads),
@@ -70,10 +83,21 @@ export function loadFields(t: ResultsTable | null): FieldDef[] {
 export function loadTip(key: string, t: ResultsTable | null): string {
   if (!t) return "";
   const vs = "The line under it compares this profile with SQM off on the days both were tested. \"Within noise\" means the gap is too small to trust yet.";
+  const fair = "Corrected for the hour it was tested in, and trusted more the more it was compared. The winner is picked from these numbers. Lower is better.";
   switch (key.slice(LOAD_PREFIX.length)) {
+    case "place":
+      return "Its place among all profiles your PC compared back to back. Number 1 is the best profile.";
+    case "pairs":
+      return "How many back-to-back comparisons its place rests on, quick tests included.";
     case "first_paint":
+      if (t.source === "desktop") return `First paint. ${fair}`;
       return `First paint: the median load of each site, averaged over ${t.sites.length} sites. Lower is better. ${vs}`;
     case "largest_paint":
+      if (t.source === "desktop") return `Main content. ${fair}`;
+      return `Main content: the median load of each site, averaged over ${t.sites.length} sites. Lower is better. ${vs}`;
+    case RAW + "first_paint":
+      return `First paint: the median load of each site, averaged over ${t.sites.length} sites. Lower is better. ${vs}`;
+    case RAW + "largest_paint":
       return `Main content: the median load of each site, averaged over ${t.sites.length} sites. Lower is better. ${vs}`;
     case "wait_after_first_paint":
       return `How long the average part of the screen took to fill in after first paint. A steady, quick fill scores low; a freeze or a late burst scores high. Averaged over ${t.sites.length} sites. Lower is better. ${vs}`;
@@ -134,8 +158,14 @@ export function LoadCell({ field, row, table, isOff }: {
 }) {
   const key = field.slice(LOAD_PREFIX.length);
   if (!row) return <>—</>;
-  if (isMeasure(key)) {
-    const r = row.readings[key];
+  if (key === "place") return <b>{row.on_scale?.place ?? "—"}</b>;
+  if (key === "pairs") return <>{row.on_scale?.pairs ?? "—"}</>;
+  if (table.source === "desktop" && isPaint(key)) {
+    return <Typography variant="body2" sx={{ fontWeight: 600, whiteSpace: "nowrap" }}>{fmt(measured(row, key, table), "ms")}</Typography>;
+  }
+  const plain = key.startsWith(RAW) ? key.slice(RAW.length) : key;
+  if (isMeasure(plain)) {
+    const r = row.readings[plain];
     if (r.value == null && row.sites.length < table.sites.length) {
       return (
         <Tooltip title="An average over fewer sites isn't the same number. Open the row for the sites it has.">
@@ -143,7 +173,7 @@ export function LoadCell({ field, row, table, isOff }: {
         </Tooltip>
       );
     }
-    return <Reading r={r} unit={unitOf(key, table)} isOff={isOff} />;
+    return <Reading r={r} unit={unitOf(plain, table)} isOff={isOff} />;
   }
   if (key === "spread") return <>{fmt(row.spread, "ms")}</>;
   if (key === "loads") return <Loads n={row.loads} forced={row.forced_loads} />;
@@ -209,9 +239,9 @@ export function snapshot(profiles: SettingsProfile[], t: ResultsTable | null): M
       const r = rows.get(p.fingerprint);
       const values: Snapshot["values"] = t && r ? measuresOf(t).map((m) => ({
         label: `${t.source === "desktop" ? "PC" : "NAS"} ${m.label}`,
-        text: fmt(r.readings[m.key].value, unitOf(m.key, t)),
+        text: fmt(measured(r, m.key, t), unitOf(m.key, t)),
         // A median can jump on one test when a site has slow and fast days; say when it still proves nothing.
-        note: r.readings[m.key].call === "unclear" ? "within noise" : undefined,
+        note: measured(r, m.key, t) === r.readings[m.key].value && r.readings[m.key].call === "unclear" ? "within noise" : undefined,
       })) : [];
       values.push({ label: "Overall", text: p.overall == null ? "—" : p.overall.toFixed(1) });
       if (r) values.push({ label: "Matches", text: `${r.record.won}–${r.record.lost}` });

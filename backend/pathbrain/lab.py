@@ -639,21 +639,18 @@ def in_the_last(days: int) -> str:
     return f" in the last {days} days" if days else ""
 
 
-def decide(groups: Sequence[Sequence[Placed]], rule: Sequence[RankMeasure], names: Mapping[str, str],
-           barred: Collection[str] = ()) -> LabDecision:
+def decide(placed: Sequence[Placed], met: Collection[tuple[str, str]], rule: Sequence[RankMeasure],
+           names: Mapping[str, str], barred: Collection[str] = ()) -> LabDecision:
     """Who the winner is: whoever is in front, by any margin (Josh, 2026-12-27: "If a pair is 0.001%
     better, crown it. If that changes later, move it back").
 
-    ``groups`` are `head_to_head_rank.scale`'s. Every pair moves the scale, light tests too, but a
-    profile that has played a head-to-head comes before one that only had a light test: a single load
-    per site says where to look. ``barred`` profiles are left out (SQM off, when the methodology keeps
-    it from winning)."""
+    ``placed`` and ``met`` (the head-to-heads played) are `head_to_head_rank.scale`'s, where every
+    profile the PC compared has a place. ``barred`` profiles are left out (SQM off, when the
+    methodology keeps it from winning)."""
     from . import head_to_head_rank
 
-    field = [[p for p in g if p.fingerprint not in barred] for g in groups]
-    played = [ps for g in field if (ps := [p for p in g if p.duels])]
-    found = next(iter(played or [g for g in field if g]), None)
-    if found is None:
+    found = [p for p in placed if p.fingerprint not in barred]
+    if not found:
         return LabDecision(detail="the PC hasn't compared two profiles yet")
 
     def name(fp: str) -> str:
@@ -663,8 +660,10 @@ def decide(groups: Sequence[Sequence[Placed]], rule: Sequence[RankMeasure], name
     if len(found) == 1:
         return LabDecision(fingerprint=best.fingerprint, detail="the only profile that can win so far")
     second = found[1]
-    lead = Lead(runner_up=second.fingerprint, profiles=len(found),
-                pct=round(head_to_head_rank.percent(second.behind_pct - best.behind_pct, rule), 3),
+    played = {fp for two in met if best.fingerprint in two for fp in two}
+    lead = Lead(runner_up=second.fingerprint, profiles=len(found), pairs=best.pairs,
+                unmet=sum(p.fingerprint not in played for p in found[1:]),
+                pct=round(head_to_head_rank.percent(second.behind_pct - best.behind_pct, rule), 6),
                 behind={m: round(second.behind[m] - best.behind[m], 3) for m in rule})
     return LabDecision(fingerprint=best.fingerprint, lead=lead, detail=(
         f"in front of {len(found) - 1} other profile{'s' if len(found) > 2 else ''} on {head_to_head_rank.label(rule)}, "

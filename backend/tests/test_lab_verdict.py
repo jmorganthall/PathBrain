@@ -65,7 +65,7 @@ def test_one_pair_is_enough_and_so_is_the_smallest_lead(policy):
     v = _verdict()
     assert (v.fingerprint, v.source, v.policy) == ("better", "lab", "lab")
     assert v.lead.runner_up == "sitting-crown" and v.lead.pct > 0
-    assert v.lead.behind == {"first_paint": 0.01, "largest_paint": 0}
+    assert v.lead.behind == {"first_paint": 0.001, "largest_paint": 0}, "one pair is trusted little"
     _sitting("better")
     _race("sitting-crown", "better", 2, {"fcp": 299, "lcp": 600}, {"fcp": 300, "lcp": 600}, hours_ago=10)
     assert _verdict().fingerprint == "sitting-crown", "and it moves back"
@@ -87,14 +87,26 @@ def test_only_pairs_count_not_the_day_a_profile_ran_on():
     assert _verdict().fingerprint == "winner"
 
 
-def test_a_light_test_moves_the_scale_but_a_played_profile_goes_first():
-    """One load per site says where to look. With no head-to-head yet, it is all there is."""
+def test_a_profile_with_only_light_tests_can_win_and_loses_it_when_it_races():
+    """Josh, 2026-12-27: the crown was "getting beaten badly" on the chart, because only profiles that had
+    raced could have it. Every pair counts now, and the winner says what it rests on."""
     from tests.test_night import _raced
 
-    _raced("lucky", "mid", 200, 1, 900, light=True)
-    assert _verdict().fingerprint == "lucky"
-    _raced("mid", "slow", 5, 1, 300)
-    assert _verdict().fingerprint == "mid"
+    _raced("mid", "slow", 5, 1, 1000)
+    _raced("new", "mid", 200, 1, 900, light=True)
+    v = _verdict()
+    assert v.fingerprint == "new" and (v.lead.pairs, v.lead.unmet, v.lead.profiles) == (1, 2, 3)
+    _raced("mid", "new", 60, 6, 300)
+    v = _verdict()
+    assert v.fingerprint == "mid" and (v.lead.pairs, v.lead.unmet) == (8, 0)
+
+
+def test_many_pairs_beat_one_lucky_test():
+    from tests.test_night import _raced
+
+    _raced("steady", "mid", 40, 40, 2000)
+    _raced("lucky", "mid", 60, 1, 900, light=True)
+    assert _verdict().fingerprint == "steady"
 
 
 def test_loaded_windows_never_move_the_crown():
@@ -154,7 +166,8 @@ def test_the_read_says_who_leads_and_by_how_much(client):
     with session_scope() as s:
         save_config(s, {"lab": {"decides_crown": True}})
     now = client.get("/api/verdict").json()["verdict"]
-    assert now["fingerprint"] == "early" and now["lead"]["behind"] == {"first_paint": 100, "largest_paint": 200}
+    assert now["fingerprint"] == "early" and now["lead"]["behind"]["largest_paint"] == pytest.approx(2 * now["lead"]["behind"]["first_paint"], abs=0.01)
+    assert now["lead"]["behind"]["first_paint"] > 0 and now["lead"]["pairs"] == 2 and now["lead"]["unmet"] == 0
     assert [h["leader"] for h in client.get("/api/lab/matchups").json()["matchups"]] == ["a"]
 
 

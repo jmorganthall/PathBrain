@@ -644,6 +644,7 @@ function HeirsCard({
 /** "PC matches won–lost" where every column is from the PC. */
 const shortLabel = (label: string) => { const s = label.replace(/^PC /, ""); return s.charAt(0).toUpperCase() + s.slice(1); };
 const LOADS_KEY = `${LOAD_PREFIX}loads`;
+const PLACE_KEY = `${LOAD_PREFIX}place`;
 const NO_TIES = new Set<string>();
 
 export default function Settings() {
@@ -902,7 +903,7 @@ export default function Settings() {
     [overallMetrics]
   );
   const columnMenuFields = useMemo(
-    () => allFields.filter((f) => !shownColumnKeys.has(f.key) && (!pcOnly || (f.key.startsWith(LOAD_PREFIX) && f.key !== LOADS_KEY))),
+    () => allFields.filter((f) => !shownColumnKeys.has(f.key) && (!pcOnly || (f.key.startsWith(LOAD_PREFIX) && f.key !== LOADS_KEY && f.key !== PLACE_KEY))),
     [allFields, shownColumnKeys, pcOnly]
   );
   const extraFields = useMemo(
@@ -917,8 +918,9 @@ export default function Settings() {
   const loadCols = useMemo(() => {
     const picked = extraFields.filter((f) => f.key.startsWith(LOAD_PREFIX));
     const count = fieldByKey(LOADS_KEY);
-    // With the NAS's run counts gone, how much stands behind a row is always shown.
-    return pcOnly && count ? [...picked.filter((f) => f.key !== LOADS_KEY), count] : picked;
+    const place = fieldByKey(PLACE_KEY);
+    // With the NAS's ranks and run counts gone, a row's place and how much stands behind it always show.
+    return pcOnly && count && place ? [place, ...picked.filter((f) => f.key !== LOADS_KEY && f.key !== PLACE_KEY), count] : picked;
   }, [extraFields, pcOnly, fieldByKey]);
   const otherCols = useMemo(() => (pcOnly ? [] : extraFields.filter((f) => !f.key.startsWith(LOAD_PREFIX))), [extraFields, pcOnly]);
   // What each pooled metric is compared with: SQM off's own, the best-measured one if several.
@@ -927,9 +929,9 @@ export default function Settings() {
     [profiles]
   );
 
-  // A sort on a column that is hidden with the old data falls back to the fastest LCP first.
+  // A sort on a column that is hidden with the old data falls back to the best place first.
   const sortShown = !pcOnly || orderBy === "label" || orderBy.startsWith(LOAD_PREFIX);
-  const sortBy: SortKey = sortShown ? orderBy : `${LOAD_PREFIX}largest_paint`;
+  const sortBy: SortKey = sortShown ? orderBy : PLACE_KEY;
   const sortDir: SortDir = sortShown ? order : "asc";
   const handleSort = useCallback((key: SortKey) => {
     setHeld(null);
@@ -1775,7 +1777,7 @@ export default function Settings() {
             </Stack>
             {pcOnly ? (
               <Typography variant="body2" color="text.secondary">
-                Page loads on your PC over the last {loads?.days ?? 7} days. The small line under a number compares it with SQM off.
+                Page loads on your PC over the last {loads?.days ?? 7} days. Place, FCP and LCP come from the back-to-back tests that pick the winner, corrected for the hour each ran in.
                 {byLab && !!met?.matchups.length && ` Matches are scored on ${scoredOn(met.matchups[0])}.`}
               </Typography>
             ) : (

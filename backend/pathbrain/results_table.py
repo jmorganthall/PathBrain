@@ -4,7 +4,10 @@ Two places measure page loads, and they are never mixed in one table: the deskto
 (`lab_loads`) and PathBrain's own browser on the NAS, whose per-site loads are read from each
 run's raw once and kept (`read_in`).
 
-The numbers shown are plain medians. Whether a profile is better or worse than SQM off is
+On the PC, each profile also carries its place and its paints on the winner's own scale
+(`_on_scale`), so the table, the charts and the winner can't disagree.
+
+The other numbers are plain medians. Whether a profile is better or worse than SQM off is
 judged separately, because sites have slow days: AP News has moved between 0.5 s and 7 s for
 every profile at once, so a profile tested mostly on slow days looks slow. Each test is
 compared with what SQM off typically got on that site that day on the same PC, connected the
@@ -28,10 +31,10 @@ from urllib.parse import urlsplit
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import coordinator, duel, lab, lab_loads, profile_names
+from . import coordinator, duel, grade_rule, head_to_head_rank, lab, lab_loads, profile_names
 from .background_load import condition_of
 from .config_store import get_config
-from .domain.results import (Load, Measure, ProfileRow, Reading, Record, ResultsTable, RunningNow,
+from .domain.results import (Load, Measure, OnScale, ProfileRow, Reading, Record, ResultsTable, RunningNow,
                              SiteLoad, SiteLoads, SiteRow, Source)
 from .interpret.derive import derive
 from .logging_config import get_logger
@@ -281,6 +284,17 @@ def _records(session: Session, source: Source) -> Mapping[str, Record]:
     return out
 
 
+def _on_scale(session: Session) -> Mapping[str, OnScale]:
+    """Every compared profile's place under the rule in force, and its paints on the same scale."""
+    rule = tuple(grade_rule.current(session)) or head_to_head_rank.DEFAULT_RULE
+    placed = head_to_head_rank.scale(session, rule)[1]
+    paints = placed if set(lab.PAINTS) <= set(rule) else head_to_head_rank.scale(session)[1]
+    at = {p.fingerprint: p.at for p in paints}
+    return {p.fingerprint: OnScale(place=i, pairs=p.pairs, first_paint=at[p.fingerprint]["first_paint"],
+                                   largest_paint=at[p.fingerprint]["largest_paint"])
+            for i, p in enumerate(placed, 1) if p.fingerprint in at}
+
+
 def _settings_of(session: Session, fps: list[str]) -> Mapping[str, list]:
     """Each profile's settings, from its newest run that stored them."""
     newest = (select(func.max(Run.id)).where(effective_fingerprint().in_(fps), effective_settings().is_not(None))
@@ -328,11 +342,13 @@ def build(session: Session, *, source: Source | None = None, days: int = 7) -> R
     sites, rows = rows_from(loads)
 
     records = _records(session, chosen)
+    on_scale = _on_scale(session) if chosen == "desktop" else {}
     # Said here, because a profile only a PC has measured is in no NAS ranking to look it up in.
     names = profile_names.names_for(session, [r.fingerprint for r in rows])
     settings = _settings_of(session, [r.fingerprint for r in rows])
     for r in rows:
         r.record = records[r.fingerprint]
+        r.on_scale = on_scale[r.fingerprint] if r.fingerprint in on_scale else None
         r.name = names[r.fingerprint]
         stored = settings[r.fingerprint] if r.fingerprint in settings else None
         r.label = summarize(stored) if stored else ""
