@@ -53,7 +53,8 @@ SQM). The provider layer is pluggable.
    smoothness are judged separately. A profile wins when it is clearly better on one and clearly
    worse on none. If the two paints split, the profile clearly nearer both bests can still win.
    Because the pairs are raw, changing the measure or the rule re-judges all of them with nothing
-   retested.
+   retested. **Profile standings** ranks profiles by any measure, or several multiplied, and lets you
+   make that rule the one that decides, after showing you who would win.
 5. **No winner is named before the pairs settle it.** Too few pairs, ties and trade-offs are shown as
    that, and the settings in use stay.
 
@@ -336,6 +337,7 @@ for the profile that wins now.
 | `GET /api/verdict` | Who wins now, why, and its history |
 | `GET /api/lab/matchups` · `…/head-to-head` | Every two profiles that met back to back, judged / one match |
 | `GET /api/lab/loads` · `…/arrivals` | Every page load with what was left out and why / newest first |
+| `GET /api/lab/ranking` · `GET /api/lab/grade-rule` · `POST` | Rank by any measure / the rule that decides, and choosing it |
 | `GET /api/results-table` | One row per profile, opening to its sites |
 | `GET /api/devices` · `POST /api/devices/force` | The machines that can test / test one now |
 | `GET /api/allday` · `PUT` | All-day testing |
@@ -492,6 +494,8 @@ backend/pathbrain/
                      The PCs: list, allowed hours, speed, connection, keys
   allday.py          All-day head-to-heads · first_look.py: one quick test each
   forced_test.py     Force test now · pc_leg.py: a night race turn on the PC alone
+  head_to_head_rank.py · grade_rule.py   Rank by any measure, and the rule that decides
+  edge_container.py  Edge and the extension on the NAS, on trial
   pc_order.py · known_good.py   Who is tested next, and who may be tested by day
   results_table.py · lab_loads.py · lab_arrivals.py   What the pages show
 
@@ -580,10 +584,10 @@ docker-compose*.yml  Build (.yml) and pull-from-GHCR (.ghcr.yml) deploys
 ## Where it is heading
 
 - Write each pair down when it is run, instead of working pairs out from timestamps.
-- Rank profiles by any measure, or several together, and choose which rule picks the winner.
 - Read smoothness from how the page fills in, instead of layout shift.
 - Stamp each load with the browser and extension version that measured it.
-- Run Edge with the same extension on the NAS, as one more device, and retire the headless browser.
+- Let the NAS measure as one more device, running Edge with the same extension, and retire the headless
+  browser. It is on trial now ([how to add it](docs/edge-container.md)) and its loads don't count yet.
 
 [`ROADMAP.md`](ROADMAP.md) holds older ideas for the NAS engine.
 

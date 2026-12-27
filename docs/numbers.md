@@ -13,9 +13,9 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 
 | Number | Value | Where | What it does |
 | --- | --- | --- | --- |
-| Fewest pairs that can settle a match | 8 | `lab._enough_pairs(3)` | Not set directly. It follows from the next row and asking three questions (first paint, largest paint, smoothness). It takes a clean sweep; mixed results take more. Josh, 2026-12-27: "That seems arbitrary. A win is a win." |
+| Fewest pairs that can settle a match | 8 | `lab._enough_pairs(3)` | Not set directly. It follows from the next row and asking three questions (first paint, largest paint, smoothness). It takes a clean sweep; mixed results take more. A rule Josh chose asks one question, so it can settle at 7. Josh, 2026-12-27: "That seems arbitrary. A win is a win." |
 | Chance of a false winner aimed for | 0.05 | `methodology.DEFAULT_VERDICT_RULES.paired_default_alpha` | Shared between the questions asked, and tightened for looking again after every pair |
-| Days of pairs the winner rests on | 7 | `config_store.DEFAULT_CONFIG.lab.verdict_days` | Older pairs are kept but not used |
+| Days of pairs the winner rests on | 7 | `config_store.DEFAULT_CONFIG.lab.verdict_days` | Older pairs are kept but not used. The ranking card on Profile standings looks back 30 (`lab_ranking` in `api/routes_lab.py`), so the two can disagree |
 | Longest gap inside a pair, in minutes | 30 | `domain.lab.PAIR_GAP_MINUTES` | Two tests further apart than this are not a pair |
 
 ## Who is tested, and how much
@@ -41,6 +41,7 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 | Processor use that makes a PC busy, in percent | 60 | `config_store.DEFAULT_CONFIG.lab.pages.busy_cpu_pct` | A load measured while busy is left out |
 | Slowest screen drawing allowed, in ms per frame | 50 | `config_store.DEFAULT_CONFIG.lab.pages.max_frame_ms` | A load drawn slower is left out |
 | Longest a page may take, in ms | 25000 | `config_store.DEFAULT_CONFIG.lab.pages.page_timeout_ms` | Longer is left out as not finished |
+| Longest a loaded page may take to answer the extension, in ms | 5000 | `config_store.DEFAULT_CONFIG.lab.pages.answer_ms` | Longer is left out as not finished |
 | How close to the best PC counts as equally good | 0.9 | `desktop.AS_GOOD` | Keeps two alike PCs from trading places |
 
 ## Around a firewall switch

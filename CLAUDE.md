@@ -10,13 +10,15 @@ connection. Performance on an overloaded line is not the goal.
 
 1. **PathBrain switches settings and keeps the books. A device does the measuring.** The browser
    extension (`extension/`) in everyday Edge on a PC asks for work, loads the test sites, and posts
-   what each load measured. PathBrain never measures through the PC any other way.
+   what each load measured.
 2. **Every load is kept as sent**, in `lab_samples` (`lab.store_batch`). Whether it counts is decided
    when it is read, with a reason in words (`lab.why_not_counted`). Being slow is never a reason.
 3. **The pair is the fact.** Two profiles measured one right after the other on the same device,
    connected the same way, are a pair. Each site is compared only with itself.
-4. **A win is a calculation.** `lab._judge` works it out from raw loads on every read, under the
-   rule in force. No win, score or ranking is stored as a fact about a profile.
+4. **A win is a calculation.** It is worked out from raw loads on every read, under the rule in
+   force. It is never a permanent fact about a profile.
+   Two kinds of rule exist: the standard one (`lab._judge`), and one Josh picks from any measure, or
+   several multiplied (`grade_rule.py`), which only decides after Josh is shown its winner and presses.
 5. **No unproven winner.** Until the pairs settle it, the answer is "not settled yet" plus the tally
    so far. The settings in use stay, and that is not a win.
 
@@ -41,13 +43,13 @@ one lands, move it into the rules above in the same PR.
 
 - **A stored pair.** Today `lab._pair_up` works pairs out again on every read, from which tests ran
   near each other. A pairs table written when the pair is run is being built; judging then reads that.
-- **A chosen rule** ranks profiles by any measure, or several multiplied (#431), and undecided
-  matches show their running score (#439).
-- **Smoothness from the page fill** the extension records, in ms; the blind ratings go (#432). Today
-  layout shift stands in (`lab.smoothness_metric`).
-- **Quicker, sturdier PC turns** (#436, #438).
-- **The NAS as one more device**, running Edge with the same extension (#441, a trial that counts
-  toward nothing).
+- **Running scores** of undecided matches, under the rule in force (#439).
+- **Smoothness from the page fill** the extension records, in ms (#432). Today layout shift stands in
+  (`lab.smoothness_metric`).
+- **Quicker PC turns** (#436).
+- **The NAS as one more device.** Edge with the same extension already runs in its own container
+  (`edge_container.py`, `docs/edge-container.md`), on trial: only Force test now uses it and its loads
+  count toward nothing (`LabSample.trial`). If it proves itself, the headless browser goes.
 - After those: stamp each load with browser version, extension version and site list; one look-back
   instead of several; one queue of wanted pairs instead of a driver per kind of test.
 
@@ -66,6 +68,7 @@ The head-to-head engine (`backend/pathbrain/`):
 - Four things hand a PC a test, all through `desktop.give_turn`: the night race (`duel.py`, through
   `runner.py` or `pc_leg.py`), all-day pairs (`allday.py`), the first look (`first_look.py`, through
   `allday.py`) and Force test now (`forced_test.py`). Don't add another.
+- `head_to_head_rank.py` — rank profiles by any measure, for looking; `grade_rule.py` — the rule in force.
 - `pc_order.py`, `known_good.py` — who is tested next, and which profiles may be tested by day.
 - `results_table.py`, `lab_loads.py`, `lab_arrivals.py` — what the pages show.
 - `verdict.py` — the one read of "who wins now"; `crown_follower.py` — Auto-apply, which follows it.
@@ -124,8 +127,9 @@ docker compose up --build   # -> http://localhost:8000
 - **Pairs stay fair:** same device, same connection, same way of opening pages, same load on the
   line, close in time, equal numbers of loads (`lab._pair_up`, `test_lab_flags.py`,
   `test_lab.py::test_loaded_and_ordinary_windows_never_mix`).
-- **Measures are judged apart**, never blended by the code. Only a rule Josh chose may combine them
-  (`test_lab.py::test_each_metric_is_judged_on_its_own_and_a_split_is_a_trade_off`).
+- **Measures are judged apart** (`test_lab.py::test_each_metric_is_judged_on_its_own_and_a_split_is_a_trade_off`).
+  Only a rule Josh chose may combine them, and nothing changes the rule in force but Josh's press
+  (`grade_rule.use`, `test_head_to_head_rank.py`).
 - **Store no derived result.** A cache is fine if it can be emptied safely. A new measure is one
   reader in `lab._FROM_RECORD` and one name in `domain/lab.py`, and re-judges all past pairs.
 - **A winner is shown with its rule and its tally.** Too few pairs, a tie and a trade-off are said as
