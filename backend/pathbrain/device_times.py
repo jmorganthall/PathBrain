@@ -59,6 +59,8 @@ def _rounds(session: Session, device: str | None, *, own: bool, forced: bool | N
     loads = select(LabSample.run_id)
     if own:
         loads = loads.where(LabSample.device.is_not_distinct_from(device))
+    else:
+        loads = loads.where(LabSample.trial.is_(False))
     kind = Run.status.in_(FINISHED)
     if forced:
         kind = or_(Run.status == RunStatus.FORCED, and_(kind, Run.id.in_(loads.where(LabSample.any_time))))
