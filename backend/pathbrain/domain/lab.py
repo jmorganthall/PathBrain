@@ -546,6 +546,28 @@ class LabDecision(BaseModel):
     detail: str
 
 
+#: Where a challenger stands against the crown on the PC's evidence (`pc_order.standing`).
+#: ``open``: still worth pairs. ``behind``: trailing on both paints, set aside early. ``close``:
+#: many pairs and no winner. ``lost`` and ``won``: the crown's own test settled it.
+PcResult = Literal["open", "behind", "close", "lost", "won"]
+
+
+class PcStanding(BaseModel):
+    result: PcResult
+    pairs: int  # back-to-back PC pairs behind it
+    detail: str
+
+
+class NextTest(BaseModel):
+    """One profile in the order the PC should test them (`pc_order.line_up`)."""
+
+    fingerprint: str
+    tier: int  # a lower tier always goes first
+    tier_name: str
+    why: str
+    result: Optional[PcResult] = None  # None means the PC has not tested it
+
+
 class LabRecordJSON(TypeDecorator):
     """Stores a ``LabRecord`` as JSON and parses it back on every read."""
 

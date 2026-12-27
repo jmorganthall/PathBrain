@@ -481,6 +481,13 @@ def matchups(session: Session, *, days: int = 7, condition: str | None = CROWN_C
     return out
 
 
+def crown_matchups(session: Session) -> Matchups:
+    """The matchups the crown is decided from: an ordinary link, the last ``verdict_days``."""
+    from .config_store import get_config
+
+    return matchups(session, days=lab_config(get_config(session)).verdict_days)
+
+
 # ── The crown ─────────────────────────────────────────────────────────────────────────
 
 METRIC_WORDS = {"first_paint": "first paint", "largest_paint": "largest paint",

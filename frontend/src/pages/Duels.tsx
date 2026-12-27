@@ -3111,6 +3111,14 @@ export default function Duels() {
                 helper="More iterations per leg means less noise per round and fewer rounds to a verdict. Roughly break-even on wall clock, and far more matches actually get decided. Try 3 to 5."
               />
               <NumField
+                label="NAS iterations when a PC is measuring"
+                value={cfg?.nas_iterations_with_pc ?? 1}
+                disabled={!cfg || busy}
+                min={1}
+                onCommit={(v) => void patch({ nas_iterations_with_pc: Math.round(v) })}
+                helper="Used when your PC decides the winner and is free to measure. The NAS's scores decide nothing then, so 1 leaves the most time for your PC. With no PC free, the number above applies."
+              />
+              <NumField
                 label="Belt leg every N legs"
                 value={cfg?.belt_every ?? 3}
                 disabled={!cfg || busy}
@@ -3356,11 +3364,24 @@ export default function Duels() {
               <Typography variant="body2">
                 <MilitaryTechIcon sx={{ fontSize: 16, verticalAlign: "text-bottom", color: "warning.main" }} />{" "}
                 <b>{card.incumbent.name || card.incumbent.label}</b> defends
-                {card.incumbent.overall != null
-                  ? ` (Overall ${fmtNum(card.incumbent.overall, 1)})`
-                  : ""}
-                {" "}as the ring&apos;s current #1.
+                {card.contenders === "pc" ? (
+                  "."
+                ) : (
+                  <>
+                    {card.incumbent.overall != null
+                      ? ` (Overall ${fmtNum(card.incumbent.overall, 1)})`
+                      : ""}
+                    {" "}as the ring&apos;s current #1.
+                  </>
+                )}
               </Typography>
+              {card.contenders === "pc" && (
+                <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+                  Your PC decides these matches. Unfinished matches go first, then profiles it hasn&apos;t tested,
+                  in an order suggested by the old scores.
+                  <HelpTip title="The old scores take turns: the old head-to-head rating, the fastest first paint, the fastest largest paint, the old Overall, then the profile whose settings differ most. Once your PC has tested a profile, only the PC's results place it. A profile that falls behind steps aside and is tried again after the others." />
+                </Typography>
+              )}
               {card.contenders === "ring" && (
                 <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
                   Challengers ordered by the match most likely to unseat the belt
@@ -3382,7 +3403,7 @@ export default function Duels() {
                     <TableRow>
                       <TableCell>#</TableCell>
                       <TableCell>Challenger</TableCell>
-                      <TableCell align="right">Overall</TableCell>
+                      <TableCell align="right">{card.contenders === "pc" ? "Old Overall" : "Overall"}</TableCell>
                       <TableCell align="right">Iterations</TableCell>
                       <TableCell>Why it's in the queue</TableCell>
                     </TableRow>
