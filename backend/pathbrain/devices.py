@@ -6,10 +6,12 @@ out to or scans the network. A PC is listed if it checked in since PathBrain sta
 switched off does not drop it from the list. Read-only."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from sqlalchemy import distinct, func, select
 from sqlalchemy.orm import Session
 
-from . import desktop, device_times, extension_package, forced_test, lock_test, pc_keys, pc_links, pc_rank, test_plans
+from . import desktop, device_times, extension_package, forced_test, lock_test, pc_keys, pc_links, pc_rank, test_plans, testing_hours
 from .domain.devices import DevicesView, RoundEstimate, TestDevice
 from .domain.lab import LAB_METRICS, LabConfig
 from .lab import METRIC_WORDS, as_utc
@@ -61,9 +63,13 @@ def view(session: Session, cfg: LabConfig, *, token_set: bool) -> DevicesView:
     for name in keyed - pcs.keys():  # connected, and not heard from since PathBrain started
         pcs[name] = TestDevice(kind="pc", name=name, state="gone", cannot_force=forced_test.OFFLINE, pages=0, measures=measures)
     links = pc_links.current(session)
+    hours, now = testing_hours.current(session), datetime.now(timezone.utc)
     for name, pc in pcs.items():
         pc.has_key = name in keyed
         pc.link = links[name] if name in links else None
+        pc.hours = hours[name] if name in hours else None
+        if pc.hours is not None and testing_hours.open_window(pc.hours, now) is None:
+            pc.opens_at = testing_hours.next_open(pc.hours, now)
         pc.rank = ranks[name] if name in ranks else None
         pc.lock_test = lock_test.latest(name)
         took = device_times.times(session, name)

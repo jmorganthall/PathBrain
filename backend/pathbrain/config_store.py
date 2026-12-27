@@ -321,6 +321,15 @@ DEFAULT_CONFIG: dict = {
     "background_load": {
         "enabled": False,
     },
+    # All-day testing (`allday`): the live settings against good profiles, a pair at a time, in the
+    # testing hours set on a PC. It switches the live firewall profile, so it ships off.
+    "allday": {
+        "enabled": False,
+        "profiles": [],
+        "every_minutes": 15,
+        "paused_until": None,
+        "paused_because": None,
+    },
     # Desktop lab (`lab`): the field recorder extension in lab mode, on a wired desktop,
     # measures real page loads while a PathBrain run holds a profile live. Off by default.
     # ``sites`` must also be on the extension's site list there.

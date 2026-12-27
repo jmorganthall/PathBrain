@@ -9,6 +9,7 @@ from . import (
     routes_ai,
     routes_baseline,
     routes_blind,
+    routes_allday,
     routes_devices,
     routes_duel,
     routes_explore,
@@ -43,6 +44,7 @@ api_router.include_router(routes_lab.router, tags=["lab"])
 api_router.include_router(routes_blind.router, tags=["blind"])
 api_router.include_router(routes_lab_selftest.router, tags=["lab"])
 api_router.include_router(routes_devices.router, tags=["devices"])
+api_router.include_router(routes_allday.router, tags=["devices"])
 api_router.include_router(routes_results.router, tags=["results"])
 api_router.include_router(routes_results_table.router, tags=["results"])
 api_router.include_router(routes_history.router, tags=["history"])

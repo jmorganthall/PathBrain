@@ -34,7 +34,7 @@ def _fresh(client):
     clean(False)
 
 
-def _round(device, page_s, *, handover=20.0, n=15, status=RunStatus.COMPLETE, nas_s=30.0, ago=60, clock_jump=0.0):
+def _round(device, page_s, *, handover=20.0, n=15, status=RunStatus.COMPLETE, nas_s=30.0, ago=60, clock_jump=0.0, any_time=False):
     """One finished run in which ``device`` loaded ``n`` pages, ``page_s`` apart."""
     nas = nas_s if status == RunStatus.COMPLETE else 0.0
     start = NOW - timedelta(minutes=ago)
@@ -46,7 +46,7 @@ def _round(device, page_s, *, handover=20.0, n=15, status=RunStatus.COMPLETE, na
         s.flush()
         for i in range(n):
             at = start + timedelta(seconds=nas + 10 + page_s * i + (clock_jump if i == n - 1 else 0))
-            s.add(LabSample(run_id=run.id, seq=i, device=device, record=LabRecord(
+            s.add(LabSample(run_id=run.id, seq=i, device=device, any_time=any_time, record=LabRecord(
                 v=1, host="a.com", recorded_at=at.isoformat(), fcp_ms=100.0, lcp_ms=200.0)))
 
 
@@ -92,6 +92,15 @@ def test_forced_tests_are_priced_by_forced_tests_once_there_are_enough():
         _round("PC", 9, status=RunStatus.FORCED)
     assert _times("PC", forced=True).page_s == pytest.approx(9)
     assert _times("PC", forced=False).page_s == pytest.approx(5)
+
+
+def test_all_day_rounds_count_with_the_kind_they_are_like():
+    for _ in range(3):
+        _round("PC", 5, status=RunStatus.PC_ONLY)
+        _round("PC", 9, status=RunStatus.PC_ONLY, any_time=True)
+    assert _times("PC", forced=False).page_s == pytest.approx(5)
+    assert _times("PC", forced=True).page_s == pytest.approx(9), "someone may have been using it"
+    assert _times("PC", forced=False).handover_s == pytest.approx(20), "the NAS did nothing in it"
 
 
 def test_stopped_rounds_and_a_clock_change_are_not_history():

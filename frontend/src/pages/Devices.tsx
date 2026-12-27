@@ -16,14 +16,16 @@ import DevicesIcon from "@mui/icons-material/Devices";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 
 import { api } from "../api/client";
-import type { DevicesView, PcLink, TestDevice, TestPlan } from "../api/types";
+import type { DevicesView, PcLink, TestDevice, TestingHours, TestPlan } from "../api/types";
 import ForceTestDialog from "../components/ForceTestDialog";
 import ConnectBrowser, { JustConnected } from "../components/ConnectBrowser";
+import AlldayCard from "../components/AlldayCard";
 import DeviceRow, { forcing, nameOf } from "../components/DeviceRow";
 import { ExtensionDownloadIcon } from "../components/ExtensionDownload";
 import LabArrivalsCard from "../components/LabArrivalsCard";
 import Loading from "../components/Loading";
 import PageHeader from "../components/PageHeader";
+import TestingHoursDialog from "../components/TestingHoursDialog";
 import { useQueuedAction } from "../hooks/useQueuedAction";
 import { aboutTime } from "../utils/format";
 
@@ -41,6 +43,7 @@ export default function Devices() {
   const [minutes, setMinutes] = useState(30);
   const [saving, setSaving] = useState(false);
   const [asking, setAsking] = useState<{ device: string | null; minutes: number | null } | null>(null);
+  const [hoursOf, setHoursOf] = useState<TestDevice | null>(null);
   const queue = useQueuedAction(setToast);
 
   const refresh = useCallback(async () => {
@@ -99,6 +102,12 @@ export default function Devices() {
     } catch (e) {
       setToast(e instanceof Error ? e.message : "Couldn't save the connection");
     }
+    await refresh();
+  };
+
+  const saveHours = async (device: TestDevice, hours: TestingHours) => {
+    await api.setPcHours(device.name, hours); // the dialog shows what went wrong
+    setHoursOf(null);
     await refresh();
   };
 
@@ -179,10 +188,11 @@ export default function Devices() {
           <Card sx={{ mb: 2 }}>
             {view.devices.map((d) => (
               <DeviceRow key={`${d.kind}:${d.name ?? ""}`} device={d} view={view} onForce={(pc) => setAsking({ device: pc.name, minutes: null })} onStop={() => void stopForced()}
-                onLink={(pc, link) => void setLink(pc.name, link)} onDisconnect={(pc) => void disconnect(pc.name ?? "")} onLockTest={(pc) => void lockTest(pc)} />
+                onLink={(pc, link) => void setLink(pc.name, link)} onHours={setHoursOf} onDisconnect={(pc) => void disconnect(pc.name ?? "")} onLockTest={(pc) => void lockTest(pc)} />
             ))}
             <ConnectBrowser sites={view.sites} devices={view.devices} />
           </Card>
+          <AlldayCard onError={setToast} />
           <LabArrivalsCard compact />
           <Card>
             <CardContent>
@@ -212,6 +222,7 @@ export default function Devices() {
       )}
       <Snackbar open={!!toast} autoHideDuration={6000} onClose={() => setToast(null)} message={toast ?? ""} />
       {queue.dialog}
+      {hoursOf && <TestingHoursDialog device={hoursOf} onClose={() => setHoursOf(null)} onSave={(h) => saveHours(hoursOf, h)} />}
       {asking && view && (
         <ForceTestDialog name={asking.device ?? "the unnamed PC"} seconds={(asking.minutes === null ? view.devices.find((d) => d.kind === "pc" && d.name === asking.device)?.forced_seconds : view.plans.find((p) => p.minutes === asking.minutes)?.seconds) ?? null}
           action={asking.minutes === null ? undefined : `Start the ${asking.minutes} minute test`}

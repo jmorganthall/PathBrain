@@ -25,7 +25,7 @@ from statistics import median, quantiles
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import coordinator, desktop, job_queue, pc_links
+from . import coordinator, desktop, job_queue, pc_links, testing_hours
 from .domain.devices import MachineReport, PcRank
 from .domain.lab import LabConfig
 from .lab import as_utc
@@ -145,6 +145,7 @@ def refresh(session: Session) -> list[PcRank]:
         _last_report.update(seen)
     desktop.set_scores({d: s for d, (s, _why) in scored.items()})
     pc_links.load(session)
+    testing_hours.load(session)
     return ranks
 
 

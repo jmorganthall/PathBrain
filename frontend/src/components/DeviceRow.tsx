@@ -20,6 +20,7 @@ import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import type { DevicesView, ForcedResult, ForcedTest, PcLink, TestDevice } from "../api/types";
 import { aboutTime, fmtAgo, parseApiDate } from "../utils/format";
 import { useNow } from "../utils/useNow";
+import { hoursText } from "./TestingHoursDialog";
 
 interface Props {
   device: TestDevice;
@@ -27,6 +28,7 @@ interface Props {
   onForce: (device: TestDevice) => void;
   onStop: () => void;
   onLink: (device: TestDevice, link: PcLink | null) => void;
+  onHours: (device: TestDevice) => void;
   onDisconnect: (device: TestDevice) => void;
   onLockTest: (device: TestDevice) => void;
 }
@@ -55,6 +57,14 @@ function TimeLeft({ seconds, starts = false }: { seconds: number; /** It begins 
 type Tone = "success" | "info" | "warning" | "off";
 const TONES: Record<Tone, string> = { success: "success.main", info: "info.main", warning: "warning.main", off: "text.disabled" };
 
+/** "today at 5:00 PM", or the day it is. */
+function opens(at: string | null): string {
+  if (!at) return "later";
+  const d = parseApiDate(at);
+  const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString() ? `today at ${time}` : `${d.toLocaleDateString(undefined, { weekday: "long" })} at ${time}`;
+}
+
 /** The one line under the name: can it test, and if not, when. */
 function statusOf(device: TestDevice, view: DevicesView): { tone: Tone; text: string } {
   if (lockTesting(device)) return { tone: "info", text: "Running its lock test" };
@@ -63,6 +73,7 @@ function statusOf(device: TestDevice, view: DevicesView): { tone: Tone; text: st
   if (device.state === "gone") return { tone: "off", text: device.last_seen ? `Offline, last seen ${fmtAgo(device.last_seen)}` : "Offline" };
   if (device.kind === "pc" && !view.pc_testing_on) return { tone: "off", text: "Online, but testing on PCs is off" };
   if (device.kind === "pc" && view.chosen !== null && view.chosen !== device.name) return { tone: "off", text: `Online, but only ${view.chosen} is used` };
+  if (device.state === "off_hours") return { tone: "off", text: `Online. Testing hours start ${opens(device.opens_at)}` };
   if (device.state === "in_use") return { tone: "warning", text: "In use. Tests after 5 idle minutes" };
   return { tone: "success", text: device.kind === "pc" && device.joins_next_test ? "Ready, tests next" : "Ready" };
 }
@@ -250,6 +261,16 @@ function Facts(props: Props) {
         </Fact>
       )}
       {pc && <Connection {...props} />}
+      {pc && (
+        <Fact label="Testing hours" note={device.hours && (
+          <Box component="ul" sx={{ m: 0, p: 0, listStyle: "none" }}>{hoursText(device.hours).map((t) => <li key={t}>{t}</li>)}</Box>
+        )}>
+          <Stack component="span" direction="row" alignItems="center" justifyContent="flex-end" spacing={1}>
+            {!device.hours && <span>Any time it&apos;s idle</span>}
+            <Button size="small" aria-label={`Change testing hours of ${nameOf(device)}`} onClick={() => props.onHours(device)}>Change</Button>
+          </Stack>
+        </Fact>
+      )}
       {device.locked_ok && <Fact label="While locked">Can measure</Fact>}
       {device.extension_version && (
         <Fact label="Extension">{device.extension_version}{outdated ? ` (${view.extension_version} is out)` : ""}</Fact>

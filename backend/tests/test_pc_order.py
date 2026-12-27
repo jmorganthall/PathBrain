@@ -13,7 +13,7 @@ from pathbrain.config_store import save_config
 from pathbrain.database import session_scope
 from pathbrain.domain.lab import HeadToHead, MetricMatch
 from pathbrain.domain.verdict import Verdict
-from pathbrain.models import Duel, RingRoundMs, Run, RunStatus, VerdictRecord
+from pathbrain.models import Duel, DuelStatus, RingRoundMs, Run, RunStatus, VerdictRecord
 from pathbrain.settings_profile import SQM_OFF_FINGERPRINT
 
 from tests.test_duel import _no_settle, _score_by_profile, _wait_finish
@@ -32,7 +32,8 @@ def _own_data(monkeypatch):
         s.query(RingRoundMs).delete()
         before = s.query(VerdictRecord.id).order_by(VerdictRecord.id.desc()).first()
         verdict.record(s, Verdict(fingerprint=CROWN, source="lab", policy="lab", detail="x"))
-        save_config(s, {"lab": {"decides_crown": True}})
+        # Other tests leave their own passes per turn behind, and the ones below count them.
+        save_config(s, {"lab": {"decides_crown": True}, "duel": {"iterations_per_round": 5}})
         s.commit()
     yield
     with session_scope() as s:
@@ -135,6 +136,10 @@ def test_when_a_match_steps_aside(head, result):
 # ── The ring ──────────────────────────────────────────────────────────────────────────
 
 
+#: The profiles the running `_ring` has applied, in order.
+_applied: list[str] = []
+
+
 def _ring(monkeypatch, pc: dict[str, dict], nas: dict[str, float]):
     """Run a duel where each finished leg also stores a PC round (``pc``: per-profile paints)
     and the NAS scores ``nas``. Returns (the duel, the profiles applied in order)."""
@@ -144,7 +149,8 @@ def _ring(monkeypatch, pc: dict[str, dict], nas: dict[str, float]):
         _profile(fp, 1500 + 100 * i, score) for i, (fp, score) in enumerate(nas.items())]}
     monkeypatch.setattr(rs, "compute_profiles", lambda session, **_: field)
     monkeypatch.setattr(rs, "_compute_heirs", lambda result, session, live=None: {"items": []})
-    applied: list[str] = []
+    applied = _applied
+    applied.clear()
     monkeypatch.setattr(challenger_mod, "_apply_profile", lambda p, s, fp: applied.append(fp))
     _no_settle()
     _score_by_profile(monkeypatch, applied, nas)
@@ -189,6 +195,26 @@ def test_with_no_pc_results_the_match_waits_and_nothing_is_decided(monkeypatch):
     with session_scope() as s:
         v = verdict.current(s, None)
         assert (v.fingerprint, v.source) == (CROWN, "lab_hold")
+
+
+def test_matches_left_open_against_an_old_defender_do_not_go_before_sqm_off(monkeypatch):
+    """Two matches the NAS left open against last week's defender would fill both seats, and wait
+    there for PC pairs, while SQM off sat out the night."""
+    old, off = "olddefender0", SQM_OFF_FINGERPRINT
+    left = ["leftopen000a", "leftopen000b"]
+    with session_scope() as s:
+        s.add(Duel(status=DuelStatus.CANCELLED, open_matches=[
+            {"challenger": fp, "incumbent": old, "why": "x", "deltas": [1.0] * 9, "raw_deltas": [1.0] * 9,
+             "sessions": [1]} for fp in left]))
+    monkeypatch.setattr(duel_mod, "_apply_unshaped", lambda provider: _applied.append(off))
+    d, applied = _ring(monkeypatch, {CROWN: MID, off: SLOW},
+                       {CROWN: 60.0, old: 80.0, **dict.fromkeys(left, 70.0), off: 40.0})
+    assert applied[0] == CROWN and off in applied[1:3], "SQM off runs in the first round"
+    assert old not in applied[:10]
+    closed = {m["challenger"]: m for m in d.matchups if m["incumbent"] == old}
+    assert set(closed) == set(left) and all(m["pairs"] == 9 for m in closed.values())
+    raced = next(m for m in d.matchups if m["challenger"] == off)
+    assert raced["incumbent"] == CROWN and raced["pc"]["pairs"] >= pc_order.BEHIND_PAIRS
 
 
 def test_with_the_pc_not_deciding_the_old_rule_ends_the_match(monkeypatch):

@@ -21,13 +21,13 @@ from datetime import datetime, timezone
 from statistics import median
 from typing import Literal
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from . import desktop
 from .domain.lab import LabConfig, LabRecord, RoundTimes
 from .iteration_cost import _as_utc as _utc, estimate_ms
-from .lab import FINISHED, _parse
+from .lab import FINISHED, JUDGED, _parse
 from .models import LabSample, Run, RunStatus
 
 #: How many of the latest rounds count, so a new extension or a new PC part shows up soon.
@@ -57,10 +57,14 @@ def _rounds(session: Session, device: str | None, *, own: bool, forced: bool | N
     loads = select(LabSample.id).where(LabSample.run_id == Run.id)
     if own:
         loads = loads.where(LabSample.device.is_not_distinct_from(device))
-    kinds = FINISHED if forced is None else (RunStatus.FORCED if forced else RunStatus.COMPLETE,)
+    kind = Run.status.in_(FINISHED)
+    if forced:
+        kind = or_(Run.status == RunStatus.FORCED, and_(kind, loads.where(LabSample.any_time).exists()))
+    elif forced is not None:
+        kind = and_(Run.status.in_(JUDGED), loads.where(LabSample.any_time.is_(False)).exists())
     runs = session.execute(
         select(Run.id, Run.started_at, Run.finished_at, Run.per_iteration_ms, Run.iterations_completed)
-        .where(Run.status.in_(kinds), Run.started_at.is_not(None), Run.finished_at.is_not(None), loads.exists())
+        .where(kind, Run.started_at.is_not(None), Run.finished_at.is_not(None), loads.exists())
         .order_by(Run.id.desc()).limit(LATEST)).all()
     records: dict[int, list[LabRecord]] = {run.id: [] for run in runs}
     for run_id, record in session.execute(
@@ -68,7 +72,7 @@ def _rounds(session: Session, device: str | None, *, own: bool, forced: bool | N
         records[run_id].append(record)
     out = []
     for run in runs:
-        # A forced run has no iterations of the NAS's own, so all of it was the PC's turn.
+        # A forced or all-day run has no iterations of the NAS's own, so all of it was the PC's turn.
         nas_s = (run.per_iteration_ms or 0.0) * (run.iterations_completed or 0) / 1000.0
         got = _measure((run.finished_at - run.started_at).total_seconds() - nas_s, records[run.id])
         if got is not None:
@@ -82,8 +86,9 @@ def _typical(rounds: list[tuple[float, float]], basis: Literal["own", "others"])
 
 
 def times(session: Session, device: str | None, *, forced: bool | None = None) -> RoundTimes:
-    """What a round on this PC takes. ``forced`` asks for tests of that kind (someone may be using
-    the PC during a forced one, which slows it); too few of them, and every kind counts."""
+    """What a round on this PC takes. ``forced`` asks for one kind only: true for rounds
+    made while someone may have been using the PC, which slows it (forced tests, and hours that
+    allow a PC in use), false for the rest. Too few of that kind, and every round counts."""
     if forced is not None:
         kind = _rounds(session, device, own=True, forced=forced)
         if len(kind) >= ENOUGH:
@@ -100,7 +105,7 @@ def left_in_turn(session: Session) -> float | None:
     turn = desktop.turn()
     if turn is None or turn.done:
         return None
-    took = times(session, turn.device, forced=turn.forced)
+    took = times(session, turn.device, forced=turn.forced or turn.any_time)
     live = desktop.live()
     expected = live.expected if live is not None else turn.pages
     if not turn.started:
@@ -119,9 +124,9 @@ def next_turn(session: Session, cfg: LabConfig) -> float | None:
     if not cfg.enabled:
         return None
     if turn is not None and not turn.forced:
-        return times(session, turn.device, forced=False).round_s(pages(cfg))
+        return times(session, turn.device, forced=turn.any_time).round_s(pages(cfg))
     up = desktop.next_up(cfg.device)
-    return times(session, up.device, forced=False).round_s(pages(cfg)) if up is not None else None
+    return times(session, up.device, forced=up.idle not in desktop.FREE).round_s(pages(cfg)) if up is not None else None
 
 
 def run_seconds_left(session: Session, run: Run, cfg: LabConfig) -> float | None:

@@ -625,10 +625,22 @@ def _pc_line_up(session, field: dict, defender_fp: str, baseline: list[dict] | N
         {n.fingerprint: n.reason for n in _open_nominations()},
         live=fingerprint(baseline) if baseline else None)
     blocked = undecidable_bouts(field, defender_fp, [c.fingerprint for c in line])
-    return [c for c in line if c.fingerprint not in blocked]
+    line = [c for c in line if c.fingerprint not in blocked]
+    from . import allday, known_good  # they import this module
+
+    covered, _takes_over = allday.night_leaves(session, found, defender_fp, baseline or [])
+    return known_good.night_order(line, covered) if covered else line
 
 
-def _adjudicate_on_pc(seat: _Seat, found: Matchups) -> tuple[str | None, str]:
+def _handed_over(session, found: Matchups, defender_fp: str, baseline: list[dict] | None) -> set[str]:
+    """The profiles all-day testing carries on with once the night has tried them enough."""
+    from . import allday
+
+    covered, takes_over = allday.night_leaves(session, found, defender_fp, baseline or [])
+    return covered if takes_over else set()
+
+
+def _adjudicate_on_pc(seat: _Seat, found: Matchups, handed_over: bool = False) -> tuple[str | None, str]:
     """The stopping rule when the PC decides the crown: the match ends when the PC's pairs end
     it, whatever the NAS scored. A win or a clear loss is a verdict; trailing early or too close
     to call frees the seat as a draw. With no PC pairs coming in (the PC is asleep or in use)
@@ -638,6 +650,8 @@ def _adjudicate_on_pc(seat: _Seat, found: Matchups) -> tuple[str | None, str]:
         return None, ""
     seat.pc = now[seat.fp]
     if seat.pc.result == "open":
+        if handed_over and seat.pc.pairs >= pc_order.BEHIND_PAIRS:
+            return "draw", f"tried on the PC and not behind, so all-day testing carries on: {seat.pc.detail}"
         return None, ""
     if seat.pc_before is not None and seat.pc_before.result == seat.pc.result \
             and seat.pc.pairs < seat.pc_before.pairs + pc_order.BEHIND_PAIRS:
@@ -4447,9 +4461,11 @@ def _run_ring(
                 # can only resume against its own reference — so re-picking the defender
                 # first closed every carried match unfinished, every night. Their defender
                 # stands in until they are seated; the drain below then finishes them
-                # before the newly picked #1 takes the ring.
+                # before the newly picked #1 takes the ring. Not when the PC decides: the
+                # rounds they carry are the NAS's, which then settle nothing, and two of
+                # them would fill the ring ahead of SQM off. They close where they stand.
                 resume_ref = (
-                    None if draining else _carried_reference(
+                    None if draining or pc_decides else _carried_reference(
                         carried, settings_by_fp, baseline, meth_version,
                     )
                 )
@@ -4755,13 +4771,14 @@ def _run_ring(
         lead = trail  # the closing leg opens the next cycle (None if the window cut it)
 
         # 3. Adjudicate every seated match and free the decided seats.
-        pc_now = None
+        pc_now, handed_over = None, set()
         if pc_decides:
             with session_scope() as session:
                 pc_now = lab.crown_matchups(session)
+                handed_over = _handed_over(session, pc_now, incumbent_fp, baseline)
         for seat in list(seated):
             if seat.verdict is None and pc_now is not None:
-                seat.verdict, seat.reason = _adjudicate_on_pc(seat, pc_now)
+                seat.verdict, seat.reason = _adjudicate_on_pc(seat, pc_now, seat.fp in handed_over)
             elif seat.verdict is None:
                 seat.verdict, seat.reason = _adjudicate(
                     seat, method=method, min_pairs=min_pairs,
