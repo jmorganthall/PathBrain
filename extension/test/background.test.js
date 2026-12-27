@@ -11,7 +11,7 @@ const vm = require("node:vm");
 
 const DIR = path.join(__dirname, "..");
 
-function sandbox({ status = 200, granted = true } = {}) {
+function sandbox({ status = 200, granted = true, missing = [] } = {}) {
   const alarms = {};
   const env = { cpu: 0.1, idle: "active", badge: "", json: {}, session: {}, pages: [], reloads: 0, opened: [] };
   const scripts = new Set();
@@ -53,7 +53,7 @@ function sandbox({ status = 200, granted = true } = {}) {
   ctx.navigator = { onLine: true };
   ctx.globalThis = ctx;
   ctx.self = { addEventListener() {}, clients: { matchAll: async () => env.pages } };
-  ctx.importScripts = (...files) => { for (const f of files) vm.runInContext(fs.readFileSync(path.join(DIR, f), "utf8"), ctx); };
+  ctx.importScripts = (...files) => { for (const f of files) if (missing.includes(f)) throw new Error("NetworkError"); else vm.runInContext(fs.readFileSync(path.join(DIR, f), "utf8"), ctx); };
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(DIR, "background.js"), "utf8"), ctx);
   const send = (msg) => listeners.message(msg, { id: "me" });
@@ -672,4 +672,19 @@ test("a page is left once it is quiet, and one that can't say gets the whole wai
     const [page, left] = s.env.pageLog.filter(([what]) => what === "go").slice(-2);
     assert.ok(left[2] - page[2] >= least && left[2] - page[2] < most, `${quiet}: ${left[2] - page[2]} ms`);
   }
+});
+
+test("without its updater, taken away by a virus scanner, the extension still starts, asks for work and says it can't update", async () => {
+  const s = sandbox({ missing: ["lib/update.js"] });
+  Object.assign(s.store, { upload: { server: "http://pb:8000", token: "t" }, lab: { enabled: true, device: "PC" }, sites: ["reddit.com"],
+    update_status: { at: new Date().toISOString(), version: "0.9.9", message: "Not updated", state: "failed" } });
+  s.env.json = { open: false, extension_update: "0.9.9" };
+  s.listeners.alarm({ name: "pathbrain-lab" });
+  await s.settle();
+  const ask = s.calls.find((c) => c.url.includes("/api/lab/window"));
+  assert.match(ask.url, /updates=none/);
+  assert.equal(s.env.reloads, 0);
+  s.send({ type: "pb-update-now" });
+  await s.settle();
+  assert.match(s.store.update_status.message, /updater file is missing/);
 });

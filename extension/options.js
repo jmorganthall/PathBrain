@@ -3,7 +3,7 @@
   "use strict";
   const R = globalThis.PathBrainRecord;
   const U = globalThis.PathBrainUpload;
-  const V = globalThis.PathBrainUpdate;
+  const V = globalThis.PathBrainUpdate || null; // a virus scanner may have taken it away
   const $ = (id) => document.getElementById(id);
   const say = (text) => { $("status").textContent = text; };
 
@@ -78,6 +78,12 @@
   let access = "none";
 
   async function renderUpdates() {
+    $("upbutton").hidden = !V;
+    if (!V) {
+      $("upsteps").textContent = "Not possible here: the updater file is missing. A virus scanner may have removed it. New versions go in by hand.";
+      $("upversion").textContent = `This is version ${chrome.runtime.getManifest().version}.`;
+      return;
+    }
     access = await V.access();
     [$("upsteps").textContent, $("upbutton").textContent] = STEPS[access];
     const { update_status: last } = await chrome.storage.local.get({ update_status: null });
