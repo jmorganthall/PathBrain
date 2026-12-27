@@ -16,13 +16,14 @@ AUTH = {"Authorization": "Bearer lock-test-token"}
 
 
 @pytest.fixture(autouse=True)
-def _clean(monkeypatch):
+def _clean(client, monkeypatch):
     monkeypatch.setattr(get_settings(), "field_ingest_token", SecretStr("lock-test-token"))
     for m in (routes_devices, routes_lab):
         monkeypatch.setattr(m, "_quiet", lambda config: True)
     desktop.reset()
     lock_test.reset()
     yield
+    client.post("/api/config/reset")
     desktop.reset()
     lock_test.reset()
 
