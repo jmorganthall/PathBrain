@@ -13,7 +13,8 @@ posted its round. No desktop, or one somebody is using, costs a run nothing.
 **More than one PC can connect**, each known by the device name set in its extension. A run's
 turn goes to exactly one of them (:func:`_pick`): two machines loading pages at once would
 share the line, and one median over both would describe neither. The best free PC gets it
-(`pc_rank`), one on Wi-Fi only when no other is free (`pc_links`), and a PC that has measured half of a back-to-back pair keeps the next turn, since
+(`pc_rank`), one on Wi-Fi only when no other is free (`pc_links`), only in the hours set for it
+(`testing_hours`), and a PC that has measured half of a back-to-back pair keeps the next turn, since
 two profiles measured on two machines can't be compared.
 
 In memory only: a restart forgets the desktops until their next check-in, seconds later. One
@@ -30,6 +31,7 @@ from . import extension_package
 from .domain.devices import PcState
 from .domain.lab import (PAIR_GAP_MINUTES, LabCheckIn, LabConfig, LabRecord, LabRound, LabStatus, LabTurn,
                          LiveRound, PcLink, SelfUpdate)
+from .domain.testing_hours import TestingHours, TestingWindow
 from .logging_config import get_logger
 
 log = get_logger("desktop")
@@ -62,6 +64,10 @@ _turn: LabTurn | None = None
 _scores: dict[str | None, float] = {}
 #: How each PC is connected (`pc_links`); one nobody has set is absent.
 _links: dict[str | None, PcLink] = {}
+#: When each PC may measure (`testing_hours`); one nobody has set is absent: any time it is idle.
+_hours: dict[str | None, TestingHours] = {}
+#: Runs measured in hours that allow a PC in use, so their loads are marked as they are stored.
+_any_time: set[int] = set()
 #: When each PC running Test while locked last said so (monotonic).
 _lock_tests: dict[str | None, float] = {}
 #: The round that still needs its other half from the same PC, or None.
@@ -80,6 +86,8 @@ def reset() -> None:
         _rounds.clear()
         _scores.clear()
         _links.clear()
+        _hours.clear()
+        _any_time.clear()
         _lock_tests.clear()
 
 
@@ -125,6 +133,36 @@ def set_links(links: Mapping[str | None, PcLink]) -> None:
     with _lock:
         _links.clear()
         _links.update(links)
+
+
+def set_hours(hours: Mapping[str | None, TestingHours]) -> None:
+    """When the PCs may measure, whenever that changes."""
+    with _lock:
+        _hours.clear()
+        _hours.update(hours)
+
+
+def was_any_time(run_id: int) -> bool:
+    """Was this run measured in hours that let a PC test while someone uses it?"""
+    return run_id in _any_time
+
+
+def _window(c: LabCheckIn, now: datetime, for_minutes: int = 0) -> TestingWindow | None:
+    """The PC's window open now. None: it has no hours set, or none of them are on."""
+    from .testing_hours import open_window
+
+    return open_window(_hours[c.device], now, for_minutes=for_minutes) if c.device in _hours else None
+
+
+def _may_measure(c: LabCheckIn, now: datetime, for_minutes: int = 0) -> bool:
+    """Is this PC free for a test PathBrain starts? Its owner's Run now always counts; otherwise
+    it must be idle, in its hours if it has any, unless those hours allow a PC in use."""
+    if c.idle == "run_now":
+        return True
+    if c.device not in _hours:
+        return c.idle in FREE
+    window = _window(c, now, for_minutes)
+    return window is not None and (c.idle in FREE or (not window.needs_idle and c.can_force))
 
 
 def _link(device: str | None) -> PcLink | None:
@@ -214,6 +252,14 @@ def abandon_turn() -> None:
             _turn.abandoned = True
 
 
+def stop_any_time() -> None:
+    """Someone at the PC closed the test tab during hours that allow testing beside them: give up
+    on that turn."""
+    with _lock:
+        if _turn is not None and _turn.any_time:
+            _turn.abandoned = True
+
+
 def _present(seen: LabCheckIn, now: datetime) -> bool:
     return (now - seen.at).total_seconds() <= PRESENT_S
 
@@ -225,7 +271,8 @@ def _pick(chosen: str | None, now: datetime) -> LabCheckIn | None:
     or, with none chosen: the one that owes the second half of a pair, else the best score,
     with a PC on Wi-Fi only when nothing else is free.
     Among PCs about as good, or with no scores at all, the one that measured last goes on."""
-    free = [c for c in _checkins.values() if _present(c, now) and c.idle in FREE and not _in_lock_test(c.device)]
+    free = [c for c in _checkins.values()
+            if _present(c, now) and _may_measure(c, now) and not _in_lock_test(c.device)]
     asked = [c for c in free if c.idle == "run_now"]
     able = asked or [c for c in free if chosen is None or c.device == chosen]
 
@@ -248,6 +295,19 @@ def next_up(chosen: str | None = None, now: datetime | None = None) -> LabCheckI
         return _pick(chosen, now or datetime.now(timezone.utc))
 
 
+def next_in_hours(chosen: str | None, for_minutes: int, now: datetime | None = None) -> str | None:
+    """The PC all-day testing would use now: the best free one whose hours, if it has any,
+    stay on for ``for_minutes`` more. None: there is none."""
+    now = now or datetime.now(timezone.utc)
+    with _lock:
+        able = [c.device for c in _checkins.values()
+                if c.device is not None and chosen in (None, c.device)
+                and c.idle != "run_now" and _present(c, now) and _may_measure(c, now, for_minutes)
+                and not _in_lock_test(c.device)]
+        able = [d for d in able if _link(d) != "wifi"] or able
+        return max(able, key=lambda d: (_scores[d] if d in _scores else 0.0, d), default=None)
+
+
 def ready(now: datetime | None = None, chosen: str | None = None) -> bool:
     """Has a desktop nobody is using checked in recently?"""
     return next_up(chosen, now) is not None
@@ -267,7 +327,11 @@ def give_turn(run_id: int, cfg: LabConfig, *, forced: LabCheckIn | None = None,
         picked = forced or _pick(cfg.device, datetime.now(timezone.utc))
         if picked is None:
             return "not_ready"
-        _turn = LabTurn(run_id=run_id, device=picked.device, forced=forced is not None,
+        window = _window(picked, datetime.now(timezone.utc)) if forced is None and picked.idle != "run_now" else None
+        any_time = window is not None and not window.needs_idle
+        if any_time:
+            _any_time.add(run_id)
+        _turn = LabTurn(run_id=run_id, device=picked.device, forced=forced is not None, any_time=any_time,
                         loads_per_site=cfg.loads_per_site)
         _live = LiveRound(run_id=run_id, device=picked.device, expected=len(cfg.sites) * cfg.loads_per_site)
     began = time.monotonic()
@@ -308,7 +372,9 @@ def _pc_state(seen: LabCheckIn, now: datetime) -> PcState:
         return "measuring"
     if not _present(seen, now):
         return "gone"
-    return "ready" if seen.idle in FREE else "in_use"
+    if _may_measure(seen, now):
+        return "ready"
+    return "off_hours" if seen.device in _hours and _window(seen, now) is None else "in_use"
 
 
 def _skewed(seen: LabCheckIn) -> bool:

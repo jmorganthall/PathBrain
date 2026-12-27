@@ -134,13 +134,15 @@ def _nas(session: Session, since: datetime) -> tuple[list[Load], int]:
 
 
 def _desktop(session: Session, days: int, smoothness: str | None) -> list[Load]:
-    """`lab_loads`' counted loads, one entry per measure."""
+    """`lab_loads`' counted loads, one entry per measure. Loads made while someone may have been
+    using the PC are shown too, and compared only with SQM off's made the same way."""
     metric_of = {"first_paint": "first_paint", "largest_paint": "largest_paint", "smoothness": smoothness}
     return [
         Load(row.fingerprint, row.site, x.run_id, x.at.date(), {m: x.value}, forced=x.forced,
-             machine=f"{x.device or ''}|{x.link or ''}")
+             machine=f"{x.device or ''}|{x.link or ''}{'|in use' if x.any_time else ''}")
         for m, metric in metric_of.items() if metric
-        for row in lab_loads.every_load(session, metric, days=days).rows
+        for condition in (lab.CROWN_CONDITION, lab.IN_USE)
+        for row in lab_loads.every_load(session, metric, days=days, condition=condition).rows
         for x in row.loads
     ]
 

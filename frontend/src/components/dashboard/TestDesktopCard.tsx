@@ -25,6 +25,7 @@ const SAYS: Record<LabStatus["state"], string> = {
   never_seen: "No PC has connected since PathBrain started.",
   gone: "The PC stopped checking in. Its test browser may be closed, or the PC asleep.",
   in_use: "Connected. Someone is using the PC, so it waits until it has been idle for 5 minutes.",
+  off_hours: "Connected, but outside its testing hours.",
   ready: "Connected and ready. It measures in the next test.",
   measuring: "Loading pages now.",
 };
