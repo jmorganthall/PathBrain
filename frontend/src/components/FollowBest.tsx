@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState } from "react";
 import FastestGapLine from "./FastestGapLine";
 import { useFastestGaps } from "../hooks/useFastestGaps";
+import { usePcDecides } from "../hooks/usePcDecides";
 import { Link as RouterLink } from "react-router-dom";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -149,6 +150,8 @@ export default function FollowBest() {
           setSnack({ msg: result.apply_skipped, sev: "info" });
         else if (result.on_crown)
           setSnack({ msg: "Firewall is already on the crowned profile.", sev: "success" });
+        else if (result.governing_source === "lab_hold")
+          setSnack({ msg: "No profile has won a match on your PC yet, so your settings stay.", sev: "info" });
         else if (!result.crown_fingerprint)
           setSnack({ msg: "No confident crown yet — nothing to follow.", sev: "info" });
         else setSnack({ msg: "Checked.", sev: "info" });
@@ -162,9 +165,13 @@ export default function FollowBest() {
 
   const stats = info?.stats;
   const last = info?.status.last_result;
+  // With the PC deciding, the ring's rules and the old scores' changes say nothing about the winner.
+  const pcDecides = usePcDecides();
+  // No profile has won there yet: nothing is followed.
+  const noWinner = last?.governing_source === "lab_hold";
   // The profile the follower actually writes: the Verdict's crown. Falls back to the
   // pooled crown for a check that predates the governing fields.
-  const followedFp = last?.governing_fingerprint ?? last?.crown_fingerprint ?? null;
+  const followedFp = noWinner ? null : last?.governing_fingerprint ?? last?.crown_fingerprint ?? null;
   const followedName =
     last?.governing_name || last?.governing_label || last?.crown_name || followedFp;
   const followedLabel = last?.governing_label ?? last?.crown_label ?? null;
@@ -295,14 +302,14 @@ export default function FollowBest() {
             />
           </Stack>
           <Typography variant="caption" color="text.secondary">
-            When on, the firewall is switched to whichever profile the overnight ring crowns.
+            When on, the firewall is switched to the profile that wins its matches.
             Re-checked after every run, with a full check every{" "}
             {Math.round(((info?.config.interval_minutes ?? 360) / 60) * 10) / 10} h.
           </Typography>
 
-          {/* Who decides the crown: the ring, always. The judgement says by which rules. */}
-          {judged && <MethodologyJudges j={judged} busy={busy} onAllowUnshaped={setUnshaped} onMeasure={setMeasure} />}
-          {judged && judged.source !== "methodology" && (
+          {/* Who decides the crown while the ring does. The judgement says by which rules. */}
+          {judged && !(pcDecides && judged.source !== "methodology") && <MethodologyJudges j={judged} busy={busy} onAllowUnshaped={setUnshaped} onMeasure={setMeasure} />}
+          {judged && !pcDecides && judged.source !== "methodology" && (
           <Box>
             {/* This methodology states no budget of its own, so the setting is the budget. */}
             <Tooltip title="The crown may not be a profile clearly slower than one it raced in the ring, on LCP or FCP, by more than this; the next profile in the ring's standings that fits holds it instead, and the card says so. Gaps inside the measurement noise never count.">
@@ -367,7 +374,7 @@ export default function FollowBest() {
               churn stats count. */}
           <Box>
             <Typography variant="caption" color="text.secondary">
-              {followedSource === "ring"
+              {noWinner ? "No winner yet" : followedSource.startsWith("lab") ? "Following · the winner on your PC" : followedSource === "ring"
                 ? "Following · the ring's champion"
                 : followedSource === "pooled"
                   ? "Following · pooled crown (the ring has decided nothing yet)"
@@ -425,7 +432,7 @@ export default function FollowBest() {
               </>
             ) : (
               <Typography variant="body2" color="text.secondary">
-                {stats?.current_crown_name ||
+                {noWinner ? "Your settings stay as they are until a profile wins a match on your PC." : stats?.current_crown_name ||
                   stats?.current_crown_label ||
                   stats?.current_crown_fingerprint ||
                   "No confident crown yet"}
@@ -433,13 +440,13 @@ export default function FollowBest() {
             )}
             <Typography variant="caption" color="text.disabled">
               Last check: {info?.status.last_check_at ? fmtTimeShort(info.status.last_check_at) : "—"}
-              {last?.apply_skipped ? ` · ${last.apply_skipped}` : ""}
+              {last?.apply_skipped && !noWinner ? ` · ${last.apply_skipped}` : ""}
               {last?.error ? ` · ${last.error}` : ""}
             </Typography>
           </Box>
 
           {/* Churn stats: how often does the best profile change? */}
-          <Box>
+          {!pcDecides && <Box>
             <Typography variant="caption" color="text.secondary">
               Crown stability
             </Typography>
@@ -461,10 +468,10 @@ export default function FollowBest() {
                 No crown observations yet — stats appear after the first check.
               </Typography>
             )}
-          </Box>
+          </Box>}
 
           {/* Recent crown changes */}
-          {changes.length > 0 && (
+          {!pcDecides && changes.length > 0 && (
             <Box>
               <Typography variant="caption" color="text.secondary">
                 Recent changes

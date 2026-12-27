@@ -1943,6 +1943,12 @@ def select_incumbent(
             return crown_fp, "the crown defends (only a head-to-head win moves it)"
         if crown_fp is not None:
             log.info("Duel: the crown (%s) cannot be set from the live environment — the belt defends", crown_fp)
+        elif _lab_decides(session) and baseline:
+            # No winner on the PC yet: no older pick is the one to beat.
+            from .settings_profile import fingerprint
+
+            if (in_use := fingerprint(baseline)) in profiles:
+                return in_use, "no profile has won on the PC yet, so the settings in use defend"
     if fused is None:
         fused = _fused_target(session, cfg)
     if fused:

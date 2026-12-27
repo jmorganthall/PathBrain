@@ -16,7 +16,8 @@ EVIDENCE_KEYS = ("pooled", "fused", "math", "lcp_first", "fcp_first")
 class Verdict:
     """Which profile is the crown, who named it, and why.
 
-    * ``fingerprint`` — the crown; ``None`` when nothing can be named yet.
+    * ``fingerprint`` — the crown; ``None`` when nothing can be named yet. When the PC decides, that
+      is until a profile has won a match there: no older pick stands in.
     * ``source`` — what named it: ``ring``, or ``pooled`` on a fresh install before the ring
       has decided anything; ``lab``, ``lab_tie`` or ``lab_hold`` when the desktop lab decides
       (`verdict._lab`). Older Verdict rows name the crowning policies that decided them
@@ -29,8 +30,6 @@ class Verdict:
       ``replaced``).
     * ``evidence`` — the other judges' crowns, when read (`EVIDENCE_KEYS`,
       `verdict.with_evidence`); empty otherwise.
-    * ``proven`` — ``False`` when the PC decides and this profile has won no match: it only sits
-      there. Auto-apply then leaves the settings in use alone.
     """
 
     fingerprint: str | None
@@ -40,7 +39,6 @@ class Verdict:
     duel_champion: Mapping[str, Any] | None = None
     speed_budget: Mapping[str, Any] = field(default_factory=dict)
     evidence: Mapping[str, Any] = field(default_factory=dict)
-    proven: bool = True
 
     @classmethod
     def from_resolution(cls, resolved: Mapping[str, Any]) -> "Verdict":
@@ -58,10 +56,8 @@ class Verdict:
 
     def fallen_back(self, fingerprint: str | None, source: str, detail: str) -> "Verdict":
         """This verdict, overruled to another profile with the reason (Auto-apply's
-        "the crown has no stored settings" case). Keeps the policy and the evidence. When the PC
-        decides, the stand-in has proven nothing there."""
-        return replace(self, fingerprint=fingerprint, source=source, detail=detail,
-                       proven=self.proven and self.policy != "lab")
+        "the crown has no stored settings" case). Keeps the policy and the evidence."""
+        return replace(self, fingerprint=fingerprint, source=source, detail=detail)
 
     def as_dict(self) -> dict[str, Any]:
         """The JSON shape the API has always served for a resolution."""
@@ -74,6 +70,15 @@ class Verdict:
             "speed_budget": dict(self.speed_budget) or None,
             **{k: v for k, v in self.evidence.items()},
         }
+
+
+@dataclass(frozen=True)
+class LooksBest:
+    """A profile that looks fast on the PC but has won nothing (`matchmaking.looks_best`)."""
+
+    fingerprint: str
+    name: str
+    pairs: int
 
 
 @dataclass(frozen=True)

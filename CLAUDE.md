@@ -22,7 +22,8 @@ connection. Performance on an overloaded line is not the goal.
    Two kinds of rule exist: the standard one (`lab._judge`), and one Josh picks from any measure, or
    several multiplied (`grade_rule.py`), which only decides after Josh is shown its winner and presses.
 5. **No unproven winner.** Until the pairs settle it, the answer is "not settled yet" plus the tally
-   so far. The settings in use stay, and that is not a win.
+   so far, and no profile is named, not even the last one that was. The settings in use stay, and that
+   is not a win.
 
 **Smoothness** is read in ms from the page fill the extension records: the wait after first paint and
 the longest freeze (`interpret/visual_fill.py`). Both are shown and can be ranked by. In the standard
@@ -153,7 +154,7 @@ docker compose up --build   # -> http://localhost:8000
   out its own winner (`test_archguard_chain.py`). A ranking by another rule is fine, if it names the
   rule and moves nothing.
 - **Only Auto-apply leaves a new profile on the firewall by itself** (`crown_follower.py`, off by
-  default), and only one that has won a match on the PC (`Verdict.proven`). Every other test puts the settings back.
+  default), and only one that has won a match on the PC. Every other test puts the settings back.
 - **Unmeasurable is absent, never 0**
   (`test_methodology.py::test_unmeasurable_crown_metric_is_quarantined`).
 

@@ -77,24 +77,24 @@ const RESULT: Record<Match["result"], string> = { won: "Won", lost: "Lost", spli
 const RESULT_COLOR: Record<Match["result"], string> = { won: "success.main", lost: "error.main", split: "warning.main", open: "text.secondary", early: "text.secondary" };
 
 /** The headline and the sentence under it. */
-function answer(v: VerdictNow, name: string, matches: Match[], nameFor: (fp: string) => string): { title: string; why: string } {
+function answer(v: VerdictNow, name: string, matches: Match[], met: LabHeadToHead[], nameFor: (fp: string) => string): { title: string; why: string } {
   const by = (r: Match["result"]) => matches.filter((m) => m.result === r).map((m) => nameFor(m.other));
   const won = by("won");
   const beat = won.length > 3 ? `${won.length} profiles` : list(won);
   const open = [...by("open"), ...by("split")];
-  if (!v.fingerprint) return { title: "No best profile yet", why: "Your PC hasn't settled a match between two profiles." };
+  if (!v.fingerprint) {
+    const early = v.looks_best.map((p) => nameFor(p.fingerprint));
+    const why = met.some((h) => h.winner) ? "Some profiles have won a match, but they haven't settled it between them." : "No profile has won a match on your PC.";
+    return { title: "No winner yet", why: early.length ? `${why} From early tests, ${list(early)} ${early.length === 1 ? "looks" : "look"} best so far.` : why };
+  }
   if (v.source === "lab") return { title: `${name} is your best profile`, why: `It beat ${beat || "every profile it met"} back to back on your PC.` };
   if (v.source === "lab_tie") {
     return {
-      title: `${name} is on top, but not proven`,
-      why: `${won.length ? `It beat ${beat}, but ` : ""}${open.length ? `${won.length ? "has" : "It has"} no winner yet against ${open.length > 3 ? `${open.length} profiles` : list(open)}.` : `${won.length ? "other" : "Other"} matches point in a circle: each profile lost to another.`}`,
+      title: `${name} is your best profile so far`,
+      why: `It beat ${beat || "a profile"}, but ${open.length ? `has no winner yet against ${open.length > 3 ? `${open.length} profiles` : list(open)}.` : "other matches point in a circle: each profile lost to another."}`,
     };
   }
-  const longest = Math.max(0, ...matches.map((m) => m.pairs));
-  return {
-    title: "No winner yet",
-    why: `${name} keeps the top spot until another profile beats it. ${!longest ? "It hasn't been tested back to back yet." : longest < matches[0].enough ? `A match takes at least ${matches[0].enough} back-to-back pairs to decide, and its longest has ${longest} so far.` : "None of its matches is decided yet."}`,
-  };
+  return { title: `${name} is your best profile`, why: v.detail };
 }
 
 function Matches({ rows, best, days, nameFor, isOff }: { rows: Match[]; best: string; days: number; nameFor: (fp: string) => string; isOff: (fp: string) => boolean }) {
@@ -155,13 +155,15 @@ export default function BestProfile({ verdict, met, nameOf, isOff, running }: Pr
   const loading = verdict === undefined || (lab && met === undefined);
   const nameFor = (fp: string) => (isOff(fp) ? "SQM off" : met?.names[fp] ?? nameOf(fp) ?? fp.slice(0, 8));
   const best = verdict?.fingerprint ?? null;
-  const rows = best && lab && met
-    ? met.matchups.filter((h) => h.a === best || h.b === best).map((h) => toMatch(h, best))
+  // With no winner yet, the matches shown are the leading favorite's.
+  const told = best ?? verdict?.looks_best[0]?.fingerprint ?? null;
+  const rows = told && lab && met
+    ? met.matchups.filter((h) => h.a === told || h.b === told).map((h) => toMatch(h, told))
         .sort((x, y) => Number(isOff(y.other)) - Number(isOff(x.other)) || y.pairs - x.pairs)
     : [];
-  const name = best ? nameFor(best) : "";
+  const name = told ? nameFor(told) : "";
   const said = !verdict ? null
-    : lab ? answer(verdict, name, rows, nameFor)
+    : lab ? answer(verdict, name, rows, met?.matchups ?? [], nameFor)
     : { title: best ? `${name} is your best profile` : "No best profile yet", why: "Decided by the NAS's own head-to-heads." };
   const known = !!running && (isOff(running) || !!met?.names[running] || nameOf(running) !== null);
   const lostToOff = rows.some((m) => isOff(m.other) && m.result === "lost");
@@ -183,7 +185,7 @@ export default function BestProfile({ verdict, met, nameOf, isOff, running }: Pr
               </Typography>
             )}
             {lostToOff && <Typography sx={{ mt: 0.5, color: "warning.main" }}>SQM off beat it.</Typography>}
-            {best && running && (
+            {running && (
               <Typography color="text.secondary" sx={{ mt: 0.5 }}>
                 {running === best ? "Your firewall is running it." : `Your firewall is running ${known ? nameFor(running) : "settings that aren't in the table below"}.`}
               </Typography>

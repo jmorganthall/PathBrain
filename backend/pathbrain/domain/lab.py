@@ -602,14 +602,13 @@ class Matchups(BaseModel):
 
 
 class LabDecision(BaseModel):
-    """What the matchups say about the crown (`lab.decide`). ``won``: ``fingerprint`` beat
-    who it met. ``tie``: it keeps or takes the crown, but ``tied_with`` met it often enough
-    to judge and neither side won. ``hold``: too little evidence, nothing moves."""
+    """What the matchups say about who won (`lab.decide`). ``won``: ``fingerprint`` beat who it met.
+    ``tie``: it won a match too, but ``tied_with`` met it often enough to judge and neither side won,
+    or they beat each other in a circle. ``hold``: nobody is the winner yet."""
 
     outcome: Literal["won", "tie", "hold"]
-    fingerprint: Optional[str] = None  # None means nobody has a crown to hold
+    fingerprint: Optional[str] = None  # None: no winner yet
     tied_with: list[str] = Field(default_factory=list)
-    beat: list[str] = Field(default_factory=list)  # empty: ``fingerprint`` has won no match, so it is no winner
     detail: str
 
 
