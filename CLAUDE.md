@@ -77,10 +77,10 @@ The head-to-head engine (`backend/pathbrain/`):
   With the PC not deciding, or `night.light_first` off, the old night race (`duel.py`, through
   `runner.py` or `pc_leg.py`) runs instead and hands out its own turns; nothing else may
   (`test_test_queue.py`).
-- `night.py` — head-to-heads among the best on the PC. Untried profiles get a light test there only while
-  the PC has compared too few to pick from; later a person asks for a first look.
-- `matchmaking.py` — which two meet next, by night and by day, from what the PC measured. No profile
-  is the one to beat, but one that wins there meets the current winner (`test_night.py`).
+- `night.py` — head-to-heads on the PC, and light tests for profiles it never tried.
+- `matchmaking.py` — what is tested next, by night and by day, from what the PC measured: the top, its
+  challengers and untested profiles share the time (`testing_time` config), and the same two rest 8
+  hours before they meet again (`test_night.py`).
 - `head_to_head_rank.py` — rank profiles by any measure, for looking; `grade_rule.py` — the rule in force.
 - `pc_order.py`, `known_good.py` — the old race's line-up, and which settings may be switched by day.
 - `results_table.py`, `lab_loads.py`, `lab_arrivals.py` — what the pages show.

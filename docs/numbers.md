@@ -28,7 +28,7 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 | PC pairs that make a profile known good | 6 | `known_good.TRIED_PAIRS` | Only when the old race has the night: it hands these over to the day |
 | Old favorites that count as known good at the start | 10 | `known_good.OLD_BEST` | As above. The best of the old night race |
 | Profiles in a first look unless you type another number | 20 | `domain.first_look.FirstLookAsk().top` | |
-| Days a first look shows and orders by | 30 | `matchmaking.DAYS` | Also how long a pair on a PC in use counts as a turn taken |
+| Days a first look shows and orders by | 30 | `first_look.DAYS` | |
 | Failed tries before a first look skips a profile | 3 | `first_look.TRIES` | Also the most light tests one profile gets in a night |
 | Same-profile pairs that open a NAS trial | 20 | `nas_trial.SAME_PAIRS` | How much the NAS and the PC each vary on their own |
 | Pairs per settled matchup in a NAS trial | 20 | `nas_trial.MATCH_PAIRS` | Then the next matchup starts |
@@ -36,8 +36,10 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 | Failed tries before a NAS trial leaves a matchup for the night | 3 | `nas_trial.TRIES` | |
 | Time between page starts in the staggered loading test, in ms | 2000 | `stagger_trial.STAGGER_MS` | Josh: "maybe 2 seconds each" |
 | Rounds in the staggered loading test | 12 | `stagger_trial.ROUNDS` | Every profile is measured both ways once a round |
-| Fastest profiles that play each other at a time, day and night | 4 | `matchmaking.FIELD` | More means more matchups before any is settled |
-| Percent one pair can be off | 3 | `matchmaking.UNSURE_PCT` | A guess. A profile with few pairs is placed this much better, so one unlucky test doesn't bury it |
+| Untried profiles in one turn of light tests | 10 | `night.CHAIN` | Then the shares are looked at again |
+| Seconds one matchup follows another by day before your settings go back for a moment | 3600 | `allday.SESSION_S` | So monitoring and Auto-apply get their turn |
+| Seconds after which the shares of testing time are counted afresh | 86400 | `matchmaking.COUNT_S` | |
+| Percent one pair can be off | 4.5 | `matchmaking.UNSURE_PCT` | Measured on 51 pairs: 4.6 on first paint, 4.3 on largest paint. A profile with few pairs is placed this much better, so one unlucky test doesn't bury it |
 | Firewall errors in a row that end a night | 3 | `night.ERRORS` | |
 | Nights between SQM off races | 3 | `config_store.DEFAULT_CONFIG.duel.sqm_off_every_nights` | |
 
@@ -87,3 +89,11 @@ It never picks the winner.
 | --- | --- | --- | --- |
 | Page loads per site in a back-to-back, day and night | 2 | `config_store.DEFAULT_CONFIG.lab.loads_per_site` | "Do it", 2026-12-27, to two instead of three: about 15 matchups an hour instead of 11, each nearly as reliable. Before that at least 3, 2026-12-26 |
 | Page loads per site in a first look | 1 | `domain.first_look.FirstLookAsk().loads` | "1-2 iterations per profile", 2026-12-26 |
+| Hours before the same two profiles meet again | 8 | `domain.matchmaking.TestingTime().rest_hours` | "don't rerun the same back to back more than once in 8 hours", 2026-12-27 |
+| Profiles in the top group | 12 | `domain.matchmaking.TestingTime().top` | Our proposal; "Perfect! Carry on", 2026-12-27. So are the next six |
+| Challengers after them | 20 | `domain.matchmaking.TestingTime().challengers` | |
+| Percent of the day for the top | 40 | `domain.matchmaking.TestingTime().day.top` | |
+| Percent of the day for challengers | 60 | `domain.matchmaking.TestingTime().day.challengers` | |
+| Percent of the night for the top | 30 | `domain.matchmaking.TestingTime().night.top` | |
+| Percent of the night for challengers | 30 | `domain.matchmaking.TestingTime().night.challengers` | |
+| Percent of the night for untested profiles | 40 | `domain.matchmaking.TestingTime().night.untested` | |

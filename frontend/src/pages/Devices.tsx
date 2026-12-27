@@ -25,6 +25,7 @@ import StaggerTrial from "../components/StaggerTrial";
 import DeviceRow, { forcing } from "../components/DeviceRow";
 import { ExtensionDownloadIcon } from "../components/ExtensionDownload";
 import NightCard from "../components/NightCard";
+import TestingTimeCard from "../components/TestingTimeCard";
 import LabArrivalsCard from "../components/LabArrivalsCard";
 import Loading from "../components/Loading";
 import PageHeader from "../components/PageHeader";
@@ -198,6 +199,7 @@ export default function Devices() {
           <FirstLook onError={setToast} />
           <StaggerTrial />
           <AlldayCard onError={setToast} />
+          <TestingTimeCard onError={setToast} />
           <LabArrivalsCard compact />
           <Card>
             <CardContent>

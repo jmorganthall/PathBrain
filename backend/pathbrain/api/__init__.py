@@ -26,6 +26,7 @@ from . import (
     routes_metrics,
     routes_monitoring,
     routes_night,
+    routes_testing_time,
     routes_overall,
     routes_plugins,
     routes_portable,
@@ -51,6 +52,7 @@ api_router.include_router(routes_first_look.router, tags=["devices"])
 api_router.include_router(routes_nas_trial.router, tags=["devices"])
 api_router.include_router(routes_stagger_trial.router, tags=["devices"])
 api_router.include_router(routes_night.router, tags=["devices"])
+api_router.include_router(routes_testing_time.router, tags=["devices"])
 api_router.include_router(routes_results.router, tags=["results"])
 api_router.include_router(routes_results_table.router, tags=["results"])
 api_router.include_router(routes_history.router, tags=["history"])
