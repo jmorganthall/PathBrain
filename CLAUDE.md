@@ -14,7 +14,9 @@ connection. Performance on an overloaded line is not the goal.
 2. **Every load is kept as sent**, in `lab_samples` (`lab.store_batch`). Whether it counts is decided
    when it is read, with a reason in words (`lab.why_not_counted`). Being slow is never a reason.
 3. **The pair is the fact.** Two profiles measured one right after the other on the same device,
-   connected the same way, are a pair. Each site is compared only with itself.
+   connected the same way, are a pair. It is written to `lab_pairs` when it is run (`lab_pairs.record`):
+   which two tests, on which device, in what order and why. It never says who won. Judging reads that
+   table and never works out for itself which tests belong together. Each site is compared only with itself.
 4. **A win is a calculation.** It is worked out from raw loads on every read, under the rule in
    force. It is never a permanent fact about a profile.
    Two kinds of rule exist: the standard one (`lab._judge`), and one Josh picks from any measure, or
@@ -45,13 +47,10 @@ importance. Don't extend it.
 Not merged when this was written (2026-12-27). Check the code before relying on any of it, and when
 one lands, move it into the rules above in the same PR.
 
-- **A stored pair.** Today `lab._pair_up` works pairs out again on every read, from which tests ran
-  near each other. A pairs table written when the pair is run is being built; judging then reads that.
 - **The NAS as one more device.** Edge with the same extension already runs in its own container
   (`edge_container.py`, `docs/edge-container.md`), on trial: only Force test now and trial nights (`nas_trial.py`) use it, and its loads
   count toward nothing (`LabSample.trial`). If it proves itself, the headless browser goes.
-- After those: stamp each load with browser version, extension version and site list; one look-back
-  instead of several; the night on the test queue too, so `duel.py` can go.
+- After those: the night on the test queue too, so `duel.py` can go.
 
 ## Layout
 
@@ -62,7 +61,9 @@ one lands, move it into the rules above in the same PR.
 
 The head-to-head engine (`backend/pathbrain/`):
 
-- `lab.py`, `domain/lab.py` — store loads, say which count, pair them, judge, decide.
+- `lab.py`, `domain/lab.py` — store loads, say which count, judge, decide.
+- `lab_pairs.py` — the stored pairs: written by the race, all-day testing and the first look, read by
+  every judge, and filled in from older tests at the start.
 - `desktop.py` — which PC is there and whose turn it is (while a session runs, the next PC asks for
   work every second, else every 5); `devices.py`, `testing_hours.py`,
   `pc_rank.py`, `pc_links.py`, `pc_keys.py` — the PCs, their hours, speed, connection and keys.
@@ -122,13 +123,17 @@ docker compose up --build   # -> http://localhost:8000
 ### Page loads, pairs and wins
 
 - **Never change or delete a stored load.** Bad data is left out when it is read, with a reason.
-  `lab_samples` has no database guard yet (`field_records` has), so this one rests on you.
+  The database refuses it for `lab_samples` and `lab_pairs` (`database._protect_lab`), and
+  `lab.store_batch` skips a load it already has (`test_lab_pairs.py`).
+- **A load says what measured it:** extension version, browser and the site list in force. A pair whose
+  two halves are known to differ in one of them is left out. Loads from before the stamps count.
+- **One look-back,** part of the rule in force (`grade_rule.look_back`). Without one, every pair counts.
 - **One rule says whether a load counts:** `lab.why_not_counted`. Every usable load counts for its
   profile; only head-to-heads may leave one out, because it has no partner
   (`test_lab_loads.py::test_a_forced_tests_loads_count_for_the_profile_but_never_in_a_head_to_head`,
   `test_first_look.py::test_it_can_never_reach_the_crown`).
 - **Pairs stay fair:** same device, same connection, same way of opening pages, same load on the
-  line, close in time, equal numbers of loads (`lab._pair_up`, `test_lab_flags.py`,
+  line, close in time, equal numbers of loads (`lab_pairs.py`, `test_lab_flags.py`,
   `test_lab.py::test_loaded_and_ordinary_windows_never_mix`).
 - **Measures are judged apart** (`test_lab.py::test_each_metric_is_judged_on_its_own_and_a_split_is_a_trade_off`).
   Only a rule Josh chose may combine them, and nothing changes the rule in force but Josh's press

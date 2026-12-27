@@ -30,7 +30,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import known_good, lab, profile_names, test_queue
+from . import known_good, lab, lab_pairs, profile_names, test_queue
 from .config_store import get_config, save_config
 from .database import session_scope
 from .domain.allday import (AlldayConfig, AlldayDetail, AlldayProfile, AlldayResult, AlldaySet, AlldayView)
@@ -213,6 +213,7 @@ def tests(home: Home, device: str | None) -> Tests:
     settings = {here: home.baseline, rival: _settings_of(rival) or []}
     # An earlier set that ended after its first pair is evened out by one that starts on the rival.
     for first, second in ((here, rival), (rival, here)) if home_first else ((rival, here),):
+        tested: list[int] = []
         for fp, partner in ((first, second), (second, None)):
             got = yield Want(fingerprint=fp, settings=settings[fp], partner=partner, completes=partner is None,
                              label=f"All-day · {names[fp]}", notes=f"All-day testing, on {device}",
@@ -221,6 +222,9 @@ def tests(home: Home, device: str | None) -> Tests:
                 give_up_today(got.why)
             if got.run_id is None:
                 return
+            tested.append(got.run_id)
+        with session_scope() as session:
+            lab_pairs.record(session, tested[0], tested[1], "all_day")
     log.info("All-day testing on %s: %s against %s, both measured", device, names[here], names[rival])
 
 

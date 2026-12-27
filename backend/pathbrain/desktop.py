@@ -59,7 +59,7 @@ FREE = ("idle", "locked", "run_now")
 CLOCK_SKEW_WARN_S = 5.0
 #: A PC this close to the best score counts as good as the best, so two alike PCs don't trade places.
 AS_GOOD = 0.9
-#: After this long, half a pair can't be completed (`lab._pair_up`).
+#: After this long, half a pair can't be completed (`lab_pairs.record`).
 HALF_PAIR_S = PAIR_GAP_MINUTES * 60.0
 
 
@@ -127,6 +127,7 @@ def check_in(*, device: str | None, idle: str | None, measuring: int | None,
                 and _turn.device == device):
             if not _turn.started:
                 _began = time.monotonic()
+                _turn.version = version
             _turn.started = True
             _turn.page, _turn.pages = page, pages
             _turn.heard = time.monotonic()
@@ -151,6 +152,16 @@ def set_hours(hours: Mapping[str | None, TestingHours]) -> None:
     with _lock:
         _hours.clear()
         _hours.update(hours)
+
+
+def measured_by(run_id: int, device: str | None) -> tuple[str | None, list[str] | None]:
+    """The extension version that measured this run, and the site list it was given. None: not known,
+    as after a restart."""
+    with _lock:
+        heard = _checkins[device].version if device in _checkins else None
+        if _turn is not None and _turn.run_id == run_id and _turn.device == device:
+            return _turn.version or heard, _turn.sites
+        return heard, None
 
 
 def was_any_time(run_id: int) -> bool:
@@ -368,7 +379,7 @@ def give_turn(run_id: int, cfg: LabConfig, *, forced: LabCheckIn | None = None,
             _any_time.add(run_id)
         _answered.clear()
         _turn = LabTurn(run_id=run_id, device=picked.device, forced=forced is not None, any_time=any_time,
-                        loads_per_site=cfg.loads_per_site)
+                        loads_per_site=cfg.loads_per_site, sites=list(cfg.sites))
         _live = LiveRound(run_id=run_id, device=picked.device, expected=len(cfg.sites) * cfg.loads_per_site)
     began = time.monotonic()
     started_at: float | None = None

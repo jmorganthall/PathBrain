@@ -4,7 +4,7 @@ A browser won't tell an extension which one it is, so nothing here decides: :fun
 suggests an answer from what the PC measured about its connection, for the person to accept or
 correct. What was set is saved with every page load the PC sends (`lab.store_batch`), so a
 laptop that is wired today and on Wi-Fi tomorrow is two machines to every comparison
-(`lab._pair_up`), and a PC on Wi-Fi measures only when no other is free (`desktop._pick`).
+(`lab.comparable`), and a PC on Wi-Fi measures only when no other is free (`desktop._pick`).
 """
 from __future__ import annotations
 

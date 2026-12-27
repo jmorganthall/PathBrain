@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from pathbrain import lab
+from pathbrain import lab, lab_pairs
 from pathbrain.database import session_scope
 from pathbrain.domain.lab import LabBatch, LabConfig
 from pathbrain.models import Run
@@ -14,7 +14,7 @@ from tests.test_lab import NOW, _h2h, _rec, _run
 SITES = ("wikipedia.org", "news.google.com", "reddit.com", "youtube.com", "slickdeals.net")
 
 
-def _round(fp, start, loads: dict[str, list[float]]) -> None:
+def _round(fp, start, loads: dict[str, list[float]]) -> int:
     """One completed run with these largest paints per site; first paint is half of each."""
     rid = _run(fp=fp, started=start)
     with session_scope() as s:
@@ -23,13 +23,16 @@ def _round(fp, start, loads: dict[str, list[float]]) -> None:
         s.commit()
         lab.store_batch(s, LabBatch(window_id=rid, records=[
             _rec(host=h, fcp=v / 2, lcp=v, at=start + timedelta(minutes=1)) for h, vs in loads.items() for v in vs]))
+    return rid
 
 
 def _race(a, b, make_a, make_b, n=12):
     t0 = NOW - timedelta(hours=20)
     for i in range(n):
-        _round(a, t0 + timedelta(minutes=10 * i), make_a(i))
-        _round(b, t0 + timedelta(minutes=10 * i + 5), make_b(i))
+        first = _round(a, t0 + timedelta(minutes=10 * i), make_a(i))
+        second = _round(b, t0 + timedelta(minutes=10 * i + 5), make_b(i))
+        with session_scope() as s:
+            assert lab_pairs.record(s, first, second, "race")
 
 
 def test_the_rule_is_off_until_chosen_and_a_round_loads_each_site_three_times():

@@ -1,7 +1,7 @@
 """Rank profiles by any measure, from the back-to-back pairs already stored.
 
-A grading rule is only a way of reading the record. The PC's page loads are stored raw and the
-pairs are rebuilt from them on every read (`lab.window_readings`), so ranking by FCP today and by
+A grading rule is only a way of reading the record. The PC's page loads are stored raw and so is
+which tests were run as a pair (`lab_pairs`), so ranking by FCP today and by
 LCP x FCP tomorrow needs no new test and changes nothing stored.
 
 One pair gives one gap: per site, how much slower one side was, then the median over the sites.
@@ -20,20 +20,16 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from collections.abc import Collection, Mapping, Sequence
-from datetime import datetime, timezone
-from itertools import combinations
+from datetime import datetime
 from math import exp, log
 from statistics import mean, median
 
-from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import grade_rule, lab, profile_names
-from .config_store import get_config
+from . import grade_rule, lab, lab_pairs, profile_names
 from .domain.head_to_head_rank import (MULTIPLIED, Behind, Ranking, RankMeasure, RankOption, RankRow, RuleMatch)
 from .domain.lab import SLOW_PAINTS, WindowReading
 from .lab_loads import _UNITS
-from .models import LabSample, Run
 from .settings_profile import SQM_OFF_FINGERPRINT
 
 #: Short names. Any other measure goes by the lab's own words for it (`lab.METRIC_WORDS`).
@@ -170,37 +166,16 @@ def _ranked(matches: Mapping[tuple[str, str], RuleMatch], enough: int) -> list[s
     return []
 
 
-#: The last readings and what they were read from, so trying another measure doesn't parse every
-#: page load again. One entry: the page asks for one period at a time.
-_kept: tuple[tuple, list[WindowReading]] | None = None
-
-
-def _readings(session: Session, days: int, now: datetime | None) -> list[WindowReading]:
-    """`lab.window_readings`, kept until a load arrives, a test finishes or the sites change. A
-    load leaving the period is noticed with the next of those, or within the hour."""
-    global _kept
-    at = now or datetime.now(timezone.utc)
-    done, last = session.execute(select(func.count(Run.id), func.max(Run.finished_at))
-                                 .where(Run.status.in_(lab.JUDGED))).one()
-    key = (session.scalar(select(func.max(LabSample.id))), done, last, days, at.strftime("%Y%m%d%H"),
-           tuple(lab.lab_config(get_config(session)).sites))
-    kept = _kept
-    if kept is None or kept[0] != key:
-        kept = (key, lab.window_readings(session, None, days=days, now=at))
-        _kept = kept
-    return kept[1]
-
-
-def ranking(session: Session, measures: Collection[RankMeasure] = DEFAULT_RULE, *, days: int = 30,
+def ranking(session: Session, measures: Collection[RankMeasure] = DEFAULT_RULE, *, days: int | None = None,
             condition: str | None = lab.CROWN_CONDITION, now: datetime | None = None) -> Ranking:
-    """Every profile with back-to-back PC pairs in the last ``days`` under one load ``condition``,
-    ranked by ``measures`` (several: multiplied)."""
+    """Every profile with back-to-back PC pairs in the last ``days`` (0: ever; None: the look-back
+    in force) under one load ``condition``, ranked by ``measures`` (several: multiplied)."""
     rule = checked(measures)
-    readings = [r for r in _readings(session, days, now) if r.condition == condition]
-    fps = sorted({r.fingerprint for r in readings})
+    in_force = grade_rule.in_force(session)
+    days = in_force.days if days is None else days
     matches: dict[tuple[str, str], RuleMatch] = {}
-    for a, b in combinations(fps, 2):
-        found = rule_match(lab._pair_up(readings, a, b), rule)
+    for (a, b), met_in in lab_pairs.matches(session, days=days, condition=condition, now=now).items():
+        found = rule_match(met_in, rule)
         if found.gaps:
             matches[a, b] = found
 
@@ -256,7 +231,7 @@ def ranking(session: Session, measures: Collection[RankMeasure] = DEFAULT_RULE, 
             beat=sorted(beat[fp]), lost_to=sorted(lost[fp]), waiting="few_pairs" if short else "never_met",
             pairs_needed=enough - pairs[fp] if short else 0))
     return Ranking(
-        measures=rule, label=label(rule), decides_by=list(grade_rule.current(session)), days=days, condition=condition,
+        measures=rule, label=label(rule), decides_by=in_force.measures, decides_days=in_force.days, days=days, condition=condition,
         options=[RankOption(measure=m, label=_name(m), unit=_UNITS[m] if m in _UNITS else "ms",
                             combines=m in MULTIPLIED) for m in offered()],
         pairs=sum(len(m.gaps) for m in matches.values()), pairs_to_rank=enough, rows=rows)

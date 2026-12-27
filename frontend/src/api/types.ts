@@ -5019,6 +5019,7 @@ export interface Ranking {
   measures: RankMeasure[];
   label: string;
   decides_by: RankMeasure[]; // the rule that picks the winner. Empty: the standard rule
+  decides_days: number; // how far back that rule counts pairs. 0: all of them
   options: RankOption[];
   days: number;
   condition: string | null;

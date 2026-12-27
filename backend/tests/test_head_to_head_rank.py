@@ -20,7 +20,7 @@ from tests.test_lab import NOW, _race, _window
 def _own_the_data():
     """Other files' lab runs would be ranked too."""
     with session_scope() as s:
-        s.query(Run).filter(Run.status == RunStatus.COMPLETE).update({"status": RunStatus.FAILED})
+        s.query(Run).update({"status": RunStatus.FAILED})
         s.commit()
 
 
@@ -196,8 +196,9 @@ def test_what_another_rule_settled_is_not_remembered(crowned):
         assert "LCP 10% better" in now.detail and "FCP" not in now.detail  # says what was judged
         s.add(Duel(status="complete", matchups=[{"challenger": "rk-old", "pc": now.model_dump(mode="json")}]))
         s.flush()
-        assert "rk-old" in pc_order._remembered(s, ["largest_paint"])
-        assert "rk-old" not in pc_order._remembered(s, [])
+        assert "rk-old" in pc_order._remembered(s, ["largest_paint"], 0)
+        assert "rk-old" not in pc_order._remembered(s, ["largest_paint"], 7)  # nor by another look-back
+        assert "rk-old" not in pc_order._remembered(s, [], 0)
         s.rollback()
 
 

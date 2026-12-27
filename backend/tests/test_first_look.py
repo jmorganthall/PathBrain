@@ -7,12 +7,12 @@ from itertools import pairwise
 
 import pytest
 
-from pathbrain import coordinator, desktop, first_look, job_queue, known_good, lab, link_watch, scheduler, test_queue, update_gate
+from pathbrain import coordinator, desktop, first_look, job_queue, known_good, lab, lab_pairs, link_watch, scheduler, test_queue, update_gate
 from pathbrain import session_runtime as rt
 from pathbrain.config_store import save_config
 from pathbrain.database import session_scope
 from pathbrain.domain.lab import LabRecord
-from pathbrain.models import AlldayPair, FirewallWrite, FirstLookPass, FirstLookTurn, LabSample, Run, RunStatus
+from pathbrain.models import AlldayPair, FirewallWrite, FirstLookPass, FirstLookTurn, LabPair, LabSample, Run, RunStatus
 from pathbrain.providers import mock as mock_mod
 from pathbrain.settings_profile import SQM_OFF_FINGERPRINT, fingerprint, normalize
 
@@ -32,6 +32,7 @@ def looks(rig, monkeypatch):  # noqa: F811
     base = normalize(rig.discover())
     rig.baseline, rig.fps = base, []
     with session_scope() as s:
+        s.query(LabPair).delete()  # a run another file deleted leaves its number to be used again
         s.query(FirstLookTurn).delete()
         s.query(FirstLookPass).delete()
         s.query(Run).filter(Run.status.in_((RunStatus.FIRST_LOOK, RunStatus.PC_ONLY))).update({"status": RunStatus.FAILED})
@@ -178,7 +179,7 @@ def test_another_press_gives_new_neighbors():
 def test_it_can_never_reach_the_crown(client, looks):
     """However one-sided and however often: the head-to-heads have no such run in them."""
     with session_scope() as s:
-        now = datetime.now(timezone.utc)
+        now, before = datetime.now(timezone.utc), None
         for i in range(40):
             at = now - timedelta(minutes=5 * (40 - i))
             fp = looks.fps[i % 2]
@@ -189,7 +190,9 @@ def test_it_can_never_reach_the_crown(client, looks):
             s.add(LabSample(run_id=run.id, device="PC", seq=0, received_at=at, record=LabRecord(
                 v=2, host="wikipedia.org", recorded_at=(at + timedelta(minutes=1)).isoformat(),
                 fcp_ms=300 if i % 2 else 900, lcp_ms=300 if i % 2 else 900)))
-        s.flush()
+            s.flush()
+            assert before is None or lab_pairs.record(s, before, run.id, "first_look")
+            before = run.id
         assert not lab.crown_matchups(s).matchups
         assert lab.decide(lab.crown_matchups(s), "nobody", {}).outcome == "hold"
         assert first_look.leaders(s) == [looks.fps[1]]  # it does say where to look

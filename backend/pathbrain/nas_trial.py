@@ -264,9 +264,9 @@ def _read(pairs: list[NasTrialPair], side: Side, readings: dict[int, WindowReadi
     for p in pairs:
         a, b = _halves(p, side)
         if a in readings and b in readings:
-            x, y = lab._matched(readings[a], readings[b])
-            if set(x.sites) & set(y.sites):
-                out.append((x, y))
+            both = lab.comparable(readings[a], readings[b])
+            if both is not None:
+                out.append(both)
     return out
 
 

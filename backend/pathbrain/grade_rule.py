@@ -37,20 +37,31 @@ def _row(session: Session) -> AppConfig | None:
     return session.scalar(select(AppConfig).where(AppConfig.key == KEY))
 
 
+def in_force(session: Session) -> GradeRule:
+    """The rule in force. None chosen yet: the standard one, over every pair."""
+    row = _row(session)
+    return GradeRule() if row is None else GradeRule.model_validate(row.value)
+
+
 def current(session: Session) -> Sequence[RankMeasure]:
     """The measures in force; empty means the standard rule."""
-    row = _row(session)
-    return () if row is None else tuple(GradeRule.model_validate(row.value).measures)
+    return tuple(in_force(session).measures)
 
 
-def preview(session: Session, measures: Collection[RankMeasure]) -> GradePreview:
-    """Who would win if ``measures`` decided (none: the standard rule), and whether they can."""
-    from .lab import lab_config
+def look_back(session: Session) -> int:
+    """How many days of pairs count, for the winner and for every view of it. 0: all of them."""
+    return in_force(session).days
+
+
+def preview(session: Session, measures: Collection[RankMeasure], days: int = 0) -> GradePreview:
+    """Who would win if ``measures`` over ``days`` decided (none: the standard rule), and whether
+    they can."""
+    from .lab import in_the_last, lab_config
 
     rule = head_to_head_rank.checked(measures) if measures else []
     config = get_config(session)
     cfg = lab_config(config)
-    found = verdict.under_grade(session, rule)
+    found = verdict.under_grade(session, rule, days)
     now = verdict.crown_fingerprint(session)
     names = profile_names.names_for(session, {fp for fp in (found.fingerprint, now) if fp})
 
@@ -61,11 +72,11 @@ def preview(session: Session, measures: Collection[RankMeasure]) -> GradePreview
     if not cfg.decides_crown:
         refused = "Your PCs' results don't decide the winner yet, so there is nothing for a rule to change."
     elif rule and found.source == "lab_hold":
-        refused = f"The last {cfg.verdict_days} days don't have enough back-to-back pairs to name a winner by this rule."
+        refused = f"There aren't enough back-to-back pairs{in_the_last(days)} to name a winner by this rule."
     return GradePreview(
         measures=rule, label=head_to_head_rank.label(rule) if rule else STANDARD,
-        in_use=list(current(session)) == rule, winner=profile(found.fingerprint), now=profile(now),
-        detail=found.detail or "", days=cfg.verdict_days, auto_apply=bool(config["crown_follow"]["enabled"]),
+        in_use=in_force(session) == GradeRule(measures=rule, days=days), winner=profile(found.fingerprint), now=profile(now),
+        detail=found.detail or "", days=days, auto_apply=bool(config["crown_follow"]["enabled"]),
         refused=refused)
 
 
@@ -73,12 +84,12 @@ def use(session: Session, choice: GradeChoice) -> GradePreview:
     """Make the rule decide, if its winner is still the one the person was shown."""
     from . import crown_follower
 
-    seen = preview(session, choice.measures)
+    seen = preview(session, choice.measures, choice.days)
     if seen.refused:
         raise NotUsable(seen.refused)
     if (seen.winner.fingerprint if seen.winner else None) != choice.winner:
         raise NotUsable("New results changed the winner since you opened this. Nothing was saved. Look again, then press.")
-    value = GradeRule(measures=seen.measures).model_dump(mode="json")
+    value = GradeRule(measures=seen.measures, days=choice.days).model_dump(mode="json")
     row = _row(session)
     if row is None:
         session.add(AppConfig(key=KEY, value=value))
@@ -87,7 +98,7 @@ def use(session: Session, choice: GradeChoice) -> GradePreview:
     session.commit()
     log.info("The winner is now decided by %s: %s", seen.label, choice.winner)
     crown_follower.poke("grading rule changed")
-    return preview(session, choice.measures)
+    return preview(session, choice.measures, choice.days)
 
 
-__all__ = ["NotUsable", "current", "preview", "use"]
+__all__ = ["NotUsable", "current", "in_force", "look_back", "preview", "use"]

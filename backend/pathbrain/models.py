@@ -33,7 +33,7 @@ from .domain.background_load import LoadReport, LoadReportJSON
 from .domain.results import SiteLoads, SiteLoadsJSON
 from .domain.pipes import PipesJSON
 from .domain.devices import MachineReport, MachineReportJSON
-from .domain.lab import LabRecord, LabRecordJSON
+from .domain.lab import LabRecord, LabRecordJSON, PairWhy, SiteListJSON
 from .domain.testing_hours import TestingHours, TestingHoursJSON
 
 
@@ -1360,7 +1360,31 @@ class LabSample(Base):
     # Measured by a device on trial (`PcKey.trial`). Shown for that device, never counted for a profile.
     trial: Mapped[bool] = mapped_column(Boolean, default=False)
     seq: Mapped[int] = mapped_column(Integer, default=0)
+    # What measured it (`LoadStamp`). None means it is not known, as for every load from before these.
+    extension_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # Such as "Edge 143". None means it is not known.
+    browser: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # The site list in force. None means it is not known (`lab.sites_before_stamps`).
+    sites: Mapped[list[str] | None] = mapped_column(SiteListJSON, nullable=True)
     record: Mapped[LabRecord] = mapped_column(LabRecordJSON)
+
+
+class LabPair(Base):
+    """Two tests a session ran back to back on one PC (`lab_pairs`), written once both are stored:
+    which came first, and why they were run. Append-only, and it holds no result: who won is worked
+    out from the two tests' page loads on every read, by the rule in force."""
+
+    __tablename__ = "lab_pairs"
+    __table_args__ = (UniqueConstraint("first_run_id", "second_run_id", name="uq_lab_pair_runs"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # When the second test began.
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    first_run_id: Mapped[int] = mapped_column(Integer, ForeignKey("runs.id"))
+    second_run_id: Mapped[int] = mapped_column(Integer, ForeignKey("runs.id"), index=True)
+    # The device name set in the extension. None means the extension was given no name.
+    device: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    why: Mapped[PairWhy] = mapped_column(String(16))
 
 
 class RunSiteLoads(Base):

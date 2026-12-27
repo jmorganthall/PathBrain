@@ -34,14 +34,14 @@ from statistics import mean, median
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import allday, desktop, device_times, duel, known_good, lab, pc_order, profile_names, test_queue
+from . import allday, desktop, device_times, duel, known_good, lab, lab_pairs, pc_order, profile_names, test_queue
 from .allday import _settings_of
 from .config_store import get_config
 from .database import session_scope
 from .domain.allday import AlldayProfile
 from .domain.first_look import (FirstLookAsk, FirstLookChoice, FirstLookNeighbor, FirstLookPlan, FirstLookRow,
                                 FirstLookView)
-from .domain.lab import WindowReading
+from .domain.lab import PAIR_GAP_MINUTES, WindowReading
 from .domain.test_queue import Ask, Home, Tests, Want
 from .logging_config import get_logger
 from .models import FirstLookPass, FirstLookTurn, LabSample, Run, RunStatus
@@ -67,7 +67,7 @@ SHUFFLES = 200
 NIGHT_LEFT = timedelta(minutes=30)
 #: A chain picks up where it stopped only this soon after its last test; later, that profile is
 #: tested once more so the next one has a neighbor.
-PICK_UP_WITHIN = timedelta(minutes=lab.PAIR_GAP_MINUTES - 10)
+PICK_UP_WITHIN = timedelta(minutes=PAIR_GAP_MINUTES - 10)
 
 
 #: Settings of the profiles offered last, by fingerprint. Looking one up reads the run history.
@@ -241,7 +241,7 @@ def _turns(session: Session, look: FirstLookPass) -> list[FirstLookTurn]:
 
 
 def _add_round(session: Session, look: FirstLookPass, profiles: list[str], after: str | None = None) -> None:
-    met = {frozenset((x.fingerprint, y.fingerprint)) for x, y in _neighbors(_readings(session))}
+    met = {frozenset((x.fingerprint, y.fingerprint)) for x, y in _neighbors(session)}
     first = session.scalar(select(func.count(FirstLookTurn.id)).where(FirstLookTurn.pass_id == look.id)) or 0
     for i, fp in enumerate(shuffled(profiles, met, after)):
         session.add(FirstLookTurn(pass_id=look.id, place=first + i, fingerprint=fp))
@@ -334,7 +334,7 @@ def tests(home: Home, device: str | None) -> Tests:
     if home.sqm_off:
         _close(look_id, "SQM is off on your firewall, so there was nothing to go back to.")
         return
-    picking_up = True
+    before, picking_up = _last_test(look_id), True
     while (due_now := _next(look_id, picking_up=picking_up)) is not None:
         turn_id, fp = due_now
         settings, wont = _settings_to_reach(fp, home)
@@ -345,12 +345,21 @@ def tests(home: Home, device: str | None) -> Tests:
                          notes=f"First look {look_id}, on {device}", kept_as=RunStatus.FIRST_LOOK)
         if got.run_id is not None:
             _mark(turn_id, run_id=got.run_id)
-            picking_up = False
+            if before is not None:
+                with session_scope() as session:
+                    lab_pairs.record(session, before, got.run_id, "first_look")
+            before, picking_up = got.run_id, False
         elif got.refused:
             _mark(turn_id, skipped=got.why)
         else:
             _failed_once_more(turn_id, got.why)
             return
+
+
+def _last_test(look_id: int) -> int | None:
+    """The pass's latest test, which the next one is compared with. None: it has none yet."""
+    with session_scope() as session:
+        return session.scalar(select(func.max(FirstLookTurn.run_id)).where(FirstLookTurn.pass_id == look_id))
 
 
 def _name(fp: str) -> str:
@@ -380,18 +389,10 @@ def _readings(session: Session) -> list[WindowReading]:
     return lab.window_readings(session, None, days=DAYS, statuses=(RunStatus.FIRST_LOOK,))
 
 
-def _neighbors(readings: list[WindowReading]) -> list[tuple[WindowReading, WindowReading]]:
-    """Every two tests that ran one right after the other, cut to the loads both have. Unlike
-    `lab._pair_up`, a profile counts with the one before it and the one after it, and two with a
-    third between them never pair."""
-    out = []
-    for before, after in pairwise(readings):
-        x, y = lab._matched(before, after)
-        if (x.fingerprint != y.fingerprint and set(x.sites) & set(y.sites)
-                and (x.device, x.link, x.way, x.condition) == (y.device, y.link, y.way, y.condition)
-                and y.started_at - x.started_at <= timedelta(minutes=lab.PAIR_GAP_MINUTES)):
-            out.append((x, y))
-    return out
+def _neighbors(session: Session) -> list[tuple[WindowReading, WindowReading]]:
+    """Every two tests that ran one right after the other, from the record: each profile with the one
+    before it and the one after it."""
+    return lab_pairs.stored(session, days=DAYS, why=("first_look",))
 
 
 def _gap(mine: WindowReading, other: WindowReading, metric: str) -> tuple[float, float] | None:
@@ -414,7 +415,7 @@ def _rows(session: Session) -> list[FirstLookRow]:
         tests[r.fingerprint].append(r)
     met: dict[str, list[FirstLookNeighbor]] = defaultdict(list)
     ahead: dict[str, list[float]] = defaultdict(list)
-    for x, y in _neighbors(readings):
+    for x, y in _neighbors(session):
         for mine, other in ((x, y), (y, x)):
             gaps = {m: _gap(mine, other, m) for m in lab.PAINTS}
             met[mine.fingerprint].append(FirstLookNeighbor(

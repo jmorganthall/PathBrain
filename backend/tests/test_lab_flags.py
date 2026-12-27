@@ -9,11 +9,12 @@ from typing import get_args
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import select
 
-from pathbrain import lab
+from pathbrain import lab, lab_pairs
 from pathbrain.database import session_scope
 from pathbrain.domain.lab import FLAG_WORDS, LabRecord, LoadFlag
-from pathbrain.models import LabSample, Run, RunStatus
+from pathbrain.models import LabPair, LabSample, Run, RunStatus
 
 START = datetime.now(timezone.utc) - timedelta(hours=2)
 
@@ -21,6 +22,7 @@ START = datetime.now(timezone.utc) - timedelta(hours=2)
 @pytest.fixture(autouse=True)
 def _clean():
     with session_scope() as s:
+        s.query(LabPair).delete()  # a deleted run's number is used again
         s.query(LabSample).delete()
 
 
@@ -40,7 +42,11 @@ def _window(fp: str, minute: int, loads: list[tuple[str, float | None, list[str]
 
 def _pairs(a: str, b: str):
     with session_scope() as s:
-        return lab._pair_up(lab.window_readings(s, {a, b}), a, b)
+        ran = s.scalars(select(Run.id).where(Run.settings_fingerprint.in_((a, b))).order_by(Run.id)).all()
+        for i in range(2, len(ran) + 1):
+            lab_pairs.record_race(s, ran[:i])
+        found = lab_pairs.matches(s, profiles={a, b})
+        return found[a, b] if found else []
 
 
 def test_a_flagged_load_takes_its_match_out_of_the_pair():

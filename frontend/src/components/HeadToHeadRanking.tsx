@@ -25,7 +25,8 @@ const SAVED = "pathbrain.rankBy";
 const DEFAULT_RULE: RankMeasure[] = ["first_paint", "largest_paint"];
 /** Offered before "More measures". */
 const FIRST: RankMeasure[] = ["first_paint", "largest_paint", "first_paint_slowest", "largest_paint_slowest"];
-const DAYS = [7, 30, 90];
+/** How far back pairs count, in days. 0: all of them. */
+const DAYS = [0, 30, 7];
 const REFRESH_MS = 60_000;
 
 const COLUMNS = {
@@ -81,7 +82,7 @@ function headline(data: Ranking, ranked: RankRow[]): { title: string; detail: st
     return {
       title: `No profile can be ranked by ${data.label} yet`,
       detail: `A profile needs ${count(data.pairs_to_rank, "back-to-back pair")} on your PCs. ${
-        data.pairs ? `${count(data.pairs, "pair")} in the last ${data.days} days.` : `None in the last ${data.days} days.`
+        `${data.pairs ? count(data.pairs, "pair") : "None"} ${data.days ? `in the last ${data.days} days` : "so far"}.`
       }`,
     };
   }
@@ -142,11 +143,11 @@ function Row({ row, best, options }: { row: RankRow; best: RankRow; options: Ran
 /** `onRuleChanged`: the winner may be another profile now, so whatever shows it should read it again. */
 export default function HeadToHeadRanking({ onRuleChanged }: { onRuleChanged: () => void }) {
   const [rule, setRule] = useState<RankMeasure[]>(saved);
-  const [days, setDays] = useState(30);
+  const [days, setDays] = useState<number | null>(null); // null: as far back as the rule that picks the winner
   const [more, setMore] = useState(() => rule.some((m) => !FIRST.includes(m)));
   const [data, setData] = useState<Ranking | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [asking, setAsking] = useState<RankMeasure[] | null>(null); // the rule to confirm; []: the standard one
+  const [asking, setAsking] = useState<{ measures: RankMeasure[]; days: number } | null>(null); // the rule to confirm; no measures: the standard one
   const [version, setVersion] = useState(0);
 
   useEffect(() => {
@@ -190,7 +191,7 @@ export default function HeadToHeadRanking({ onRuleChanged }: { onRuleChanged: ()
   const ranked = (data?.rows ?? []).filter((r) => r.place != null);
   const waiting = (data?.rows ?? []).filter((r) => r.place == null);
   const said = data ? headline(data, ranked) : null;
-  const official = data != null && data.decides_by.join() === data.measures.join();
+  const official = data != null && data.decides_by.join() === data.measures.join() && data.decides_days === data.days;
   const offered = options.filter((o) => more || FIRST.includes(o.measure));
 
   return (
@@ -221,9 +222,9 @@ export default function HeadToHeadRanking({ onRuleChanged }: { onRuleChanged: ()
             );
           })}
           {!more && options.length > 0 && <Button size="small" onClick={() => setMore(true)}>More measures</Button>}
-          <TextField select size="small" label="Period" value={days} onChange={(e) => setDays(Number(e.target.value))} sx={{ minWidth: 130, mt: { xs: 1, md: 0 }, ml: { md: "auto" } }}>
-            {DAYS.map((d) => (
-              <MenuItem key={d} value={d}>Last {d} days</MenuItem>
+          <TextField select size="small" label="Count" value={data?.days ?? 0} onChange={(e) => setDays(Number(e.target.value))} sx={{ minWidth: 130, mt: { xs: 1, md: 0 }, ml: { md: "auto" } }}>
+            {[...new Set([...DAYS, data?.days ?? 0])].map((d) => (
+              <MenuItem key={d} value={d}>{d ? `Last ${d} days` : "All pairs"}</MenuItem>
             ))}
           </TextField>
         </Stack>
@@ -267,13 +268,13 @@ export default function HeadToHeadRanking({ onRuleChanged }: { onRuleChanged: ()
             <Typography variant="body2">
               {official
                 ? `${data.label} picks the winner.`
-                : `The winner is picked by ${data.decides_by.length ? names(data.decides_by, options) : "the standard rule, which judges each measure by itself"}.`}
+                : `The winner is picked by ${data.decides_by.length ? names(data.decides_by, options) : "the standard rule, which judges each measure by itself"}, counting ${data.decides_days ? `the last ${data.decides_days} days` : "every pair"}.`}
             </Typography>
-            {!official && <Button size="small" variant="outlined" onClick={() => setAsking(rule)}>Pick the winner by {data.label}</Button>}
-            {data.decides_by.length > 0 && <Button size="small" onClick={() => setAsking([])}>Use the standard rule</Button>}
+            {!official && <Button size="small" variant="outlined" onClick={() => setAsking({ measures: rule, days: data.days })}>Pick the winner by {data.label}{data.days ? `, last ${data.days} days` : ""}</Button>}
+            {(data.decides_by.length > 0 || data.decides_days > 0) && <Button size="small" onClick={() => setAsking({ measures: [], days: 0 })}>Use the standard rule</Button>}
           </Stack>
         )}
-        {asking && <GradeRuleDialog measures={asking} onClose={() => setAsking(null)} onUsed={() => { setAsking(null); setVersion((v) => v + 1); onRuleChanged(); }} />}
+        {asking && <GradeRuleDialog measures={asking.measures} days={asking.days} onClose={() => setAsking(null)} onUsed={() => { setAsking(null); setVersion((v) => v + 1); onRuleChanged(); }} />}
       </CardContent>
     </Card>
   );

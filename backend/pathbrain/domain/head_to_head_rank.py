@@ -66,10 +66,13 @@ class RankRow(BaseModel):
 
 
 class GradeRule(BaseModel):
-    """The measures a person chose to decide the winner by. None chosen: the standard rule, which
-    judges each measure by itself (`lab._judge`)."""
+    """What a person chose to decide the winner by. No measures: the standard rule, which judges
+    each measure by itself (`lab._judge`)."""
 
     measures: list[RankMeasure] = Field(default_factory=list)
+    #: The one look-back: how many days of pairs count. 0: every pair, however old. A pair doesn't
+    #: go stale, because both its halves were measured minutes apart by the same browser.
+    days: int = Field(default=0, ge=0)
 
 
 class GradeProfile(BaseModel):
@@ -86,7 +89,7 @@ class GradePreview(BaseModel):
     winner: Optional[GradeProfile] = None  # None means there is no winner to follow
     now: Optional[GradeProfile] = None  # the winner today. None means there is none
     detail: str  # what the winner rests on
-    days: int  # how far back the evidence goes
+    days: int  # how far back the evidence goes. 0 means every pair
     auto_apply: bool  # the firewall follows the winner by itself
     refused: Optional[str] = None  # why it can't be used yet. None means it can
 
@@ -96,6 +99,7 @@ class GradeChoice(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     measures: list[RankMeasure]
+    days: int = Field(default=0, ge=0)  # `GradeRule.days`
     winner: Optional[str] = None  # the fingerprint they were shown. None means there was none
 
 
@@ -106,8 +110,9 @@ class Ranking(BaseModel):
     measures: list[RankMeasure]
     label: str
     decides_by: list[RankMeasure] = Field(default_factory=list)  # `GradeRule.measures`
+    decides_days: int = 0  # `GradeRule.days`
     options: list[RankOption]
-    days: int
+    days: int  # how far back the pairs go. 0 means all of them
     condition: Optional[str] = None  # None means an ordinary (unloaded) link
     pairs: int
     pairs_to_rank: int

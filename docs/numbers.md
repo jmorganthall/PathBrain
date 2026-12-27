@@ -15,7 +15,7 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 | --- | --- | --- | --- |
 | Fewest pairs that can settle a match | 8 | `lab._enough_pairs(3)` | Not set directly. It follows from the next row and asking three questions (first paint, largest paint, smoothness). It takes a clean sweep; mixed results take more. A rule Josh chose asks one question, so it can settle at 7. Josh, 2026-12-27: "That seems arbitrary. A win is a win." |
 | Chance of a false winner aimed for | 0.05 | `lab_stats.ALPHA` | Shared between the questions asked, and tightened for looking again after every pair |
-| Days of pairs the winner rests on | 7 | `config_store.DEFAULT_CONFIG.lab.verdict_days` | Older pairs are kept but not used. The ranking card on Profile standings looks back 30 (`lab_ranking` in `api/routes_lab.py`), so the two can disagree |
+| Days of pairs the winner rests on | 0 | `domain.head_to_head_rank.GradeRule().days` | 0 means every pair, however old. It is part of the rule in force, so every view uses it. Pick 7 or 30 days in the ranking card on Profile standings; the winner follows only after a press |
 | Longest gap inside a pair, in minutes | 30 | `domain.lab.PAIR_GAP_MINUTES` | Two tests further apart than this are not a pair |
 
 ## Who is tested, and how much
