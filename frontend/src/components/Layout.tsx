@@ -40,7 +40,6 @@ import FlightTakeoffIcon from "@mui/icons-material/FlightTakeoff";
 import SportsMmaIcon from "@mui/icons-material/SportsMma";
 import EqualizerIcon from "@mui/icons-material/Equalizer";
 import ExploreIcon from "@mui/icons-material/Explore";
-import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
 import ExtensionIcon from "@mui/icons-material/Extension";
 import RuleIcon from "@mui/icons-material/Rule";
 import DevicesIcon from "@mui/icons-material/Devices";
@@ -231,7 +230,6 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: "Other tests",
     items: [
-      { label: "Blind test", to: "/blind", icon: <VisibilityOffIcon />, what: "Browse on two profiles without knowing which is which, say which felt better, and see which measure agrees with you." },
       { label: "Away test", to: "/away", icon: <FlightTakeoffIcon />, what: "Run a test from any phone or laptop and compare it with home." },
     ],
   },

@@ -6,8 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from pathbrain import allday, desktop, first_look, nas_trial, test_queue
+from pathbrain import allday, coordinator, desktop, first_look, nas_trial, test_queue
 from pathbrain.database import session_scope
+from pathbrain.domain.lab import LabConfig
 from pathbrain.domain.test_queue import Ask, Want
 from pathbrain.models import AlldayPair, Run, RunStatus
 from pathbrain.providers import mock as mock_mod
@@ -153,3 +154,20 @@ def test_a_forced_test_never_writes_and_shares_the_queue(rig, monkeypatch):  # n
     assert seen == [(forced_test.NAME, test_queue.OWNER)] and rig.legs == [(rig.home, BASE)]
     assert rig.reconfigures == 0 and forced_test.current().state == "done" and not test_queue.active()
     forced_test.reset()
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_forced_test_never_waits_forever_for_one_that_hangs(rig, wants, monkeypatch, stopped):  # noqa: F811
+    monkeypatch.setattr(test_queue, "LEAVE_S", 60 if stopped else 0.1)
+    monkeypatch.setattr(test_queue, "_running", "One that hangs")
+    asked = Asked(wants(rig.home, forced=True))
+    pressed = iter([False])  # Stop is pressed once the pipeline is its own
+    go = lambda: test_queue.run(asked, "PC", LabConfig(), abort=lambda: stopped and next(pressed, True))  # noqa: E731
+    if stopped:
+        with pytest.raises(coordinator.CoordinatorAborted):
+            go()
+    else:
+        go()
+    assert not asked.told and len(asked.errors) == (0 if stopped else 1)
+    assert test_queue.serving() == "One that hangs" and coordinator.owner() is None
+    test_queue._release()

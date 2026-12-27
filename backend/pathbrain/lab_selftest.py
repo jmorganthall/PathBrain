@@ -74,6 +74,8 @@ _MEDIAN_FACTOR = 1.2533
 _DESKTOP = {
     "first_paint": ("First Contentful Paint", "ms"),
     "largest_paint": ("Largest Contentful Paint", "ms"),
+    "wait_after_first_paint": ("Wait after first paint", "ms"),
+    "longest_freeze": ("Longest freeze", "ms"),
     "layout_shift": ("Layout shift", ""),
     "blocking_time": ("Blocking time", "ms"),
 }

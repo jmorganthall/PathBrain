@@ -53,8 +53,9 @@ to judge, but old results are still filtered by them. They go when the old score
 
 ## Stays
 
-- `interpret/smoothness.py` (713 lines). The architecture review counted it as deletable, but the PC's
-  own loads use it (`interpret/page_measures.py`), and so does the Away test (`interpret/portable.py`).
+- `interpret/smoothness.py` (713 lines). The architecture review counted it as deletable, but the Away
+  test uses it (`interpret/portable.py`), and so does reading old raw. The PC's own loads don't:
+  their smoothness comes from `interpret/visual_fill.py`.
 - `interpret/derive.py` and `interpret/waterfall.py`: old raw is never rewritten, so it has to stay
   readable. Pillow stays with them, for the old filmstrips.
 - Ping, DNS, TCP, TLS and HTTP: they never used the browser.

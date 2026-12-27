@@ -23,7 +23,6 @@ from sqlalchemy.orm import Session
 
 from .. import (
     baseline_test,
-    blind_ab,
     challenger,
     current_test,
     desktop,
@@ -1044,7 +1043,6 @@ def list_jobs(session: Session = Depends(get_session)) -> dict:
     adapters += _queued_ticket_entries()
     adapters += _active_current_test_job(session)
     adapters += _active_baseline_test_job()
-    adapters += [job.model_dump() for job in blind_ab.running_job()]
     adapters += _active_experiment_job(session)
     adapters += _active_challenger_job(session)
     adapters += _active_refresh_job(session)

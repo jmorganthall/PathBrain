@@ -31,14 +31,15 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import known_good, lab, profile_names, test_queue
-from .blind_ab import _settings_of
 from .config_store import get_config, save_config
 from .database import session_scope
 from .domain.allday import (AlldayConfig, AlldayDetail, AlldayProfile, AlldayResult, AlldaySet, AlldayView)
 from .domain.lab import HeadToHead, Matchups
+from .domain.pipes import Pipes
 from .domain.test_queue import Ask, Home, Tests, Want
 from .logging_config import get_logger
-from .models import AlldayPair, RunStatus
+from .models import AlldayPair, Run, RunStatus
+from .settings_overrides import effective_fingerprint, effective_settings
 from .settings_profile import fingerprint, is_sqm_off_profile, normalize, plan_apply, unreachable_fields
 from .timezones import schedule_zone
 
@@ -61,6 +62,16 @@ _picks: tuple[float, list[str]] | None = None
 
 class CannotSet(ValueError):
     """The change can't be made; the message says why."""
+
+
+def _settings_of(fingerprint: str) -> Pipes | None:
+    """The profile's stored settings, from the latest run that captured them."""
+    with session_scope() as session:
+        return session.scalars(
+            select(effective_settings())
+            .where(effective_fingerprint() == fingerprint, effective_settings().is_not(None))
+            .order_by(Run.created_at.desc()).limit(1)
+        ).first()
 
 
 def reset() -> None:

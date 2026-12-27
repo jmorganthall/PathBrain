@@ -31,6 +31,10 @@ OUTLIER_WIDTHS = 1.5
 _UNITS: dict[str, Literal["score", "count"]] = {"layout_shift": "score", "long_task_count": "count"}
 
 
+#: Each load with its run and the profile that was live (None: never read).
+StoredLoads = list[tuple[LabSample, Run, str | None]]
+
+
 class MetricRefused(ValueError):
     """The metric asked for is not one the lab reads from a page load."""
 
@@ -66,30 +70,37 @@ def _by_profile(stored: Counter[str], left_out: dict[tuple[str, str], Counter[st
     return sorted(rows, key=lambda p: -sum(x.loads for x in p.left_out) / p.loads)
 
 
-def every_load(session: Session, metric: str, *, days: int = 7, condition: str | None = None,
-               fingerprints: Collection[str] | None = None, now: datetime | None = None) -> LabLoads:
-    """Every load of the last ``days`` under one load ``condition`` (None: an ordinary link)."""
-    readers = lab._FROM_RECORD
-    if metric not in readers:
-        raise MetricRefused(f"the lab reads no {metric!r} from a page load; it reads {', '.join(readers)}")
+def stored(session: Session, *, days: int, now: datetime | None = None) -> StoredLoads:
+    """The last ``days`` of loads as stored, for reading more than one metric from them."""
     since = (now or datetime.now(timezone.utc)) - timedelta(days=days)
-    sites = lab.lab_config(get_config(session)).sites
-    rows = session.execute(
+    return [(sample, run, fp) for sample, run, fp in session.execute(
         select(LabSample, Run, effective_fingerprint().label("fp"))
         .join(Run, LabSample.run_id == Run.id)
         .where(LabSample.received_at >= since, LabSample.trial.is_(False))
         .order_by(LabSample.id)
-    ).all()
+    )]
+
+
+def every_load(session: Session, metric: str, *, days: int = 7, condition: str | None = None,
+               fingerprints: Collection[str] | None = None, now: datetime | None = None,
+               rows: StoredLoads | None = None) -> LabLoads:
+    """Every load of the last ``days`` under one load ``condition`` (None: an ordinary link).
+    ``rows`` are those days' loads when the caller has them (`stored`)."""
+    readers = lab._FROM_RECORD
+    if metric not in readers:
+        raise MetricRefused(f"the lab reads no {metric!r} from a page load; it reads {', '.join(readers)}")
+    sites = lab.lab_config(get_config(session)).sites
+    rows = stored(session, days=days, now=now) if rows is None else rows
     loads: dict[tuple[str, str], list[LabLoad]] = defaultdict(list)
     unmeasured: Counter[tuple[str, str]] = Counter()
-    stored: Counter[str] = Counter()
+    seen: Counter[str] = Counter()
     left_out: dict[tuple[str, str], Counter[str]] = defaultdict(Counter)
     for sample, run, fp in rows:
         if not fp or (fingerprints and fp not in fingerprints) or lab.load_condition(run, sample) != condition:
             continue
         rec = sample.record
         key = (lab._site_of(rec.host, sites), fp)
-        stored[fp] += 1
+        seen[fp] += 1
         reason = lab.why_not_counted(rec, run, fp)
         value = readers[metric](rec)
         if reason:
@@ -104,9 +115,9 @@ def every_load(session: Session, metric: str, *, days: int = 7, condition: str |
     names = profile_names.names_for(session, {fp for _site, fp in keys}) if keys else {}
     return LabLoads(
         days=days, metric=metric, unit=_UNITS[metric] if metric in _UNITS else "ms", metrics=list(readers),
-        condition=condition, profiles=_by_profile(stored, left_out, names),
+        condition=condition, profiles=_by_profile(seen, left_out, names),
         rows=[_spread(site, fp, names[fp] if fp in names else fp, loads[(site, fp)],
                       unmeasured[(site, fp)], left_out[(site, fp)]) for site, fp in keys])
 
 
-__all__ = ["MIN_FOR_SPREAD", "OUTLIER_WIDTHS", "MetricRefused", "every_load"]
+__all__ = ["MIN_FOR_SPREAD", "OUTLIER_WIDTHS", "MetricRefused", "every_load", "stored"]
