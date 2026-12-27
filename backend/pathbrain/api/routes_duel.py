@@ -388,7 +388,7 @@ def _leg_progress(session: Session, live: dict | None) -> None:
     if run is None:
         return
     if run.status in (RunStatus.RUNNING, RunStatus.PENDING):
-        leg["run"] = _run_entry(run, _per_iteration_estimate(session), holder=None, parent_id=None)
+        leg["run"] = _run_entry(session, run, _per_iteration_estimate(session), holder=None, parent_id=None)
     else:
         # The run has landed; the ring is scoring it and choosing the next leg.
         leg["run"] = {

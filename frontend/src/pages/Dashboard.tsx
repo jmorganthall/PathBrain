@@ -7,7 +7,7 @@
 // ring, then the time series, the per-metric breakdown and the latest run's waterfall.
 // Every number here already exists on an endpoint; this page arranges them so the state
 // of the system reads at a glance rather than as a column of prose.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link as RouterLink } from "react-router-dom";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -66,7 +66,7 @@ import TestDesktopCard from "../components/dashboard/TestDesktopCard";
 import ActiveJobs from "../components/dashboard/ActiveJobs";
 import { sopsColor } from "../theme";
 import { useMetricMeta } from "../utils/metrics";
-import { fmtDateTime, fmtDuration, fmtNum, parseApiDate, runRemainingMs } from "../utils/format";
+import { fmtDateTime, fmtDuration, fmtNum, parseApiDate, runRemainingMs, runTotalMs } from "../utils/format";
 import { useNow } from "../utils/useNow";
 import { axisColor } from "../utils/axisColors";
 import { useMethodology } from "../utils/methodology";
@@ -358,15 +358,19 @@ export default function Dashboard() {
   const now = useNow(activeRun || testActive);
   const testStartedMs = currentTest?.started_at ? parseApiDate(currentTest.started_at).getTime() : null;
   const testElapsedMs = testActive && testStartedMs != null ? Math.max(0, now - testStartedMs) : 0;
-  const testTotalMs = (currentTest?.duration_s ?? 0) * 1000;
-  const testRemainMs = testActive ? Math.max(0, testTotalMs - testElapsedMs) : 0;
+  // The server's estimate of when its last round is done, counted down between polls. Without one,
+  // what is left of the time asked for.
+  const testLeft = currentTest?.seconds_left;
+  const testDoneAt = useMemo(() => (testLeft == null ? null : Date.now() + testLeft * 1000), [currentTest, testLeft]);
+  const testRemainMs = testActive ? Math.max(0, testDoneAt != null ? testDoneAt - now : (currentTest?.duration_s ?? 0) * 1000 - testElapsedMs) : 0;
+  const testTotalMs = testElapsedMs + testRemainMs;
   const testPct = testActive && testTotalMs > 0 ? Math.min(100, (testElapsedMs / testTotalMs) * 100) : 0;
   const latestEtaMs =
     latest && isRunning(latest.status)
-      ? runRemainingMs(latest.started_at, latest.iterations, estimate?.per_iteration_ms, now)
+      ? runRemainingMs(latest.started_at, latest.iterations, estimate, now)
       : null;
   const maxIterations = estimate?.max_iterations ?? 20;
-  const etaMs = estimate?.per_iteration_ms != null ? estimate.per_iteration_ms * iterations : null;
+  const etaMs = runTotalMs(estimate, iterations);
   // Say what the ETA rests on: an iteration priced from the last half hour is a different
   // claim from one priced off runs from this morning, and the reader should know which.
   const etaSource =
@@ -901,7 +905,7 @@ export default function Dashboard() {
                     <Stack spacing={1}>
                       <Stack direction="row" justifyContent="space-between" alignItems="center">
                         <Typography variant="body2">
-                          Testing · {fmtDuration(testRemainMs)} left · {currentTest?.iterations_run ?? 0} it ·{" "}
+                          Testing · {testRemainMs > 0 ? `~${fmtDuration(testRemainMs)} left` : "finishing"} · {currentTest?.iterations_run ?? 0} it ·{" "}
                           {currentTest?.runs_created ?? 0} run{(currentTest?.runs_created ?? 0) === 1 ? "" : "s"}
                         </Typography>
                         <Button size="small" color="warning" variant="outlined" onClick={handleCancelTest}>

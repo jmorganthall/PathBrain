@@ -27,6 +27,7 @@ import Loading from "../components/Loading";
 import PageHeader from "../components/PageHeader";
 import TestingHoursDialog from "../components/TestingHoursDialog";
 import { useQueuedAction } from "../hooks/useQueuedAction";
+import { aboutTime } from "../utils/format";
 
 const POLL_MS = 10_000;
 /** While a forced test runs, so its progress keeps up. */
@@ -179,7 +180,8 @@ export default function Devices() {
               </Stack>
               <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>
                 {plan?.what}
-                {plan?.loads ? ` About ${plan.loads.toLocaleString()} page loads on the PC.` : ""} Your firewall settings don&apos;t change.
+                {plan?.loads ? ` About ${plan.loads.toLocaleString()} page loads on the PC.` : ""}
+                {plan?.seconds ? ` Done in ${aboutTime(plan.seconds)}.` : ""} Your firewall settings don&apos;t change.
               </Typography>
             </CardContent>
           </Card>
@@ -222,7 +224,7 @@ export default function Devices() {
       {queue.dialog}
       {hoursOf && <TestingHoursDialog device={hoursOf} onClose={() => setHoursOf(null)} onSave={(h) => saveHours(hoursOf, h)} />}
       {asking && view && (
-        <ForceTestDialog name={asking.device ?? "the unnamed PC"} seconds={asking.minutes === null ? view.forced_seconds : asking.minutes * 60}
+        <ForceTestDialog name={asking.device ?? "the unnamed PC"} seconds={(asking.minutes === null ? view.devices.find((d) => d.kind === "pc" && d.name === asking.device)?.forced_seconds : view.plans.find((p) => p.minutes === asking.minutes)?.seconds) ?? null}
           action={asking.minutes === null ? undefined : `Start the ${asking.minutes} minute test`}
           onCancel={() => setAsking(null)} onConfirm={() => void force(asking.device, asking.minutes)} />
       )}

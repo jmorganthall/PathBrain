@@ -13,6 +13,7 @@ from pathbrain import coordinator, desktop, forced_test, job_queue, lab, lab_loa
 from pathbrain.config import get_settings
 from pathbrain.config_store import save_config
 from pathbrain.database import session_scope
+from pathbrain.device_times import RoundTimes
 from pathbrain.domain.lab import LabConfig
 from pathbrain.models import FirewallWrite, LabSample, Run, RunStatus, Score
 
@@ -240,7 +241,11 @@ def test_each_length_says_what_it_would_do(client, monkeypatch):
 
 def test_how_many_rounds_fit():
     cfg = LabConfig()  # five sites, three loads each
-    assert test_plans._short_loads(1, cfg) == 10  # two passes over five sites
-    assert test_plans._short_loads(5, cfg) == 45  # three full rounds
-    assert test_plans._session_loads(5, cfg, 30.0) == 45  # 90 s on the PC, 30 s on the NAS, in turns
-    assert test_plans._session_loads(30, cfg, None) is None
+    took = RoundTimes(page_s=6, handover_s=0)
+    assert test_plans._short(1, cfg, took) == (10, 60)  # two passes over five sites
+    assert test_plans._short(5, cfg, took) == (45, 270)  # three full rounds
+    assert test_plans._session(5, cfg, 30.0, took) == (45, 360)  # 90 s on the PC, 30 s on the NAS, in turns
+    assert test_plans._session(30, cfg, 60.0, took) == (75, 5 * 390), "the last round is finished after the 30 minutes"
+    assert test_plans._session(30, cfg, None, took) == (None, None)
+    slow = RoundTimes(page_s=15, handover_s=30)
+    assert test_plans._short(5, cfg, slow) == (15, 255), "a slower PC gets fewer rounds into the same time"

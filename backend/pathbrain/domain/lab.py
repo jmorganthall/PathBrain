@@ -283,6 +283,30 @@ class LabRound(BaseModel):
     link: Optional[PcLink] = None  # None means nobody has set how the PC is connected
 
 
+#: The guess before anything was measured: a page's load, the settle time and the blank page after.
+PAGE_GUESS_S = 6.0
+#: Half of the 30 seconds between two asks, plus opening the tab.
+HANDOVER_GUESS_S = 20.0
+
+
+class RoundTimes(BaseModel):
+    """What one round on a PC takes, from past rounds (`pathbrain.device_times`)."""
+
+    page_s: float = PAGE_GUESS_S
+    handover_s: float = HANDOVER_GUESS_S
+    rounds: int = 0  # how many past rounds this rests on
+    #: ``own``: this PC's rounds. ``others``: with other PCs' rounds. ``guess``: too few anywhere.
+    basis: Literal["own", "others", "guess"] = "guess"
+
+    def loading_s(self, pages: int) -> float:
+        """From the first page to the last."""
+        return self.page_s * pages
+
+    def round_s(self, pages: int) -> float:
+        """The PC's whole turn."""
+        return self.handover_s + self.loading_s(pages)
+
+
 class LiveRound(BaseModel):
     """The round being measured now, load by load. For showing only: what counts is the
     finished round, stored whole, so one that stops part-way leaves nothing behind."""
