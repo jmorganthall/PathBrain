@@ -112,6 +112,7 @@ def current_window(session: Session, config: dict, *, device: str | None = None,
     return LabWindow(open=True, window_id=run.id, fingerprint=fp,
                      sites=list(cfg.sites), loads_per_site=turn.loads_per_site or cfg.loads_per_site,
                      reason="run_in_progress", wait_ms=max(0, round(1000 * (turn.ready_at - time.monotonic()))),
+                     stagger_ms=turn.stagger_ms,
                      forced=turn.forced or turn.any_time, settings=cfg.pages)
 
 
@@ -201,6 +202,8 @@ def why_not_counted(rec: LabRecord, run: Run, fingerprint: str | None) -> str | 
     one rule every lab reading applies: the run finished (`FINISHED`) under a known profile, the
     load was recorded inside it, the page was visible while it painted, and the extension flagged
     nothing else wrong (`FLAG_WORDS`). Being slow is never a reason: a slow load is a result."""
+    if run.status == RunStatus.STAGGER_TRIAL:
+        return "an experiment with how pages are loaded"
     if run.status not in FINISHED or not fingerprint:
         return "its test stopped early"
     at = _parse(rec.recorded_at)

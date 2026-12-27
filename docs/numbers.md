@@ -34,6 +34,8 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 | Pairs per settled matchup in a NAS trial | 20 | `nas_trial.MATCH_PAIRS` | Then the next matchup starts |
 | Days a NAS trial's pairs count | 30 | `nas_trial.DAYS` | |
 | Failed tries before a NAS trial leaves a matchup for the night | 3 | `nas_trial.TRIES` | |
+| Time between page starts in the staggered loading test, in ms | 2000 | `stagger_trial.STAGGER_MS` | Josh: "maybe 2 seconds each" |
+| Rounds in the staggered loading test | 12 | `stagger_trial.ROUNDS` | Every profile is measured both ways once a round |
 | Fastest profiles that play each other at a time, day and night | 4 | `matchmaking.FIELD` | More means more matchups before any is settled |
 | Percent one pair can be off | 3 | `matchmaking.UNSURE_PCT` | A guess. A profile with few pairs is placed this much better, so one unlucky test doesn't bury it |
 | Firewall errors in a row that end a night | 3 | `night.ERRORS` | |

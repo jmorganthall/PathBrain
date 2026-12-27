@@ -72,7 +72,7 @@ The head-to-head engine (`backend/pathbrain/`):
   `pc_rank.py`, `pc_links.py`, `pc_keys.py` — the PCs, their hours, speed, connection and keys.
 - `test_queue.py` — the one queue of tests on a PC: whose turn it is, switching, measuring, stopping,
   and putting Josh's settings back. All-day pairs (`allday.py`), the first look (`first_look.py`),
-  NAS trial nights (`nas_trial.py`), the night (`night.py`) and Force test now (`forced_test.py`) are
+  NAS trial nights (`nas_trial.py`), the staggered loading test (`stagger_trial.py`), the night (`night.py`) and Force test now (`forced_test.py`) are
   its sources: they only say which profile they want next. A new kind of test is one more source.
   With the PC not deciding, or `night.light_first` off, the old night race (`duel.py`, through
   `runner.py` or `pc_leg.py`) runs instead and hands out its own turns; nothing else may

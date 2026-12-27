@@ -360,7 +360,7 @@ def ready(now: datetime | None = None, chosen: str | None = None) -> bool:
 
 
 def give_turn(run_id: int, cfg: LabConfig, *, forced: LabCheckIn | None = None,
-              ready_at: float = 0.0, stopped: Callable[[], bool] = lambda: False, beat: Callable[[], None] = lambda: None,
+              ready_at: float = 0.0, stagger_ms: int | None = None, stopped: Callable[[], bool] = lambda: False, beat: Callable[[], None] = lambda: None,
               poll_s: float = 0.5) -> str:
     """Hold ``run_id`` open while the desktop measures its profile. ``forced`` gives the turn to
     that PC even while someone is using it. ``ready_at``, on the monotonic clock: the PC gets ready
@@ -380,7 +380,7 @@ def give_turn(run_id: int, cfg: LabConfig, *, forced: LabCheckIn | None = None,
             _any_time.add(run_id)
         _answered.clear()
         _turn = LabTurn(run_id=run_id, device=picked.device, forced=forced is not None, any_time=any_time,
-                        loads_per_site=cfg.loads_per_site, sites=list(cfg.sites), ready_at=ready_at)
+                        loads_per_site=cfg.loads_per_site, sites=list(cfg.sites), ready_at=ready_at, stagger_ms=stagger_ms)
         _live = LiveRound(run_id=run_id, device=picked.device, expected=len(cfg.sites) * cfg.loads_per_site)
     began = time.monotonic()
     started_at: float | None = None

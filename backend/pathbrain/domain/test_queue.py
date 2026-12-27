@@ -45,6 +45,8 @@ class Want(BaseModel):
     completes: bool = False
     #: A person asked for it now, so it is measured even while someone uses the PC.
     forced: bool = False
+    #: Load the sites beside one another, started this far apart (`stagger_trial`). None: one at a time.
+    stagger_ms: Optional[int] = None
 
 
 class Outcome(BaseModel):

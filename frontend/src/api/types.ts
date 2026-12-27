@@ -5403,3 +5403,38 @@ export interface ResultsTable {
   unread_tests: number;
   running: ResultsRunning | null;
 }
+
+export type StaggerMeasure = "first_paint" | "largest_paint" | "wait_after_first_paint" | "longest_freeze";
+
+/** One measure on one site, over every profile and round, in ms. */
+export interface StaggerSite {
+  site: string;
+  measure: StaggerMeasure;
+  pairs: number;
+  one_at_a_time: number;
+  /** Below 0: faster staggered. */
+  slower_staggered: number;
+  scatter_one_at_a_time: number;
+  scatter_staggered: number;
+}
+
+/** One measure on one profile against SQM off, in ms. Above 0: slower than SQM off. */
+export interface StaggerProfile {
+  fingerprint: string;
+  measure: StaggerMeasure;
+  one_at_a_time: number;
+  staggered: number;
+}
+
+export interface StaggerTrialView {
+  state: "none" | "waiting" | "testing" | "done";
+  says: string;
+  cannot: string | null;
+  devices: string[];
+  trial: { device: string; started_at: string; finished_at: string | null; pairs: unknown[] } | null;
+  names: Record<string, string>;
+  pairs_planned: number;
+  sites: StaggerSite[];
+  profiles: StaggerProfile[];
+  loads: { staggered: boolean; loads: number; usable: number }[];
+}
