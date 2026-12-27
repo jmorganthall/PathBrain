@@ -362,7 +362,7 @@ def dropped_loads(session: Session, *, since: datetime) -> DroppedLoads:
                 counted += 1
                 if rec.fcp_ms is None or rec.lcp_ms is None:
                     out.counted_without_a_paint += 1
-            elif run.status != RunStatus.COMPLETE:
+            elif run.status not in lab.JUDGED:
                 out.run_did_not_complete += 1
             elif not fp:
                 out.profile_unknown += 1

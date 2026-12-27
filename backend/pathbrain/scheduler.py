@@ -342,6 +342,11 @@ def _loop(stop: threading.Event) -> None:
 
             run_now.watch()
 
+            # Settings all-day testing could not put back come before anything new starts.
+            from . import allday
+
+            allday.keep_promises()
+
             # The nightly schedules are checked BEFORE the busy gate below, because they
             # do not need the pipeline free: both engines take the coordination lock on
             # their own thread and queue behind whatever is running. Checking them after
@@ -383,6 +388,11 @@ def _loop(stop: threading.Event) -> None:
             from . import crown_follower
 
             if crown_follower.step():
+                stop.wait(_TICK_SECONDS)
+                continue
+
+            # A pair of all-day testing, when it is on and due. Its own thread holds the lock.
+            if allday.step(hold=hold_scheduled):
                 stop.wait(_TICK_SECONDS)
                 continue
 

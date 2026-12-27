@@ -23,6 +23,9 @@ import type {
   QueuePlacement,
   LabMatchups,
   LabStatus,
+  AlldayDetail,
+  AlldayView,
+  TestingHours,
   BrowserClient,
   ConfigSnapshot,
   DiscoverResponse,
@@ -730,6 +733,15 @@ export const api = {
     ),
   setPcLink: (device: string | null, link: PcLink | null) =>
     request<void>("/devices/link", { method: "PUT", body: JSON.stringify({ device, link }) }),
+  setPcHours: (device: string | null, hours: TestingHours) =>
+    request<void>("/devices/hours", { method: "PUT", body: JSON.stringify({ device, hours }) }),
+  allday: () => request<AlldayView>("/allday"),
+  alldayDetail: () => request<AlldayDetail>("/allday/detail"),
+  setAllday: (change: { enabled?: boolean; profiles?: string[] }) =>
+    request<AlldayView>("/allday", { method: "PUT", body: JSON.stringify(change) }),
+  pauseAllday: () =>
+    request<AlldayView>("/allday/pause", { method: "POST", body: JSON.stringify({ timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }) }),
+  resumeAllday: () => request<AlldayView>("/allday/resume", { method: "POST" }),
   disconnectPc: (device: string) => request<void>("/devices/disconnect", { method: "POST", body: JSON.stringify({ device }) }),
   lockTest: (device: string | null) => request<LockTest>("/devices/lock-test", { method: "POST", body: JSON.stringify({ device }) }),
   forceTestStop: () => request<ForcedTest | null>("/devices/force/stop", { method: "POST" }),

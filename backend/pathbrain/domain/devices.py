@@ -8,9 +8,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.types import JSON, TypeDecorator
 
 from .lab import PcLink, SelfUpdate
+from .testing_hours import TestingHours
 
 #: What a connected PC is doing (`desktop.connected`).
-PcState = Literal["measuring", "ready", "in_use", "gone"]
+PcState = Literal["measuring", "ready", "in_use", "off_hours", "gone"]
 
 
 class MachineReport(BaseModel):
@@ -72,7 +73,7 @@ class TestDevice(BaseModel):
     kind: Literal["server", "pc"]
     name: Optional[str] = None  # None means the PC's extension was given no name
     #: ``idle`` and ``waiting`` (for a PC's turn to end) are the server's; the rest a PC's.
-    state: Literal["measuring", "ready", "in_use", "gone", "idle", "waiting"]
+    state: Literal["measuring", "ready", "in_use", "off_hours", "gone", "idle", "waiting"]
     #: Is it the PC the next test would use, as things stand? Always true for the server.
     joins_next_test: bool = False
     last_seen: Optional[datetime] = None  # None means not heard from since PathBrain started
@@ -90,6 +91,8 @@ class TestDevice(BaseModel):
     #: It was connected with Connect this browser, so it has a key of its own to take back.
     has_key: bool = False
     link: Optional[PcLink] = None  # as set by a person. None means the server, or not set
+    hours: Optional[TestingHours] = None  # None means the server, or any time it is idle
+    opens_at: Optional[datetime] = None  # when its next hours begin. None: they are on, or it has none
     rank: Optional[PcRank] = None  # None means the server, or it hasn't reported its specs yet
     locked_ok: Optional[bool] = None  # `LabCheckIn.locked_ok`. None: not known yet, or the server
     clock_skew_s: Optional[float] = None  # set only when it is off by enough to lose page loads

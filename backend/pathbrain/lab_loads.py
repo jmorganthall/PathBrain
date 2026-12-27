@@ -18,7 +18,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import lab, profile_names
-from .background_load import condition_of
 from .config_store import get_config
 from .domain.lab import LabLoad, LabLoads, LeftOut, ProfileLoads, SiteSpread
 from .models import LabSample, Run, RunStatus
@@ -86,7 +85,7 @@ def every_load(session: Session, metric: str, *, days: int = 7, condition: str |
     stored: Counter[str] = Counter()
     left_out: dict[tuple[str, str], Counter[str]] = defaultdict(Counter)
     for sample, run, fp in rows:
-        if not fp or (fingerprints and fp not in fingerprints) or condition_of(run.background_load) != condition:
+        if not fp or (fingerprints and fp not in fingerprints) or lab.load_condition(run, sample) != condition:
             continue
         rec = sample.record
         key = (lab._site_of(rec.host, sites), fp)
@@ -99,7 +98,7 @@ def every_load(session: Session, metric: str, *, days: int = 7, condition: str |
             unmeasured[key] += 1
         else:
             loads[key].append(LabLoad(run_id=run.id, at=rec.recorded_at, value=float(value),
-                                      device=sample.device, link=sample.link,
+                                      device=sample.device, link=sample.link, any_time=sample.any_time,
                                       forced=run.status == RunStatus.FORCED))
     keys = sorted({*loads, *unmeasured, *left_out})
     names = profile_names.names_for(session, {fp for _site, fp in keys}) if keys else {}

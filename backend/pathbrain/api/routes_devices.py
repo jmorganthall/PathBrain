@@ -4,10 +4,11 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
-from .. import devices, forced_test, lab, lock_test, pc_keys, pc_links, pc_rank
+from .. import devices, forced_test, lab, lock_test, pc_keys, pc_links, pc_rank, testing_hours
 from ..config_store import get_config
 from ..database import get_session
 from ..domain.devices import DevicesView, ForceAnswer, ForceAsk, ForcedTest, LinkChoice, LockTest, PcName
+from ..domain.testing_hours import HoursChoice
 from .routes_lab import _quiet
 
 router = APIRouter()
@@ -25,6 +26,16 @@ def set_link(choice: LinkChoice, session: Session = Depends(get_session)) -> Res
     """Say whether a PC is wired or on Wi-Fi. It counts from the next page loads on."""
     pc_links.choose(session, choice.device, choice.link)
     pc_rank.refresh(session)
+    return Response(status_code=204)
+
+
+@router.put("/devices/hours", response_class=Response, status_code=204)
+def set_hours(choice: HoursChoice, session: Session = Depends(get_session)) -> Response:
+    """Set when a PC may measure, and whether it must be idle then. No windows: any time it is idle."""
+    try:
+        testing_hours.choose(session, choice.device, choice.hours)
+    except testing_hours.HoursRefused as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return Response(status_code=204)
 
 
