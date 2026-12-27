@@ -29,6 +29,9 @@ export interface RunSummary {
 
 export interface RunEstimate {
   per_iteration_ms: number | null;
+  /** What a PC's turn adds to each run, from that PC's own past rounds; null: no PC would join. */
+  pc_turn_ms: number | null;
+  chunk_iterations: number; // a longer request is done as several runs of at most this many
   based_on_runs: number;
   // Which tier of the recent-first ladder answered ("recent" = last 30 min, "today" = last
   // 6 h, "history" = the last few runs whatever their age), and what it rests on.
@@ -1334,6 +1337,8 @@ export interface CurrentTest extends QueuePlacement {
   started_at: string | null;
   finished_at: string | null;
   lock_owner?: string | null;
+  /** Until its last round is done, estimated; null: not running, or nothing timed yet. */
+  seconds_left?: number | null;
 }
 
 export interface BaselinePipeState {
@@ -5037,6 +5042,7 @@ export interface TestPlan {
   start: "session" | "quick" | "confirm" | "unavailable";
   device: string | null;
   loads: number | null; // null: not known yet
+  seconds: number | null; // about how long it all takes; null: unknown
   what: string;
 }
 
@@ -5050,6 +5056,8 @@ export interface ForcedTest {
   asked_at: string;
   page: number;
   pages: number;
+  /** Estimated from that PC's own past rounds. While queued: how long it takes once it starts. */
+  seconds_left: number | null;
 }
 
 /** A PC's latest finished forced test; never compared with idle results. */
@@ -5119,6 +5127,10 @@ export interface TestDevice {
   name: string | null;
   state: "measuring" | "ready" | "in_use" | "gone" | "idle" | "waiting";
   joins_next_test: boolean;
+  seconds_left: number | null; // while it measures: until it is done, estimated
+  /** What one full round takes on this PC, and what that rests on; null: the server. */
+  round: { seconds: number; rounds: number; basis: "own" | "others" | "guess" } | null;
+  forced_seconds: number | null; // what Force test now takes; null: the server
   last_seen: string | null;
   last_measured: string | null;
   tests: number;
@@ -5150,7 +5162,6 @@ export interface DevicesView {
   decides_crown: boolean;
   extension_version: string | null;
   forced: ForcedTest | null;
-  forced_seconds: number;
   plans: TestPlan[];
 }
 

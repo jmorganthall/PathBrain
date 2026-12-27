@@ -9,8 +9,8 @@ from __future__ import annotations
 from sqlalchemy import distinct, func, select
 from sqlalchemy.orm import Session
 
-from . import desktop, extension_package, forced_test, lock_test, pc_keys, pc_links, pc_rank, test_plans
-from .domain.devices import DevicesView, TestDevice
+from . import desktop, device_times, extension_package, forced_test, lock_test, pc_keys, pc_links, pc_rank, test_plans
+from .domain.devices import DevicesView, RoundEstimate, TestDevice
 from .domain.lab import LAB_METRICS, LabConfig
 from .lab import METRIC_WORDS, as_utc
 from .models import LabSample, Run, RunStatus
@@ -24,15 +24,16 @@ SERVER_MEASURES = {"browser": "page loads (headless browser)", "icmp": "ping", "
                    "tcp": "TCP connect", "tls": "TLS handshake", "http": "downloads"}
 
 
-def _server(session: Session) -> TestDevice:
-    running = session.scalars(select(Run.id).where(Run.status == RunStatus.RUNNING)
+def _server(session: Session, cfg: LabConfig) -> TestDevice:
+    running = session.scalars(select(Run).where(Run.status == RunStatus.RUNNING)
                               .order_by(Run.started_at.desc()).limit(1)).first()
     tests, last = session.execute(
         select(func.count(Run.id), func.max(Run.finished_at)).where(Run.status == RunStatus.COMPLETE)).one()
     state = "idle"
     if running is not None:
-        state = "waiting" if desktop.turn_run_id() == running else "measuring"
+        state = "waiting" if desktop.turn_run_id() == running.id else "measuring"
     return TestDevice(kind="server", name="NAS (PathBrain server)", state=state, joins_next_test=True,
+                      seconds_left=device_times.run_seconds_left(session, running, cfg) if running is not None else None,
                       last_measured=as_utc(last), tests=tests, measures=[SERVER_MEASURES[p.name] for p in iter_plugins()
                                                                  if p.name in SERVER_MEASURES])
 
@@ -65,10 +66,13 @@ def view(session: Session, cfg: LabConfig, *, token_set: bool) -> DevicesView:
         pc.link = links[name] if name in links else None
         pc.rank = ranks[name] if name in ranks else None
         pc.lock_test = lock_test.latest(name)
+        took = device_times.times(session, name)
+        pc.round = RoundEstimate(seconds=took.round_s(device_times.pages(cfg)), rounds=took.rounds, basis=took.basis)
+        pc.forced_seconds = forced_test.about_seconds(session, name, None, cfg)
+        pc.seconds_left = device_times.left_in_turn(session) if pc.state == "measuring" else None
         pc.last_forced = forced_test.latest_result(session, name, cfg)
     listed = sorted(pcs.values(), key=lambda d: (d.state == "gone", d.rank.place if d.rank else len(pcs) + 1, d.name or ""))
     return DevicesView(
-        devices=[_server(session), *listed], plans=test_plans.plans(session, listed, cfg, token_set=token_set),
+        devices=[_server(session, cfg), *listed], plans=test_plans.plans(session, listed, cfg, token_set=token_set),
         pc_testing_on=cfg.enabled, token_set=token_set, chosen=cfg.device, sites=cfg.sites, decides_crown=cfg.decides_crown,
-        extension_version=extension_package.version(), forced=forced_test.current(),
-        forced_seconds=forced_test.about_seconds(cfg))
+        extension_version=extension_package.version(), forced=forced_test.current())

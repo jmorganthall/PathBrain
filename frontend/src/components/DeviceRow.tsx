@@ -18,7 +18,8 @@ import StorageIcon from "@mui/icons-material/Storage";
 import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 
 import type { DevicesView, ForcedResult, ForcedTest, PcLink, TestDevice } from "../api/types";
-import { fmtAgo, parseApiDate } from "../utils/format";
+import { aboutTime, fmtAgo, parseApiDate } from "../utils/format";
+import { useNow } from "../utils/useNow";
 
 interface Props {
   device: TestDevice;
@@ -40,6 +41,16 @@ const titled = (t: ForcedTest) => (t.minutes === null ? "Forced test" : t.minute
 /** Is that PC in the middle of its lock test? It doesn't check in meanwhile. */
 const lockTesting = ({ lock_test: test }: TestDevice) =>
   !!test && !test.done && Date.now() - parseApiDate(test.at).getTime() < 5 * 60_000;
+
+/** An estimate of the time left, counting down between polls. */
+function TimeLeft({ seconds, starts = false }: { seconds: number; /** It begins a sentence. */ starts?: boolean }) {
+  const now = useNow(true);
+  const [from, setFrom] = useState({ seconds, at: Date.now() });
+  useEffect(() => setFrom({ seconds, at: Date.now() }), [seconds]);
+  const left = from.seconds - Math.max(0, now - from.at) / 1000;
+  const text = left > 0 ? `${aboutTime(left)} left` : "almost done";
+  return <>{starts ? `${sentence(text)}.` : text}</>;
+}
 
 type Tone = "success" | "info" | "warning" | "off";
 const TONES: Record<Tone, string> = { success: "success.main", info: "info.main", warning: "warning.main", off: "text.disabled" };
@@ -102,6 +113,9 @@ function Progress({ test, onStop }: { test: ForcedTest; onStop: () => void }) {
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <Typography variant="body2" role="status" sx={{ mb: 0.75, fontVariantNumeric: "tabular-nums" }}>
           {titled(test)}: {going ? `${test.minutes === null ? "" : `round ${test.round}, `}page ${page} of ${test.pages}` : test.message}
+          {test.seconds_left !== null && (test.state === "queued"
+            ? ` Takes ${aboutTime(test.seconds_left)} once it starts.`
+            : <>{going ? ", " : " "}<TimeLeft seconds={test.seconds_left} starts={!going} /></>)}
         </Typography>
         <LinearProgress aria-label={titled(test)} variant={going ? "determinate" : "indeterminate"} value={going ? (100 * (page - 1)) / test.pages : undefined} />
       </Box>
@@ -229,6 +243,12 @@ function Facts(props: Props) {
       <Fact label="Last test">{device.last_measured ? fmtAgo(device.last_measured) : "None yet"}</Fact>
       {device.tests > 0 && <Fact label="So far">{count(device.tests, "test")}{device.pages ? `, ${count(device.pages, "page")}` : ""}</Fact>}
       {pc && <Fact label="Rank">{rankText(device, view)}</Fact>}
+      {device.round && (
+        <Fact label="One round takes">
+          {sentence(aboutTime(device.round.seconds))}
+          {device.round.basis === "own" ? `, from its last ${device.round.rounds}` : device.round.basis === "others" ? ", going by other PCs too" : ", a guess for now"}
+        </Fact>
+      )}
       {pc && <Connection {...props} />}
       {device.locked_ok && <Fact label="While locked">Can measure</Fact>}
       {device.extension_version && (
@@ -297,7 +317,10 @@ export default function DeviceRow(props: Props) {
             <Typography component="span" sx={{ display: "block", fontWeight: 600, lineHeight: 1.35, overflowWrap: "anywhere" }}>{nameOf(device)}</Typography>
             <Typography component="span" variant="body2" color="text.secondary" sx={{ display: "flex", alignItems: "baseline", gap: 1, mt: 0.25 }}>
               <Box component="span" aria-hidden sx={{ width: 8, height: 8, borderRadius: "50%", flexShrink: 0, bgcolor: TONES[status.tone] }} />
-              {status.text}
+              <span>
+                {status.text}
+                {!running && device.seconds_left !== null && <>, <TimeLeft seconds={device.seconds_left} /></>}
+              </span>
             </Typography>
             {!open && problems.map((p) => (
               <Typography key={p.short} component="span" variant="body2" sx={{ display: "flex", alignItems: "center", gap: 0.5, mt: 0.25, ml: "-4px", color: "warning.main" }}>

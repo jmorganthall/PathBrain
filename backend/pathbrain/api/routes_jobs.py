@@ -13,6 +13,7 @@ The adapters don't change those subsystems; they just read state they already ex
 """
 from __future__ import annotations
 
+import math
 from datetime import datetime, timedelta, timezone
 from typing import NamedTuple
 
@@ -25,7 +26,10 @@ from .. import (
     blind_ab,
     challenger,
     current_test,
+    desktop,
+    device_times,
     duel,
+    forced_test,
     jobs,
     profile_names,
     job_queue,
@@ -33,9 +37,13 @@ from .. import (
     refresh,
     sweep,
 )
+from ..config_store import get_config
 from ..database import get_session
+from ..domain.lab import LabConfig
+from ..lab import lab_config
 from ..logging_config import get_logger
 from ..models import Experiment, ExperimentStatus, Run, RunStatus, Sweep, SweepStatus
+from ..runner import CHUNK_ITERATIONS
 
 log = get_logger("api.jobs")
 router = APIRouter()
@@ -293,16 +301,46 @@ def _with_eta(
     return entry
 
 
-def _run_entry(r: Run, est: float | None, holder: str | None, parent_id: str | None) -> dict:
+def _lab_config(session: Session) -> LabConfig:
+    return lab_config(get_config(session))
+
+
+def _run_eta(session: Session, r: Run, est: float | None) -> Eta | None:
+    """A run's time left when a PC is part of it, or None when the NAS measures alone.
+
+    The passes of the NAS are only the first half of such a run: without the PC's turn, priced
+    from that PC's own past rounds (`device_times`), the countdown reached "finishing…" with
+    minutes to go."""
+    cfg = _lab_config(session)
+    if r.status == RunStatus.RUNNING and forced_test.active():
+        test = forced_test.current()
+        left = test.seconds_left if test is not None else None
+        return Eta(None, None) if left is None else Eta(left * 1000.0, "measured")
+    pc_s = device_times.next_turn(session, cfg)
+    if desktop.turn_run_id() != r.id and (pc_s is None or not est):
+        return None
+    if r.status != RunStatus.RUNNING:
+        return Eta((r.iterations or 1) * (est or 0.0) + (pc_s or 0.0) * 1000.0, "queued")
+    left_s, spent = device_times.run_seconds_left(session, r, cfg), _elapsed_ms(r.started_at)
+    if left_s is None or spent is None:
+        return None
+    # A window, not iterations: the bar would sit at 100% for the PC's whole turn.
+    return Eta(left_s * 1000.0, "measured", None, spent + left_s * 1000.0)
+
+
+def _run_entry(session: Session, r: Run, est: float | None, holder: str | None, parent_id: str | None) -> dict:
     """One active benchmark run as a job entry — either a standalone run (parent_id None) or a
     chunk nested under its broader job (parent_id = the group id)."""
     done, total = r.iterations_completed or 0, r.iterations or 1
     if r.status == RunStatus.RUNNING:
         message = f"iteration {min(done + 1, total)}/{total}"
+        turn = desktop.turn()
+        if turn is not None and turn.run_id == r.id:
+            message = f"measuring on {turn.device or 'the unnamed PC'}"
     else:  # PENDING — queued behind the coordination lock; say what it's waiting on.
         message = f"queued — waiting for {holder}" if holder else "queued"
     queued = r.status != RunStatus.RUNNING
-    eta = _eta_ms(
+    eta = _run_eta(session, r, est) or _eta_ms(
         # Only a run that has actually started has a clock to count down: `started_at` is
         # written at the PENDING → RUNNING transition, so falling back to `created_at` here
         # would time a queued run from the moment it joined the queue.
@@ -361,6 +399,14 @@ def _series_parent(session: Session, group: str, children: list[Run]) -> dict:
         total=total,
         queued=queued,
     )
+    pc_s = device_times.next_turn(session, _lab_config(session))
+    if pc_s is not None and total and est:
+        # Every chunk still to run has a turn of the PC's, and so has the one running now.
+        now_on = next((c for c in children if c.status == RunStatus.RUNNING), None)
+        this = _run_eta(session, now_on, est) if now_on is not None else None
+        passes = max(0, total - int(done)) - (max(0, (now_on.iterations or 1) - (now_on.iterations_completed or 0)) if now_on is not None else 0)
+        later = passes * est + math.ceil(passes / CHUNK_ITERATIONS) * pc_s * 1000.0
+        eta = eta._replace(ms=later + ((this.ms or 0.0) if this is not None else 0.0))
     return _with_eta({
         "id": group,
         "kind": "run_series",
@@ -396,10 +442,10 @@ def _active_run_jobs(session: Session) -> list[dict]:
         if r.job_group:
             grouped.setdefault(r.job_group, []).append(r)
         else:
-            out.append(_run_entry(r, est, holder, parent_id=None))
+            out.append(_run_entry(session, r, est, holder, parent_id=None))
     for group, children in grouped.items():
         for c in children:
-            out.append(_run_entry(c, est, holder, parent_id=group))
+            out.append(_run_entry(session, c, est, holder, parent_id=group))
         # Engine groups already emit their own parent (matching id); only the manual series
         # needs one synthesized here.
         if group.startswith("run-series-"):
@@ -666,6 +712,10 @@ def _active_current_test_job(session: Session) -> list[dict]:
     collected = t.get("iterations_run") or 0
     queued = t.get("status") == "pending"
     eta = _eta_ms(started_at=t.get("started_at"), budget_s=t.get("duration_s"), queued=queued)
+    left_s, began = t["seconds_left"], _elapsed_ms(t["started_at"])
+    if not queued and left_s is not None and began is not None:
+        # The round in progress at the deadline is still finished, so the test outlasts it.
+        eta = Eta(left_s * 1000.0, "measured", None, began + left_s * 1000.0)
     return [
         _with_eta({
             "id": f"current_test-{t['id']}",

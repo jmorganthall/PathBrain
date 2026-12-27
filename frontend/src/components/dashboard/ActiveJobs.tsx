@@ -39,11 +39,11 @@ export default function ActiveJobs({ jobs, receivedAt, limit = 4 }: Props) {
       {running.map((j) => {
         const queued = !!j.queued;
         let pct: number | null = null;
-        if (!queued && j.total != null && j.total > 0 && j.current != null) {
-          pct = Math.min(100, (j.current / j.total) * 100);
-        } else if (!queued && j.window_ms != null && j.window_ms > 0 && j.eta_ms != null) {
+        if (!queued && j.window_ms != null && j.window_ms > 0 && j.eta_ms != null) {
           const left = Math.max(0, j.eta_ms - elapsed);
           pct = Math.min(99, ((j.window_ms - left) / j.window_ms) * 100);
+        } else if (!queued && j.total != null && j.total > 0 && j.current != null) {
+          pct = Math.min(100, (j.current / j.total) * 100);
         }
         const eta =
           j.eta_ms == null

@@ -14,17 +14,21 @@ chunk benchmark carries the runner's own read-before/after integrity guarantee.
 """
 from __future__ import annotations
 
+import math
 import threading
 import time
 from datetime import datetime, timezone
 
 from sqlalchemy import select
 
-from . import coordinator, desktop
+from . import coordinator, desktop, device_times
+from .config_store import get_config
 from .database import session_scope
+from .iteration_cost import estimate_ms
+from .lab import lab_config
 from .logging_config import get_logger
 from .session_runtime import describe_failure
-from .models import CurrentTest, CurrentTestStatus
+from .models import CurrentTest, CurrentTestStatus, Run, RunStatus
 from .providers import get_provider
 from .runner import CHUNK_ITERATIONS, run_chunk, teardown_plugins
 from .settings_profile import fingerprint, normalize, summarize
@@ -37,11 +41,42 @@ SHORT_S = 300
 
 # One test at a time. Module state coordinates with the driver thread and carries the
 # cooperative cancel flag (the row only records durable state).
-_state: dict = {"active": False, "id": None, "cancel": False, "thread": None}
+_state: dict = {"active": False, "id": None, "cancel": False, "thread": None, "deadline": None}
 
 
 def active() -> bool:
     return bool(_state.get("active"))
+
+
+def rounds_until(deadline_s: float, round_s: float) -> int:
+    """How many more rounds start before the deadline. The last one is always finished, so a test
+    ends after its deadline, not at it."""
+    return max(0, math.ceil(deadline_s / round_s)) if round_s > 0 else 0
+
+
+def seconds_left() -> float | None:
+    """Until the running test has finished its last round, going by how long the NAS and the PC
+    have been taking. None: no test is running, or nothing was timed yet."""
+    ct_id, deadline = _state["id"], _state["deadline"]
+    if ct_id is None or deadline is None:
+        return None
+    with session_scope() as session:
+        pass_ms = estimate_ms(session)
+        if pass_ms is None:
+            return None
+        ct = session.get_one(CurrentTest, ct_id)
+        short = ct.duration_s <= SHORT_S
+        nas_s = pass_ms / 1000.0 * (1 if short else CHUNK_ITERATIONS)
+        cfg = lab_config(get_config(session))
+        pc_s = device_times.next_turn(session, cfg) or 0.0
+        left = deadline - time.monotonic()
+        if short and pc_s and not ct.runs_created and device_times.left_in_turn(session) is None:
+            left += nas_s  # its time only starts with the PC
+        run = session.scalars(select(Run).where(Run.job_group == f"current_test-{ct_id}",
+                                                Run.status == RunStatus.RUNNING).limit(1)).first()
+        now = device_times.run_seconds_left(session, run, cfg) if run is not None else 0.0
+    now = now or 0.0
+    return now + rounds_until(left - now, nas_s + pc_s) * (nas_s + pc_s)
 
 
 def _current_target() -> tuple[str | None, str | None]:
@@ -117,7 +152,7 @@ def _drive(ct_id: int) -> None:
                 duration_s = ct.duration_s
                 label = ct.target_label or "current settings"
             began = time.monotonic()
-            deadline = began + duration_s
+            deadline = _state["deadline"] = began + duration_s
             short = duration_s <= SHORT_S
             iterations_run = 0
             # Keep collecting until the clock runs out or the user cancels. Each chunk is
@@ -132,7 +167,7 @@ def _drive(ct_id: int) -> None:
                 )
                 pc_began = desktop.round_began()
                 if short and not run_ids and pc_began is not None and pc_began >= began:
-                    deadline = pc_began + duration_s
+                    deadline = _state["deadline"] = pc_began + duration_s
                 run_ids.append(run_id)
                 iterations_run += completed
                 with session_scope() as session:
@@ -163,7 +198,7 @@ def _drive(ct_id: int) -> None:
                 ct.status = final_status
                 ct.error = err
                 ct.finished_at = datetime.now(timezone.utc)
-        _state.update({"active": False, "id": None, "cancel": False})
+        _state.update({"active": False, "id": None, "cancel": False, "deadline": None})
         log.info(
             "Test-current %s finished: %s (%s run(s))", ct_id, final_status.value, len(run_ids)
         )
@@ -193,7 +228,7 @@ def current() -> dict | None:
     """The most recent test-current session (for status polling), or None."""
     with session_scope() as session:
         ct = session.scalars(select(CurrentTest).order_by(CurrentTest.id.desc())).first()
-        return _serialize(ct) if ct else None
+        return {**_serialize(ct), "seconds_left": seconds_left()} if ct else None
 
 
 def reconcile_interrupted_current_tests() -> int:
