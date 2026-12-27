@@ -6,11 +6,12 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from pathbrain import allday, coordinator, desktop, lab, lab_loads, nas_trial, scheduler
+from pathbrain import coordinator, desktop, lab, lab_loads, nas_trial, scheduler, test_queue
 from pathbrain import session_runtime as rt
 from pathbrain.config_store import save_config
 from pathbrain.database import session_scope
 from pathbrain.domain.lab import HeadToHead, LabRecord
+from pathbrain.domain.test_queue import Home
 from pathbrain.models import AlldayPair, LabSample, NasTrialNight, NasTrialPair, PcKey, Run, RunStatus
 from pathbrain.settings_profile import normalize
 
@@ -27,7 +28,6 @@ def _check_in_nas():
 @pytest.fixture()
 def nas(rig, monkeypatch):  # noqa: F811
     """The rival is 40 ms faster than the live settings on the PC, and `rig.nas_gap` ms on the NAS."""
-    monkeypatch.setattr(nas_trial, "get_provider", allday.get_provider)
     monkeypatch.setattr(rt, "FIREWALL_BACKOFF_S", (0.0, 0.0))
     rig.baseline, rig.turns, rig.nas_gap, rig.open = normalize(rig.discover()), [], 40, 0
 
@@ -68,8 +68,8 @@ def nas(rig, monkeypatch):  # noqa: F811
 
     monkeypatch.setattr(desktop, "give_turn", turn)
     yield rig
-    allday.halt("test over", look=True)
-    _until(lambda: not allday.active())
+    test_queue.halt(nas_trial.NAME, "test over")
+    _until(lambda: not test_queue.active())
     with session_scope() as s:
         clean(s)
 
@@ -97,13 +97,14 @@ def _go(rig, monkeypatch, pairs):  # noqa: F811
     def counted(*args):
         begun.append(1)
         if len(begun) == pairs:
-            monkeypatch.setattr(nas_trial, "_may_go_on", lambda *_: False)
+            ends = len(rig.turns) + 4
+            monkeypatch.setattr(test_queue, "_may_go_on", lambda *_: len(rig.turns) < ends)
         return real(*args)
 
     monkeypatch.setattr(nas_trial, "_next", counted)
-    allday._not_before = 0.0
-    assert nas_trial.step()
-    _until(lambda: not allday.active())
+    test_queue._not_before = 0.0
+    assert test_queue.step()
+    _until(lambda: not test_queue.active())
     assert normalize(rig.discover()) == rig.baseline and coordinator.owner() is None
     with session_scope() as s:
         assert s.query(AlldayPair).filter(AlldayPair.finished_at.is_(None)).count() == 0
@@ -168,12 +169,12 @@ def test_a_failure_part_way_puts_the_settings_back_and_shows_as_unfinished(clien
 def test_a_stop_ends_the_night_and_a_booking_can_be_cancelled(client, nas):
     _tonight(client)
     nas.on_leg = lambda n: "wait"
-    assert nas_trial.step()
+    assert test_queue.step()
     _until(lambda: nas.turns)
     assert client.post("/api/nas-trial/stop").json()["state"] == "done"
-    _until(lambda: not allday.active())
-    allday._not_before = 0.0
-    assert not nas_trial.step() and normalize(nas.discover()) == nas.baseline
+    _until(lambda: not test_queue.active())
+    test_queue._not_before = 0.0
+    assert not test_queue.step() and normalize(nas.discover()) == nas.baseline
     assert client.post("/api/nas-trial").json()["state"] == "booked"
     assert client.post("/api/nas-trial/stop").json()["state"] == "done"
 
@@ -188,7 +189,7 @@ def test_the_race_sits_out_only_when_the_nas_is_there(client, nas, monkeypatch):
     desktop.forget(NAS)
     monkeypatch.setitem(scheduler._state, "duel_last_date", None)
     assert scheduler._maybe_run_duel() and len(started) == 1
-    assert not nas_trial.step()
+    assert not test_queue.step()
     # PathBrain restarted during the trial: the race doesn't slip in before the NAS is back.
     with session_scope() as s:
         s.add(NasTrialPair(night_id=s.query(NasTrialNight).one().id, a=nas.home, b=nas.home))
@@ -211,7 +212,8 @@ def test_a_matchup_that_keeps_breaking_off_is_left_for_the_night(client, nas, mo
     with session_scope() as s:
         night = s.query(NasTrialNight).one().id
         live = nas.discover()
-        ask = lambda: nas_trial._next(s, night, live, nas.home, normalize(live))[0]  # noqa: E731
+        home = Home(live=live, baseline=normalize(live), fingerprint=nas.home, sqm_off=False)
+        ask = lambda: nas_trial._next(s, night, home)[0]  # noqa: E731
         assert ask() == (a, b, nas.rival)
         s.add_all([NasTrialPair(night_id=night, a=a, b=b, pc_winner=nas.rival, note="broke off") for _ in range(3)])
         s.flush()
@@ -219,18 +221,18 @@ def test_a_matchup_that_keeps_breaking_off_is_left_for_the_night(client, nas, mo
 
 
 def test_the_real_turn_goes_to_the_nas_only_when_it_is_named(nas, monkeypatch):
-    """`desktop.give_turn` itself: PathBrain never picks the trial device, and doesn't take back its turn."""
+    """`desktop.give_turn` itself: PathBrain never picks the trial device, and gives it the turn it is asked for."""
     with session_scope() as s:
         cfg = lab.lab_config({"lab": {"enabled": True}})
         assert desktop.next_up(NAS) is None and nas_trial._nas(s).device == NAS
     seen = []
 
     def stopped():
-        seen.append((desktop.turn().device, desktop.taken_back(NAS)))
+        seen.append(desktop.turn().device)
         return True
 
     assert nas.give_turn(1, cfg, forced=desktop.seen(NAS), stopped=stopped) == "stopped"
-    assert seen == [(NAS, False)]
+    assert seen == [NAS]
 
 
 @pytest.mark.parametrize("lands", [False, True])
@@ -247,16 +249,29 @@ def test_a_firewall_that_reboots_gets_the_settings_when_it_returns(client, nas, 
     _settled(monkeypatch, nas)
     _tonight(client)
     nas.on_leg = lambda n: nas.dark(500) or "measured" if n == 4 else "measured"
-    allday._not_before = 0.0
-    assert nas_trial.step()
-    _until(lambda: not allday.active())
-    allday._retry_at = 0.0
-    allday.keep_promises()  # still dark
-    assert not nas_trial.step()
+    test_queue._not_before = 0.0
+    assert test_queue.step()
+    _until(lambda: not test_queue.active())
+    test_queue._retry_at = 0.0
+    test_queue.keep_promises()  # still dark
+    assert not test_queue.step()
     nas.dark(0)
-    allday._retry_at = 0.0
-    allday.keep_promises()
-    _until(lambda: not allday.active())
+    test_queue._retry_at = 0.0
+    test_queue.keep_promises()
+    _until(lambda: not test_queue.active())
     assert normalize(nas.discover()) == nas.baseline
     with session_scope() as s:
         assert s.query(AlldayPair).filter(AlldayPair.finished_at.is_(None)).count() == 0
+
+
+def test_a_night_gives_way_inside_a_pair_and_does_not_blame_the_matchup(client, nas, monkeypatch):
+    monkeypatch.setattr(nas_trial, "SAME_PAIRS", 0)
+    _settled(monkeypatch, nas)
+    _tonight(client)
+    monkeypatch.setattr(test_queue, "_may_go_on", lambda *_: len(nas.turns) < 2)
+    test_queue.hurry()
+    assert test_queue.step()
+    _until(lambda: not test_queue.active())
+    assert len(nas.turns) == 2 and normalize(nas.discover()) == nas.baseline
+    with session_scope() as s:
+        assert [p.note for p in s.query(NasTrialPair)] == [nas_trial.GAVE_WAY]

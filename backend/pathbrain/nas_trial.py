@@ -15,8 +15,8 @@ In a pair each machine's two halves are equally far apart: PC, NAS, switch, PC, 
 picks a winner reads (`lab.JUDGED`), and the NAS's own loads are marked ``LabSample.trial``, which
 every reading of a profile leaves out.
 
-The switching, the record of what is owed to the firewall, and putting the settings back are
-all-day testing's (`allday`), as they are for the first look.
+It is a source of tests (`test_queue`). The switching, the record of what is owed to the firewall, and
+putting the settings back are the queue's.
 """
 from __future__ import annotations
 
@@ -29,20 +29,20 @@ from typing import Literal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import allday, coordinator, desktop, first_look, lab, pc_keys, profile_names
+from . import desktop, first_look, lab, pc_keys, profile_names, test_queue
 from .config_store import get_config
 from .database import session_scope
 from .domain.allday import AlldayProfile
-from .domain.lab import HeadToHead, LabCheckIn, LabConfig, LeftOut, WindowReading
+from .domain.lab import HeadToHead, LabCheckIn, LeftOut, WindowReading
 from .domain.nas_trial import NasTrialView, TrialGap, TrialMatch, TrialSide
+from .domain.test_queue import Ask, Home, Outcome, Tests, Want
 from .logging_config import get_logger
 from .models import LabSample, NasTrialNight, NasTrialPair, Run, RunStatus
-from .providers import get_provider
-from .session_runtime import describe_failure
 from .settings_overrides import effective_fingerprint
-from .settings_profile import SQM_OFF_FINGERPRINT, fingerprint, is_sqm_off_profile, normalize
 
 log = get_logger("nas_trial")
+
+NAME = "The NAS trial"
 
 #: Pairs of one profile against itself before the matchups begin.
 SAME_PAIRS = 20
@@ -53,6 +53,8 @@ MATCH_PAIRS = 20
 DAYS = 30
 #: A matchup that broke off this often in one night is left alone for the rest of it.
 TRIES = 3
+#: What a pair says that was given up for something else, or stopped. The matchup isn't to blame.
+GAVE_WAY = "Something else came first."
 
 #: ``(a, b, the one the PC found better)``; a profile against itself has no winner.
 Wanted = tuple[str, str, str | None]
@@ -105,11 +107,11 @@ def stop(session: Session) -> None:
     if night is not None:
         _finish(night, "You stopped it.")
         session.commit()
-        allday.halt("The NAS trial was stopped.", look=True)
+        test_queue.halt(NAME, "The NAS trial was stopped.")
 
 
 def _finish(night: NasTrialNight, note: str | None = None) -> None:
-    night.finished_at, night.note = allday._now(), note or night.note
+    night.finished_at, night.note = first_look._now(), note or night.note
     log.info("NAS trial night %s ended%s", night.id, f": {note}" if note else "")
 
 
@@ -122,7 +124,7 @@ def has_tonight() -> bool:
     away: then the race goes on as usual, unless the trial had begun before PathBrain restarted."""
     with session_scope() as session:
         night = _open(session)
-        if night is None or not _on(night, allday._now(), timedelta(minutes=5)):
+        if night is None or not _on(night, first_look._now(), timedelta(minutes=5)):
             return False
         begun = select(NasTrialPair.id).where(NasTrialPair.night_id == night.id).exists()
         return _nas(session) is not None or bool(session.scalar(select(begun)))
@@ -132,7 +134,7 @@ def has_tonight() -> bool:
 
 
 def _pairs(session: Session) -> list[NasTrialPair]:
-    since = allday._now() - timedelta(days=DAYS)
+    since = first_look._now() - timedelta(days=DAYS)
     return list(session.scalars(select(NasTrialPair).where(NasTrialPair.started_at >= since).order_by(NasTrialPair.id)))
 
 
@@ -146,20 +148,20 @@ def _settled(session: Session) -> list[HeadToHead]:
                   key=lambda h: -abs(h.paint_distance_pct or 0.0))
 
 
-def _next(session: Session, night_id: int, live, home: str, baseline: list[dict]) -> tuple[Wanted, bool]:
+def _next(session: Session, night_id: int, home: Home) -> tuple[Wanted, bool]:
     """The next pair, and whether b goes first: the sides take turns, so two pairs of one matchup
     in a row need three switches, not four. There is always one: with no matchup left to try, a
     profile against itself."""
     pairs = _pairs(session)
     done = Counter((p.a, p.b) for p in pairs if _whole(p))
-    broken = Counter((p.a, p.b) for p in pairs if p.night_id == night_id and p.note is not None)
-    same = (home, home, None)
+    broken = Counter((p.a, p.b) for p in pairs if p.night_id == night_id and p.note not in (None, GAVE_WAY))
+    same = (home.fingerprint, home.fingerprint, None)
     if sum(n for (a, b), n in done.items() if a == b) < SAME_PAIRS:
         return same, False
     wanted: list[Wanted] = []
     for h in _settled(session):
         if broken[(h.a, h.b)] < TRIES and all(
-                first_look._settings_to_reach(fp, live, home, baseline)[1] is None for fp in (h.a, h.b)):
+                first_look._settings_to_reach(fp, home)[1] is None for fp in (h.a, h.b)):
             wanted.append((h.a, h.b, h.a if h.winner == "a" else h.b))
     if not wanted:
         return same, False
@@ -171,50 +173,23 @@ def _next(session: Session, night_id: int, live, home: str, baseline: list[dict]
 # ── The night ───────────────────────────────────────────────────────────────────────────
 
 
-def step(*, hold: bool = False) -> bool:
-    """Scheduler tick: carry on with tonight's trial, if the PC and the NAS are free. True when it did."""
-    if hold or not allday._may_start():
-        return False
-    now = allday._now()
+def due(session: Session, now: datetime) -> Ask | None:
+    night = _open(session)
+    if night is None or now < lab.as_utc(night.starts_at):
+        return None
+    if not _on(night, now):
+        _finish(night)
+        return None
+    return Ask() if _nas(session) is not None else None
+
+
+def failed(why: str) -> None:
+    """Like the race, a night doesn't end on one bad switch."""
     with session_scope() as session:
         night = _open(session)
-        if night is None or now < lab.as_utc(night.starts_at):
-            return False
-        if not _on(night, now):
-            _finish(night)
-            return False
-        device, _why = allday._waiting_for(session, now)
-        if device is None or _nas(session) is None:
-            return False
-        night_id = night.id
-        cfg = lab.lab_config(get_config(session)).model_copy(update={"device": device})
-    allday._launch(_drive, night_id, device, cfg, look=True)
-    return True
-
-
-def _drive(night_id: int, pc: str, cfg: LabConfig) -> None:
-    try:
-        with coordinator.try_hold(allday.OWNER) as lease:
-            _night(night_id, pc, cfg, lease)
-    except coordinator.CoordinatorBusy:
-        pass  # something else got there first
-    except coordinator.LeaseRevoked as exc:
-        log.error("The NAS trial lost the pipeline; the settings go back when it is free: %s", exc)
-    except Exception as exc:  # noqa: BLE001 — recorded, never crash the thread
-        log.exception("NAS trial night %s: an error on the firewall", night_id)
-        with session_scope() as session:
-            session.get_one(NasTrialNight, night_id).note = describe_failure(exc)
-        allday._wait(allday.RETRY_MINUTES)
-    finally:
-        allday._landed()
-
-
-def _may_go_on(night_id: int, pc: str) -> bool:
-    with session_scope() as session:
-        now = allday._now()
-        night = session.get_one(NasTrialNight, night_id)
-        return (allday._stop is None and night.finished_at is None and _on(night, now)
-                and _nas(session) is not None and allday._waiting_for(session, now, pc)[0] == pc)
+        if night is not None:
+            night.note = why
+    test_queue.wait(test_queue.RETRY_MINUTES)
 
 
 def _mark(pair_id: int, **fields) -> None:
@@ -224,78 +199,52 @@ def _mark(pair_id: int, **fields) -> None:
             setattr(pair, name, value)
 
 
-def _night(night_id: int, pc: str, cfg: LabConfig, lease: coordinator.Lease) -> None:
-    """Pair after pair until the night is over or something else waits, then the live settings back."""
-    provider = get_provider()
-    live = allday._at_home = provider.discover()
-    baseline = normalize(live)
-    home = on = fingerprint(baseline)
-    if is_sqm_off_profile(home, baseline):
-        log.info("NAS trial: SQM is off, so there is nothing to go back to")
-        allday._wait(allday.NOTHING_MINUTES)
-        return
+def _begin(night_id: int, a: str, b: str, winner: str | None) -> int:
     with session_scope() as session:
+        pair = NasTrialPair(night_id=night_id, a=a, b=b, pc_winner=winner)
+        session.add(pair)
+        session.flush()
+        return pair.id
+
+
+def tests(home: Home, device: str | None) -> Tests:
+    """Pair after pair until the night is over. In each, the PC and then the NAS measure one half,
+    then both the other. The queue may give way inside a pair, which takes about 7 minutes: that
+    pair is lost, and nobody waits for it."""
+    with session_scope() as session:
+        night = _open(session)
+        nas = _nas(session)
+        if night is None or nas is None:
+            return
+        night_id, nas_name = night.id, nas.device
         for left in session.scalars(select(NasTrialPair).where(NasTrialPair.night_id == night_id, NasTrialPair.note.is_(None))):
             if not _whole(left):
                 left.note = "PathBrain restarted during it."
-    owed: int | None = None  # the open record of what the firewall is owed
-    pair_id: int | None = None
-    failed: Exception | None = None
-    note: str | None = None
-    try:
-        while _may_go_on(night_id, pc):
-            with session_scope() as session:
-                (a, b, winner), b_first = _next(session, night_id, live, home, baseline)
-                pair = NasTrialPair(night_id=night_id, a=a, b=b, pc_winner=winner)
-                session.add(pair)
-                session.flush()
-                pair_id = pair.id
-            for half, fp in (("b", b), ("a", a)) if b_first else (("a", a), ("b", b)):
-                allday._check(lease)
-                if fingerprint(normalize(provider.discover())) != on:
-                    raise allday._ChangedByHand("The firewall settings were changed.")
-                if fp != on:
-                    target, wont = first_look._settings_to_reach(fp, live, home, baseline)
-                    if wont:
-                        raise allday._Halted(wont)
-                    owed = allday._open_pair(pc, home, fp, baseline, look=True)
-                    first_look._put_on(provider, owed, fp, target, baseline, was_off=on == SQM_OFF_FINGERPRINT)
-                    on = fp
-                    allday._settle(lease)
-                for side in ("pc", "nas"):
-                    run_id = _turn(provider, fp, pc, cfg, lease, pair_id, on_nas=side == "nas")
-                    _mark(pair_id, **{f"{side}_{half}": run_id})
-            pair_id = None
-    except coordinator.LeaseRevoked:
-        raise  # `allday.keep_promises` puts the settings right once the pipeline is free
-    except (allday._Halted, allday._ChangedByHand) as exc:
-        note = str(exc)
-        if allday._stop is None:
-            allday._wait(allday.RETRY_MINUTES)
-    except Exception as exc:  # noqa: BLE001 — told after the settings are back
-        failed, note = exc, describe_failure(exc)
-    if pair_id is not None:
-        _mark(pair_id, note=note)
-    lease.check()
-    if owed is not None:
-        allday._restoring = True
-        allday._put_back(provider, owed, note)
-    if failed is not None:
-        raise failed
-    log.info("NAS trial night %s: your settings are back. %s", night_id, note or "")
-
-
-def _turn(provider, fp: str, pc: str, cfg: LabConfig, lease: coordinator.Lease, pair_id: int, *, on_nas: bool) -> int:
-    """One device's test of the profile that is on. The other one waits: only one loads pages."""
-    nas = None
-    if on_nas:
+        if home.sqm_off:
+            _finish(night, "SQM is off on your firewall, so there was nothing to go back to.")
+            return
+    while True:
         with session_scope() as session:
-            nas = _nas(session)
-        if nas is None:
-            raise allday._Halted("The NAS's Edge went away.")
-    return allday._measure(
-        provider, fp, nas.device if nas else pc, cfg, lease, trial=nas, kept_as=RunStatus.NAS_TRIAL,
-        label=f"NAS trial · {first_look._name(fp)}", notes=f"NAS trial pair {pair_id}, on {nas.device if nas else pc}")
+            (a, b, winner), b_first = _next(session, night_id, home)
+        pair_id: int | None = None  # on record from its first test on
+        try:
+            for half, fp in (("b", b), ("a", a)) if b_first else (("a", a), ("b", b)):
+                settings, wont = first_look._settings_to_reach(fp, home)
+                for side in ("pc", "nas"):
+                    got = Outcome(why=wont) if wont else (yield Want(
+                        fingerprint=fp, settings=settings, label=f"NAS trial · {first_look._name(fp)}",
+                        notes=f"NAS trial night {night_id}, on {nas_name if side == 'nas' else device}",
+                        kept_as=RunStatus.NAS_TRIAL, device=nas_name if side == "nas" else None, forced=side == "nas"))
+                    if pair_id is None:
+                        pair_id = _begin(night_id, a, b, winner)
+                    if got.run_id is None:
+                        _mark(pair_id, note=got.why)
+                        return
+                    _mark(pair_id, **{f"{side}_{half}": got.run_id})
+        except GeneratorExit:  # the queue stopped asking part-way
+            if pair_id is not None:
+                _mark(pair_id, note=GAVE_WAY)
+            raise
 
 
 # ── What it found ───────────────────────────────────────────────────────────────────────
@@ -381,7 +330,7 @@ def _results(session: Session, pairs: list[NasTrialPair]) -> tuple[list[TrialSid
 
 def view(session: Session) -> NasTrialView:
     night = session.scalars(select(NasTrialNight).order_by(NasTrialNight.id.desc()).limit(1)).first()
-    pairs, now = _pairs(session), allday._now()
+    pairs, now = _pairs(session), first_look._now()
     sides, matches = _results(session, pairs)
     cannot, hours = _refusal(session), first_look._window(session)
 
@@ -397,12 +346,12 @@ def view(session: Session) -> NasTrialView:
         return say("done", night.note or "")
     if now < lab.as_utc(night.starts_at):
         return say("booked", "Booked for tonight, instead of the race.")
-    if allday._looking:
+    if test_queue.serving() == NAME:
         return say("testing", "Testing now, the PC and the NAS in turn.")
     if _nas(session) is None:
         return say("waiting", "Waiting for the NAS's Edge to come back.")
-    _device, why = allday._waiting_for(session, now)
+    _device, why = test_queue.waiting_for(session, now)
     return say("waiting", why or "The next test starts within a few minutes.")
 
 
-__all__ = ["CannotBook", "book", "has_tonight", "step", "stop", "view"]
+__all__ = ["NAME", "CannotBook", "book", "due", "failed", "has_tonight", "stop", "tests", "view"]

@@ -323,7 +323,7 @@ def taken_back(device: str) -> bool:
     with _lock:
         if _turn is None or _turn.started or device not in _checkins:
             return False
-        return not _checkins[device].trial and not _may_measure(_checkins[device], now)
+        return not _may_measure(_checkins[device], now)
 
 
 def ready(now: datetime | None = None, chosen: str | None = None) -> bool:
