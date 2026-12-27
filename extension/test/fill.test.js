@@ -30,11 +30,69 @@ test("nothing sampled, or an empty final view, is no measurement", () => {
   assert.equal(F.summarize([shot(50, [4]), shot(150, [0])], "left", 0), null);
 });
 
-test("a page that is slow to look at is looked at less, then not at all", () => {
-  assert.equal(F.nextWait(2, 0), 100);
-  assert.equal(F.nextWait(20, 0), 380, "sampling stays within a twentieth of the page's time");
-  assert.equal(F.nextWait(F.TOO_SLOW_MS + 1, 0), (F.TOO_SLOW_MS + 1) * 19, "one hiccup is forgiven");
-  assert.equal(F.nextWait(F.TOO_SLOW_MS + 1, 1), null);
+test("a page that is slow to look at is looked at less often", () => {
+  assert.equal(F.nextWait(2), 100);
+  assert.equal(F.nextWait(20), 380, "sampling stays within a twentieth of the page's time");
+});
+
+/** The recorder on a pretend page, where asking what is at one point takes ``askMs``; ``busy``: it never has a spare moment. */
+function watched(askMs, busy) {
+  let now = 0;
+  let paint = null;
+  const due = [];
+  const at = (ms, fn) => due.push({ at: now + ms, fn });
+  const el = { localName: "p", childNodes: [{ nodeType: 3, data: "text" }], getBoundingClientRect: () => ({ left: 0, top: 0 }) };
+  const asks = [];
+  const win = {
+    innerWidth: 800, innerHeight: 500, addEventListener() {}, removeEventListener() {},
+    performance: { now: () => now },
+    document: { body: {}, elementFromPoint() { asks.push(now); now += askMs; return el; } },
+    getComputedStyle: () => ({ visibility: "visible", opacity: "1" }),
+    setTimeout: (fn, ms) => at(ms, fn), requestAnimationFrame: (fn) => at(16, fn),
+    requestIdleCallback: (fn, o) => at(busy ? o.timeout : 0, () => fn({ didTimeout: !!busy, timeRemaining: () => 50 })),
+    PerformanceObserver: class { constructor(cb) { paint = cb; } observe() {} disconnect() {} },
+  };
+  const fill = F.watch(win, 10000);
+  return { asks, fill, painted: () => paint({ getEntries: () => [{ name: "first-contentful-paint" }] }),
+    run(until) {
+      for (;;) {
+        due.sort((a, b) => a.at - b.at);
+        if (!due.length || due[0].at > until) return;
+        const next = due.shift();
+        now = Math.max(now, next.at);
+        next.fn();
+      }
+    } };
+}
+
+test("nothing is looked at before first paint, so looking can't delay it", () => {
+  const p = watched(0.1);
+  p.run(500);
+  assert.equal(p.asks.length, 0);
+  p.painted();
+  p.run(60);
+  assert.equal(p.asks.length, F.COLS * F.ROWS);
+});
+
+test("a slow page still gets its fill, in short slices with a frame between them", () => {
+  const p = watched(3); // the old recorder gave up here: 160 points took 480 ms
+  p.painted();
+  p.run(9000);
+  const fill = p.fill.stop("left");
+  assert.ok(fill.taken >= 3, `${fill.taken} samples`);
+  assert.ok(fill.cost_ms < 9000 / 15, "it takes a small part of the page's time");
+  let slice = 0;
+  let longest = 0;
+  p.asks.forEach((t, i) => { slice = i && t - p.asks[i - 1] <= 3 ? slice + 3 : 3; longest = Math.max(longest, slice); });
+  assert.ok(longest <= F.SLICE_MS + 3, `${longest} ms in one go`);
+});
+
+test("a page that is always busy is still looked at, but seldom", () => {
+  const p = watched(0.1, true);
+  p.painted();
+  p.run(9000);
+  const { taken } = p.fill.stop("left");
+  assert.ok(taken >= 14 && taken <= 9000 / F.BUSY_MS, `${taken} samples`);
 });
 
 /** Runs the real content script against a page that has just loaded. */

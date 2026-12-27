@@ -23,8 +23,17 @@ def _record(samples, k=1.0, *, at=NOW, host="fill.example", **over) -> LabRecord
     return LabRecord.model_validate({
         "v": 2, "host": host, "recorded_at": at.isoformat(), "fcp_ms": 300 * k, "lcp_ms": 800 * k,
         "load_event_ms": 1200 * k,
-        "fill": {"v": 1, "cols": 16, "rows": 10, "points": 100, "every_ms": 100, "taken": len(samples),
+        "fill": {"v": 1, "cols": 16, "rows": 10, "points": 100, "every_ms": 100,
+                 "taken": max(len(samples), round(samples[-1][0] / 100)),
                  "samples": samples, "end_ms": samples[-1][0], "ended_by": "left"}, **over})
+
+
+def test_a_page_seen_too_seldom_is_not_judged():
+    """One look at a slow page finds the finished view and nothing before it: that isn't smooth, it is unknown."""
+    rec = _record([(310, 1.0)])
+    assert after_first_paint(rec.model_copy(update={"load_event_ms": 305.0})) is not None
+    seldom = rec.fill.model_copy(update={"taken": 3, "end_ms": 4300.0, "samples": [(310.0, 0.2), (4300.0, 1.0)]})
+    assert after_first_paint(rec.model_copy(update={"fill": seldom})) is None
 
 
 def test_the_wait_is_the_area_above_the_curve_and_the_freeze_its_longest_step():
