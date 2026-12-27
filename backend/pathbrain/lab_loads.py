@@ -21,7 +21,7 @@ from . import lab, profile_names
 from .background_load import condition_of
 from .config_store import get_config
 from .domain.lab import LabLoad, LabLoads, LeftOut, ProfileLoads, SiteSpread
-from .models import LabSample, Run
+from .models import LabSample, Run, RunStatus
 from .settings_overrides import effective_fingerprint
 
 #: Fewer loads than this have no middle half worth naming, so nothing is called an outlier.
@@ -99,7 +99,8 @@ def every_load(session: Session, metric: str, *, days: int = 7, condition: str |
             unmeasured[key] += 1
         else:
             loads[key].append(LabLoad(run_id=run.id, at=rec.recorded_at, value=float(value),
-                                      device=sample.device, link=sample.link))
+                                      device=sample.device, link=sample.link,
+                                      forced=run.status == RunStatus.FORCED))
     keys = sorted({*loads, *unmeasured, *left_out})
     names = profile_names.names_for(session, {fp for _site, fp in keys}) if keys else {}
     return LabLoads(

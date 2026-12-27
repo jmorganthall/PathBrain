@@ -76,7 +76,7 @@ export function loadTip(key: string, t: ResultsTable | null): string {
         ? "Back-to-back matches on the test PC, won and lost."
         : "Overnight head-to-head matches, won and lost. These are decided on the blended score.";
     default:
-      return `Page loads counted in the last ${t.days} days.`;
+      return `Usable page loads in the last ${t.days} days.${t.source === "desktop" ? " Forced tests are included." : ""}`;
   }
 }
 
@@ -100,6 +100,22 @@ function Reading({ r, unit, isOff }: { r: ResultsReading; unit: Unit; isOff: boo
   );
 }
 
+/** How many loads, and how many of them someone may have been at the PC for. */
+function Loads({ n, forced }: { n: number; forced: number }) {
+  return (
+    <>
+      {n.toLocaleString()}
+      {forced > 0 && (
+        <Tooltip title="From forced tests and quick checks, when someone may have been using the PC. They count here, but not in matches, and are compared only with SQM off's forced tests.">
+          <Typography variant="caption" color="text.secondary" component="div" sx={{ lineHeight: 1.35, whiteSpace: "nowrap" }}>
+            {forced === n ? "all" : forced.toLocaleString()} forced
+          </Typography>
+        </Tooltip>
+      )}
+    </>
+  );
+}
+
 /** One cell of a page-load column. */
 export function LoadCell({ field, row, table, isOff }: { field: string; row: ResultsProfile | undefined; table: ResultsTable; isOff: boolean }) {
   const key = field.slice(LOAD_PREFIX.length);
@@ -116,7 +132,7 @@ export function LoadCell({ field, row, table, isOff }: { field: string; row: Res
     return <Reading r={r} unit={unitOf(key, table)} isOff={isOff} />;
   }
   if (key === "spread") return <>{fmt(row.spread, "ms")}</>;
-  if (key === "loads") return <>{row.loads.toLocaleString()}</>;
+  if (key === "loads") return <Loads n={row.loads} forced={row.forced_loads} />;
   const { won, lost, unsettled } = row.record;
   if (won + lost + unsettled === 0) return <>—</>;
   return (
@@ -154,7 +170,7 @@ export function SitesTable({ row, table, isOff }: { row: ResultsProfile; table: 
             <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
               {s.fastest == null ? "—" : `${Math.round(s.fastest).toLocaleString()} to ${fmt(s.slowest, "ms")}`}
             </TableCell>
-            <TableCell align="right">{s.loads.toLocaleString()}</TableCell>
+            <TableCell align="right"><Loads n={s.loads} forced={s.forced_loads} /></TableCell>
           </TableRow>
         ))}
       </TableBody>

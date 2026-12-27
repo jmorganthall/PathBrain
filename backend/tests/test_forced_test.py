@@ -94,9 +94,11 @@ def test_a_pc_in_use_measures_at_once_and_its_results_are_kept_apart(client):
     with session_scope() as s:
         run = s.get(Run, rid)
         assert run.status == RunStatus.FORCED and run.settings_fingerprint
-        assert lab.window_readings(s, None) == [] and lab.summary(s).rows == []
+        assert lab.window_readings(s, None) == [], "no head-to-head sees it"
+        assert [r.loads for r in lab.summary(s).rows] == [1]
         row, = lab_loads.every_load(s, "first_paint").rows
-        assert not row.loads and "forced" in row.left_out[0].reason
+        assert [(x.value, x.forced) for x in row.loads] == [(100, True)], "a usable load counts for its profile"
+        assert [x.reason for x in row.left_out] == ["the site answered with an error"]
         assert (s.query(FirewallWrite).count(), s.query(Score).count()) == (writes, scores)
     for path in ("/api/runs", f"/api/runs/{rid}", "/api/jobs"):
         assert client.get(path).status_code == 200, path

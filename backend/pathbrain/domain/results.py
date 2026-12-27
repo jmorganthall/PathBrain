@@ -22,6 +22,7 @@ class Load:
     run_id: int
     day: date
     values: dict[Measure, float]
+    forced: bool = False  # from a forced test, when someone may have been using the PC
     machine: str = ""  # the PC and how it was connected. PathBrain's own browser has just one
 
 
@@ -71,6 +72,7 @@ class Reading(BaseModel):
 class SiteRow(BaseModel):
     site: str
     loads: int
+    forced_loads: int = 0  # how many of them came from forced tests
     readings: dict[Measure, Reading]
     spread: Optional[float] = None  # None means too few loads
     fastest: Optional[float] = None  # largest paint. None means never measured
@@ -88,6 +90,7 @@ class Record(BaseModel):
 class ProfileRow(BaseModel):
     fingerprint: str
     loads: int
+    forced_loads: int = 0  # how many of them came from forced tests
     tests: int
     readings: dict[Measure, Reading]
     #: Width of the middle half of largest-paint loads on one site, averaged over the sites.

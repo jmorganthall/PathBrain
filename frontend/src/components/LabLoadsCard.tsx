@@ -44,7 +44,7 @@ function Strip({ row, max, unit }: { row: LabSiteSpread; max: number; unit: LabL
         <Box sx={{ position: "absolute", left: left(row.median), top: 3, width: 2, height: 18, ml: "-1px", bgcolor: COLORS.ink }} />
       )}
       {row.loads.map((x, i) => (
-        <Tooltip key={i} title={`${fmt(x.value, unit)}${x.outlier ? ", an outlier" : ""} · ${fmtDateTime(x.at)} · run #${x.run_id}`}>
+        <Tooltip key={i} title={`${fmt(x.value, unit)}${x.outlier ? ", an outlier" : ""}${x.forced ? ", forced test" : ""} · ${fmtDateTime(x.at)} · run #${x.run_id}`}>
           <Box sx={{ position: "absolute", left: left(x.value), top: 0, width: 16, height: 24, ml: "-8px", display: "grid", placeItems: "center" }}>
             <Box
               sx={{
@@ -113,7 +113,8 @@ export default function LabLoadsCard({ version }: { version: string }) {
       <Stack spacing={2}>
         <Typography variant="body2" color="text.secondary">
           Each dot is one load and the bar is the median. A diamond is an outlier, far from that profile's other loads
-          of the site. It still counts, because a slow load is a real result. Outliers need at least 8 loads.
+          of the site. It is still used, because a slow load is a real result. Outliers need at least 8 loads. Loads from
+          forced tests are here too, but no head-to-head uses them: they have no back-to-back partner.
         </Typography>
         <Stack direction="row" spacing={2} alignItems="center">
           <TextField
@@ -139,9 +140,9 @@ export default function LabLoadsCard({ version }: { version: string }) {
         {error && <Alert severity="error">{error}</Alert>}
         {profiles.length > 0 && (
           <Box>
-            <Typography variant="subtitle2">Loads that didn&apos;t count, by profile</Typography>
+            <Typography variant="subtitle2">Loads that weren&apos;t usable, by profile</Typography>
             <Typography variant="body2" color="text.secondary">
-              Kept, but left out of every result together with the matching load of the profile it was raced against. A
+              Something went wrong while they loaded, so they say nothing about the profile. In a head-to-head, the other profile&apos;s matching load is dropped too. A
               profile that fails more often than the others may be causing it.
             </Typography>
             <TableContainer>
@@ -149,7 +150,7 @@ export default function LabLoadsCard({ version }: { version: string }) {
                 <TableHead>
                   <TableRow>
                     <TableCell>Profile</TableCell>
-                    <TableCell align="right">Didn&apos;t count</TableCell>
+                    <TableCell align="right">Not usable</TableCell>
                     <TableCell>Why</TableCell>
                   </TableRow>
                 </TableHead>
@@ -193,7 +194,7 @@ export default function LabLoadsCard({ version }: { version: string }) {
                       <TableCell align="right">Middle half</TableCell>
                       <TableCell align="right">Fastest to slowest</TableCell>
                       <TableCell align="right">Outliers</TableCell>
-                      <TableCell sx={{ minWidth: 150, width: "18%" }}>Not counted</TableCell>
+                      <TableCell sx={{ minWidth: 150, width: "18%" }}>Not usable</TableCell>
                     </TableRow>
                   </TableHead>
                   <TableBody>

@@ -45,7 +45,7 @@ def test_newest_first_with_what_counts_and_why_not(client):
     got = body["arrivals"]
     assert [x["state"] for x in got] == ["waiting", "left_out", "left_out", "counted"]
     assert [x["reason"] for x in got] == [
-        None, "its test did not complete", "the page was hidden while it drew", None]
+        None, "its test stopped early", "the page was hidden while it drew", None]
     assert got[0]["largest_paint"] is None  # never reported is absent, not 0
     first = got[-1]
     assert (first["site"], first["device"], first["first_paint"], first["largest_paint"], first["smoothness"]) == (

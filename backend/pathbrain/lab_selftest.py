@@ -332,7 +332,7 @@ def dropped_loads(session: Session, *, since: datetime) -> DroppedLoads:
     runs = session.execute(
         select(Run, Run.config_used["lab"], effective_fingerprint())
         .options(load_only(Run.id, Run.status, Run.started_at, Run.finished_at))
-        .where(Run.started_at >= since, Run.finished_at.is_not(None))
+        .where(Run.started_at >= since, Run.finished_at.is_not(None), Run.status != RunStatus.FORCED)
     ).all()
     by_run: dict[int, list[LabSample]] = defaultdict(list)
     for s in session.scalars(select(LabSample).join(Run, LabSample.run_id == Run.id)

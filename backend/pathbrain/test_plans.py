@@ -21,7 +21,7 @@ from .runner import CHUNK_ITERATIONS
 LENGTHS = (1, 5, 15, 30, 60, 120)
 #: How long a PC must be left alone before it joins an ordinary test (the extension's rule).
 IDLE_MINUTES = 5
-APART = "Results show here but don't pick a winner."
+APART = "Its page loads count for the profile, but not in head-to-heads."
 
 
 def _name(pc: TestDevice) -> str:

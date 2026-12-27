@@ -129,15 +129,19 @@ def _parse(ts: str) -> datetime | None:
         return None
 
 
+#: Runs whose page loads count for the profile they ran on: finished, with the firewall's settings
+#: read before and after. Head-to-heads take ``COMPLETE`` ones only (`window_readings`): a forced
+#: test has no back-to-back partner, and someone may have been using the PC.
+FINISHED = (RunStatus.COMPLETE, RunStatus.FORCED)
+
+
 def why_not_counted(rec: LabRecord, run: Run, fingerprint: str | None) -> str | None:
-    """Why this page load is left out of every result, in words, or None when it counts. The
-    one rule every lab reading applies: the run completed under a known profile, the load was
-    recorded inside it, the page was visible while it painted, and the extension flagged
+    """Why this page load is unusable, in words, or None when it counts for its profile. The
+    one rule every lab reading applies: the run finished (`FINISHED`) under a known profile, the
+    load was recorded inside it, the page was visible while it painted, and the extension flagged
     nothing else wrong (`FLAG_WORDS`). Being slow is never a reason: a slow load is a result."""
-    if run.status == RunStatus.FORCED:
-        return "a forced test or quick check: not used to pick a winner"
-    if run.status != RunStatus.COMPLETE or not fingerprint:
-        return "its test did not complete"
+    if run.status not in FINISHED or not fingerprint:
+        return "its test stopped early"
     at = _parse(rec.recorded_at)
     start, end = as_utc(run.started_at), as_utc(run.finished_at)
     if at is None or start is None or end is None or not (start <= at <= end):
@@ -152,7 +156,7 @@ def why_not_counted(rec: LabRecord, run: Run, fingerprint: str | None) -> str | 
 def summary(session: Session, *, days: int = 7, now: datetime | None = None) -> LabSummary:
     """Median FCP and LCP per (profile, load condition) over the last ``days``.
 
-    A sample counts only if its run completed (so the profile held for the whole run) and
+    A sample counts only if its run finished (so the profile held for the whole run) and
     it was recorded between the run's start and finish, and only if the page painted while
     visible (``hidden_before_paint`` loads are dropped)."""
     now = now or datetime.now(timezone.utc)
@@ -160,7 +164,7 @@ def summary(session: Session, *, days: int = 7, now: datetime | None = None) -> 
     rows = session.execute(
         select(LabSample, Run, effective_fingerprint().label("fp"))
         .join(Run, LabSample.run_id == Run.id)
-        .where(Run.status == RunStatus.COMPLETE, LabSample.received_at >= since)
+        .where(Run.status.in_(FINISHED), LabSample.received_at >= since)
     ).all()
     groups: dict[tuple[str, str | None], dict] = {}
     for sample, run, fp in rows:
@@ -235,7 +239,8 @@ def _matched(x: WindowReading, y: WindowReading) -> tuple[WindowReading, WindowR
 
 def window_readings(session: Session, fingerprints: set[str] | None, *, days: int = 7,
                     now: datetime | None = None) -> list[WindowReading]:
-    """Each completed run's per-site medians, oldest first. Only loads that count
+    """Each completed run's per-site medians, oldest first, for the head-to-heads: a forced
+    test's loads count for its profile but never reach this. Only loads that count
     (`summary`'s rules) go into a median. Read from raw every time, so nothing derived is
     stored that a later change could make stale."""
     from .config_store import get_config

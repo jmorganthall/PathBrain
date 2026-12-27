@@ -377,6 +377,7 @@ class LabLoad(BaseModel):
     value: float
     device: Optional[str] = None  # None means the PC's extension was given no name
     link: Optional[PcLink] = None  # None means nobody had set how the PC was connected
+    forced: bool = False  # from a forced test or quick check, so in no head-to-head
     outlier: bool = False  # far from this profile's other loads of the site; it still counts
 
 
@@ -397,6 +398,7 @@ class LabArrival(BaseModel):
     #: ``waiting``: its test is still running, so whether it counts isn't known yet.
     state: Literal["counted", "waiting", "left_out"]
     reason: Optional[str] = None  # why it was left out
+    forced: bool = False  # from a forced test or quick check, so in no head-to-head
     under_load: bool = False  # measured with the line kept busy, so judged separately
     live: bool = False  # its round is still going: shown, not stored yet
 
@@ -437,7 +439,7 @@ class SiteSpread(BaseModel):
     quarter: Optional[float] = None  # a quarter of loads were at or under this
     three_quarters: Optional[float] = None  # three quarters were at or under this
     outliers: int = 0
-    unmeasured: int = 0  # counted loads where the page never produced this metric
+    unmeasured: int = 0  # usable loads where the page never produced this metric
     left_out: list[LeftOut] = Field(default_factory=list)
 
 

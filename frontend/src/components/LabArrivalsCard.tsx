@@ -79,10 +79,11 @@ function doing({ status, testing, testing_profile, round_loads, arrivals }: LabA
 }
 
 function Row({ x, unit, isNew, compact }: { x: LabArrival; unit: Unit; isNew: boolean; compact: boolean }) {
-  const counted =
+  const plain = x.state === "counted" && !x.under_load && !x.forced;
+  const use =
     x.state === "waiting" ? "Waiting for its test to finish"
-      : x.state === "left_out" ? `Left out: ${x.reason}`
-        : x.under_load ? "Counted, busy-line test" : "Counted";
+      : x.state === "left_out" ? `Not usable: ${x.reason}`
+        : x.under_load ? "Used in busy-line results" : x.forced ? "Used, but not in head-to-heads" : "Used";
   const color = x.state === "left_out" ? COLORS.amber : x.state === "counted" ? COLORS.green : "text.secondary";
   return (
     <Box
@@ -116,7 +117,7 @@ function Row({ x, unit, isNew, compact }: { x: LabArrival; unit: Unit; isNew: bo
       <Typography variant="body2" align="right" sx={{ gridArea: "fcp", whiteSpace: "nowrap" }}>{fmt(x.first_paint, "ms")}</Typography>
       <Typography variant="body2" align="right" sx={{ gridArea: "lcp", whiteSpace: "nowrap" }}>{fmt(x.largest_paint, "ms")}</Typography>
       <Typography variant="body2" align="right" sx={{ gridArea: "smooth", whiteSpace: "nowrap" }}>{fmt(x.smoothness, unit)}</Typography>
-      <Typography variant="body2" sx={{ gridArea: "state", color, pl: { md: 1 }, display: { xs: compact && counted === "Counted" ? "none" : "block", md: "block" } }}>{counted}</Typography>
+      <Typography variant="body2" sx={{ gridArea: "state", color, pl: { md: 1 }, display: { xs: compact && plain ? "none" : "block", md: "block" } }}>{use}</Typography>
     </Box>
   );
 }
@@ -200,7 +201,7 @@ export default function LabArrivalsCard({ onChanged, compact = false }: { onChan
         {failed && <Alert severity="warning" sx={{ mt: 1 }}>PathBrain isn&apos;t answering, so this may be old. Still trying.</Alert>}
         {round && round.loads < round.expected && (
           <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-            {round.loads} of {round.expected} loads in the last round counted. The list says why for each one left out. Extensions before 0.8.0 don&apos;t send those.
+            {round.loads} of {round.expected} loads in the last round were usable. The list says what was wrong with the others. Extensions before 0.8.0 don&apos;t send those.
           </Typography>
         )}
         {arrivals.length === 0 ? (
@@ -212,7 +213,7 @@ export default function LabArrivalsCard({ onChanged, compact = false }: { onChan
           <>
             <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
               {data.loads_today.toLocaleString()} load{data.loads_today === 1 ? "" : "s"} in the last 24 hours.
-              {smooth && ` Smoothness is ${smooth} for now.`} Lower is better for all three.{compact && " A load counts unless it says otherwise."}
+              {smooth && ` Smoothness is ${smooth} for now.`} Lower is better for all three.{compact ? " Every load is used in its profile's results unless it says otherwise." : " A used load is part of its profile's results."}
             </Typography>
             <Box
               aria-hidden
@@ -224,7 +225,7 @@ export default function LabArrivalsCard({ onChanged, compact = false }: { onChan
               <Box sx={{ textAlign: "right" }}>FCP</Box>
               <Box sx={{ textAlign: "right" }}>LCP</Box>
               <Box sx={{ textAlign: "right" }}>Smooth</Box>
-              <Box sx={{ display: { xs: "none", md: "block" }, pl: 1 }}>Does it count?</Box>
+              <Box sx={{ display: { xs: "none", md: "block" }, pl: 1 }}>What it&apos;s used for</Box>
             </Box>
             <Box role="list">
               {shown.map((x) => <Row key={x.id} x={x} unit={data.smoothness_unit} isNew={fresh.has(x.id)} compact={compact} />)}

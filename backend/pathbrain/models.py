@@ -46,7 +46,8 @@ class RunStatus(str, enum.Enum):
     COMPLETE = "complete"
     FAILED = "failed"
     #: A finished forced test (`forced_test`): a PC measured while someone may have been using
-    #: it. Its own status, so everything that reads COMPLETE runs leaves it out.
+    #: it. Its page loads count for the profile (`lab.FINISHED`). Its own status, so head-to-heads
+    #: and scores, which read COMPLETE runs, leave it out.
     FORCED = "forced"
 
 

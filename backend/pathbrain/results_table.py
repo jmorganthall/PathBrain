@@ -8,7 +8,7 @@ The numbers shown are plain medians. Whether a profile is better or worse than S
 judged separately, because sites have slow days: AP News has moved between 0.5 s and 7 s for
 every profile at once, so a profile tested mostly on slow days looks slow. Each test is
 compared with what SQM off typically got on that site that day on the same PC, connected the
-same way, and a gap counts only when it
+same way (a forced test only with forced ones, as someone may have been using the PC), and a gap counts only when it
 clears `CLEAR_SIGMA` standard errors over at least `MIN_TESTS` tests on each side.
 
 It decides nothing. The crown is the Verdict's.
@@ -137,7 +137,7 @@ def _desktop(session: Session, days: int, smoothness: str | None) -> list[Load]:
     """`lab_loads`' counted loads, one entry per measure."""
     metric_of = {"first_paint": "first_paint", "largest_paint": "largest_paint", "smoothness": smoothness}
     return [
-        Load(row.fingerprint, row.site, x.run_id, x.at.date(), {m: x.value},
+        Load(row.fingerprint, row.site, x.run_id, x.at.date(), {m: x.value}, forced=x.forced,
              machine=f"{x.device or ''}|{x.link or ''}")
         for m, metric in metric_of.items() if metric
         for row in lab_loads.every_load(session, metric, days=days).rows
@@ -173,15 +173,16 @@ def _measure(loads: list[Load], m: Measure, sites: list[str]):
     """``(per profile, per (profile, site))`` readings of one measure."""
     values: dict[tuple[str, str], list[float]] = defaultdict(list)
     tests: dict[tuple[str, str], dict[int, list[float]]] = defaultdict(lambda: defaultdict(list))
-    #: The day of each test and the machine it ran on: the two things that move every profile.
-    day: dict[int, tuple[date, str]] = {}
+    #: The day of each test, the machine it ran on and whether it was forced (someone may have
+    #: been using the PC): what moves every profile, so only tests alike in it are compared.
+    day: dict[int, tuple[date, str, bool]] = {}
     for x in loads:
         if m in x.values and x.site in sites:
             values[x.fingerprint, x.site].append(x.values[m])
             tests[x.fingerprint, x.site][x.run_id].append(x.values[m])
-            day[x.run_id] = (x.day, x.machine)
+            day[x.run_id] = (x.day, x.machine, x.forced)
     # What SQM off typically got on each site each day, on each machine.
-    off_that_day: dict[tuple[str, tuple[date, str]], list[float]] = defaultdict(list)
+    off_that_day: dict[tuple[str, tuple[date, str, bool]], list[float]] = defaultdict(list)
     for (fp, site), runs in tests.items():
         if is_sqm_off_profile(fp):
             for rid, vs in runs.items():
@@ -242,11 +243,12 @@ def rows_from(loads: list[Load]) -> tuple[list[str], list[ProfileRow]]:
             paints = [x.values["largest_paint"] for x in here if "largest_paint" in x.values]
             opened.append(SiteRow(
                 site=site, loads=max(sum(m in x.values for x in here) for m in MEASURES),
+                forced_loads=max(sum(m in x.values and x.forced for x in here) for m in MEASURES),
                 readings={m: judged[m][1][fp, site] for m in MEASURES},
                 spread=_width(paints), fastest=min(paints, default=None), slowest=max(paints, default=None)))
         widths = [s.spread for s in opened if s.spread is not None]
         out.append(ProfileRow(
-            fingerprint=fp, loads=sum(s.loads for s in opened),
+            fingerprint=fp, loads=sum(s.loads for s in opened), forced_loads=sum(s.forced_loads for s in opened),
             tests=len({x.run_id for site in sites for x in mine[fp, site]}),
             readings={m: judged[m][0][fp] for m in MEASURES},
             spread=mean(widths) if len(widths) == len(sites) and widths else None, sites=opened))
