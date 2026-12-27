@@ -52,6 +52,8 @@ from .domain.lab import (
     SiteCall,
     WindowReading,
 )
+from .lab_stats import clear_side as _clear
+from .lab_stats import enough_pairs as _enough_pairs
 from .logging_config import get_logger
 from .models import LabSample, Run, RunStatus
 from .settings_overrides import effective_fingerprint
@@ -326,30 +328,6 @@ def _over_sites(gaps: Collection[float]) -> float | None:
     if not gaps:
         return None
     return median([g for g in gaps if g] or [0.0])
-
-
-def _clear(gaps: list[float], questions: int) -> str:
-    """Who is clearly better over these pairs: "a", "b" or "unclear".
-
-    The ring's own paired test (`duel.wilcoxon_p`) and its own correction for looking again
-    after every pair (`duel.peek_penalty`), with the methodology's alpha shared between the
-    ``questions`` asked of the same pairs and the two sides either could favour. Simulated on
-    equal profiles, checked after every pair up to 40, three measures name a false winner
-    about 1 time in 20."""
-    from .duel import peek_penalty, wilcoxon_p
-    from .methodology import verdict_rules
-
-    rules = verdict_rules()
-    peeks = max(1, len(gaps) - rules.wilcoxon_min_pairs)
-    limit = rules.paired_default_alpha / peek_penalty(peeks, rules) / (2 * questions)
-    if wilcoxon_p(gaps, 1, rules) <= limit:
-        return "a"
-    return "b" if wilcoxon_p(gaps, -1, rules) <= limit else "unclear"
-
-
-def _enough_pairs(questions: int) -> int:
-    """The fewest pairs that could settle anything: a clean sweep of this many is clear."""
-    return next(n for n in range(1, 100) if _clear([float(i + 1) for i in range(n)], questions) == "a")
 
 
 def _pair_up(readings: list[WindowReading], a: str, b: str) -> list[tuple[WindowReading, WindowReading]]:
