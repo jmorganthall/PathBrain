@@ -254,12 +254,20 @@ def estimate_run(session: Session = Depends(get_session)) -> dict:
     The UI multiplies this by the chosen iteration count to show an ETA.
     Returns ``per_iteration_ms = null`` until at least one timed run exists.
     """
+    from .. import device_times
     from ..iteration_cost import iteration_cost
+    from ..lab import lab_config
+    from ..runner import CHUNK_ITERATIONS
 
     cost = iteration_cost(session)
     config = get_config(session)
+    pc_s = device_times.next_turn(session, lab_config(config))
     return {
         "per_iteration_ms": cost.ms,
+        # What a PC adds to each run (a run of more than ``chunk_iterations`` is done as several),
+        # from that PC's own past rounds. null: no PC would join.
+        "pc_turn_ms": None if pc_s is None else pc_s * 1000.0,
+        "chunk_iterations": CHUNK_ITERATIONS,
         "based_on_runs": cost.runs,
         # Recent-first with a fallback ladder (``iteration_cost``): which tier answered, how
         # many iterations it rests on, and how old the newest evidence is — so the UI can say

@@ -31,7 +31,7 @@ from statistics import median
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import coordinator, desktop, job_queue
+from . import coordinator, desktop, device_times, job_queue
 from .config_store import get_config
 from .database import session_scope
 from .domain.devices import ForceAnswer, ForcedResult, ForcedSite, ForcedTest, PaintTiming, ShortMinutes
@@ -45,8 +45,6 @@ from .settings_profile import fingerprint, normalize
 log = get_logger("forced_test")
 
 MAX_WAIT_S = 600
-#: A page's own load, plus the extension's settle time and the blank page between loads.
-PAGE_S = 6
 OFFLINE = "It isn't connected."
 
 _ENDED = {
@@ -78,8 +76,35 @@ def active() -> bool:
     return _running
 
 
-def about_seconds(cfg: LabConfig) -> int:
-    return len(cfg.sites) * cfg.loads_per_site * PAGE_S
+def rounds_in(minutes: ShortMinutes | None, loading_s: float) -> int:
+    """How many rounds a test of this length does, when one takes ``loading_s`` to load."""
+    rounds = 1
+    while loading_s > 0 and another(minutes, rounds * loading_s, loading_s):
+        rounds += 1
+    return rounds
+
+
+def about_seconds(session: Session, device: str | None, minutes: ShortMinutes | None, cfg: LabConfig) -> float:
+    """How long a whole forced test takes on this PC, going by its own past rounds."""
+    took = device_times.times(session, device, forced=True)
+    pages = device_times.pages(round_of(minutes, cfg))
+    return rounds_in(minutes, took.loading_s(pages)) * took.round_s(pages)
+
+
+def _seconds_left(test: ForcedTest) -> float | None:
+    """Until this test is done; while it is queued, how long it takes once it starts."""
+    if test.state not in ("queued", "starting", "measuring"):
+        return None
+    with session_scope() as session:
+        cfg = _config(session)
+        whole = about_seconds(session, test.device, test.minutes, cfg)
+        this_round = device_times.left_in_turn(session)
+        if test.state == "queued" or this_round is None:
+            return whole
+        took = device_times.times(session, test.device, forced=True)
+        pages = device_times.pages(round_of(test.minutes, cfg))
+        after = max(0, rounds_in(test.minutes, took.loading_s(pages)) - test.round)
+        return this_round + after * took.round_s(pages)
 
 
 def title(minutes: ShortMinutes | None) -> str:
@@ -128,6 +153,7 @@ def current() -> ForcedTest | None:
         out = _test.model_copy()
     if turn is not None and turn.forced and turn.started and out.state == "starting":
         out.state, out.page, out.pages, out.message = "measuring", turn.page, turn.pages, "Loading pages."
+    out.seconds_left = _seconds_left(out)
     return out
 
 

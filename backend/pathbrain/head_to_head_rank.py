@@ -212,6 +212,8 @@ def ranking(session: Session, measures: Collection[RankMeasure] = DEFAULT_RULE, 
     names = profile_names.names_for(session, set(pairs)) if pairs else {}
 
     def name(fp: str) -> str:
+        if fp == SQM_OFF_FINGERPRINT:
+            return "SQM off"
         return names[fp] if fp in names else fp[:8]
 
     beat: dict[str, list[str]] = defaultdict(list)

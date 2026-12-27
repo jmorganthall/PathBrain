@@ -123,9 +123,8 @@ function Row({ row, best, options }: { row: RankRow; best: RankRow; options: Ran
       <Typography variant="body2" color="text.secondary">{row.place}</Typography>
       <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
         <Link component={RouterLink} to={`/profiles/${row.fingerprint}`} variant="body2" sx={{ fontWeight: isBest ? 700 : 500, overflowWrap: "anywhere" }}>
-          {row.name}
+          {row.sqm_off ? <SqmOffChip /> : row.name}
         </Link>
-        {row.sqm_off && <SqmOffChip />}
       </Stack>
       {/* Colored only once its own match against the best is settled */}
       <Typography variant="body2" sx={{ fontWeight: isBest ? 700 : 400, whiteSpace: "nowrap", color: isBest ? "success.main" : row.against_best === "loses" ? "error.main" : "text.secondary" }}>{behind}</Typography>
@@ -140,7 +139,8 @@ function Row({ row, best, options }: { row: RankRow; best: RankRow; options: Ran
   );
 }
 
-export default function HeadToHeadRanking() {
+/** `onRuleChanged`: the winner may be another profile now, so whatever shows it should read it again. */
+export default function HeadToHeadRanking({ onRuleChanged }: { onRuleChanged: () => void }) {
   const [rule, setRule] = useState<RankMeasure[]>(saved);
   const [days, setDays] = useState(30);
   const [more, setMore] = useState(() => rule.some((m) => !FIRST.includes(m)));
@@ -273,7 +273,7 @@ export default function HeadToHeadRanking() {
             {data.decides_by.length > 0 && <Button size="small" onClick={() => setAsking([])}>Use the standard rule</Button>}
           </Stack>
         )}
-        {asking && <GradeRuleDialog measures={asking} onClose={() => setAsking(null)} onUsed={() => { setAsking(null); setVersion((v) => v + 1); }} />}
+        {asking && <GradeRuleDialog measures={asking} onClose={() => setAsking(null)} onUsed={() => { setAsking(null); setVersion((v) => v + 1); onRuleChanged(); }} />}
       </CardContent>
     </Card>
   );

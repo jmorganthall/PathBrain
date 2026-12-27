@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
-from .. import coordinator, desktop, duel, extension_package, field_ingest, forced_test, grade_rule, head_to_head_rank, job_queue, lab, lab_arrivals, lab_loads, lock_test, pc_keys, pc_rank, run_now
+from .. import coordinator, desktop, duel, extension_package, field_ingest, forced_test, grade_rule, head_to_head_rank, job_queue, lab, lab_arrivals, lab_loads, lock_test, pc_keys, pc_rank, profile_names, run_now
 from ..config_store import get_config
 from ..database import get_session
 from ..domain.devices import ForcedTest, LockTest, MachineReport
@@ -229,10 +229,15 @@ def lab_head_to_head(a: str, b: str, days: int = 7, condition: str = "ordinary",
 
 
 @router.api_route("/lab/matchups", methods=["GET"], response_model=Matchups)
-def lab_matchups(days: int = 7, condition: str = "ordinary", rule: LabRule | None = None,
+def lab_matchups(days: int | None = None, condition: str = "ordinary", rule: LabRule | None = None,
                  session: Session = Depends(get_session)) -> Matchups:
-    """Every two profiles that met back to back, each judged as in head-to-head."""
-    return lab.matchups(session, days=max(1, min(days, 90)), condition=_condition(condition), rule=rule)
+    """Every two profiles that met back to back, each judged as in head-to-head, over the days
+    the crown is decided from unless ``days`` says otherwise."""
+    if days is None:
+        days = lab.lab_config(get_config(session)).verdict_days
+    found = lab.matchups(session, days=max(1, min(days, 90)), condition=_condition(condition), rule=rule)
+    found.names = profile_names.names_for(session, {fp for h in found.matchups for fp in (h.a, h.b)})
+    return found
 
 
 @router.api_route("/lab/ranking", methods=["GET"], response_model=Ranking)

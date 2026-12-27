@@ -169,6 +169,14 @@ def test_choosing_a_rule_is_the_yes_to_its_winner(client, crowned):
     assert back.status_code == 200 and _crown() == "rk-early"
 
 
+def test_daytime_results_are_told_in_the_measures_of_the_rule(crowned):
+    from pathbrain import allday
+
+    with session_scope() as s:
+        h = lab.matchups(s, grade=["first_paint", "largest_paint"]).matchups[0]
+    assert allday._in_ms(h, "rk-full") == "largest paint 100 ms faster, first paint 100 ms slower"
+
+
 def test_a_rule_with_no_winner_yet_cannot_be_chosen(client, crowned):
     """Its first winner would reach the firewall later without anyone having been asked."""
     with session_scope() as s:

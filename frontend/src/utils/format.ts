@@ -1,4 +1,5 @@
 // Formatting helpers for numbers and timestamps.
+import type { RunEstimate } from "../api/types";
 
 export function fmtMs(value: number | null | undefined): string {
   if (value == null || Number.isNaN(value)) return "—";
@@ -73,18 +74,38 @@ export function fmtDuration(ms: number | null | undefined): string {
   return `${minutes}m ${seconds.toString().padStart(2, "0")}s`;
 }
 
+// How long a run of this many iterations takes: the NAS's passes, plus one turn of the PC
+// that would join for each run it is split into. Null when nothing was timed yet.
+export function runTotalMs(
+  estimate: RunEstimate | null | undefined,
+  iterations: number | null | undefined,
+): number | null {
+  if (estimate?.per_iteration_ms == null) return null;
+  const n = Math.max(iterations || 1, 1);
+  return n * estimate.per_iteration_ms + Math.ceil(n / estimate.chunk_iterations) * (estimate.pc_turn_ms ?? 0);
+}
+
+// An estimate in words, rounded so it doesn't look more exact than it is: "about 40 seconds".
+export function aboutTime(seconds: number): string {
+  if (seconds < 10) return "a few seconds";
+  if (seconds < 90) return `about ${Math.round(seconds / 10) * 10} seconds`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 90) return `about ${minutes} minutes`;
+  const rest = minutes % 60;
+  return `about ${Math.floor(minutes / 60)} h${rest ? ` ${rest} min` : ""}`;
+}
+
 // Estimated time remaining for an in-progress run, in ms (may be negative when
-// the run is overdue). Uses the run's own measured per-iteration time once it has
-// one, else the supplied estimate. Returns null when we can't estimate.
+// the run is overdue). Returns null when we can't estimate.
 export function runRemainingMs(
   startedAt: string | null | undefined,
   iterations: number | null | undefined,
-  perIterationMs: number | null | undefined,
+  estimate: RunEstimate | null | undefined,
   now: number,
 ): number | null {
-  if (!startedAt || perIterationMs == null) return null;
+  const total = runTotalMs(estimate, iterations);
+  if (!startedAt || total == null) return null;
   const started = parseApiDate(startedAt).getTime();
   if (Number.isNaN(started)) return null;
-  const total = perIterationMs * Math.max(iterations || 1, 1);
   return total - (now - started);
 }

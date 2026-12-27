@@ -46,7 +46,7 @@ function fmtCountdown(ms: number): string {
 
 const ETA_TITLE: Record<string, string> = {
   scheduled: "This job is time-boxed, so this isn't an estimate — it's when the window closes.",
-  measured: "Work left x how long that unit has actually been taking on recent runs.",
+  measured: "An estimate, from how long recent runs took on the NAS and on the PC that measures.",
   observed: "Extrapolated from this job's own rate so far, and it self-corrects as it goes.",
   queued:
     "This job hasn't started — it's waiting for the pipeline. That's how long the work takes " +

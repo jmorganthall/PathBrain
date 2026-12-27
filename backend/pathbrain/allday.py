@@ -542,8 +542,9 @@ def view(session: Session) -> AlldayView:
 def _in_ms(h: HeadToHead, fp: str) -> str:
     """How much faster or slower ``fp`` was, each judged measure in its own unit."""
     parts = []
+    judged = h.grade or h.judged_on  # a chosen grading rule is told by the measures it multiplies
     for m in h.metrics:
-        if m.metric not in h.judged_on or m.gap is None:
+        if m.metric not in judged or m.gap is None:
             continue
         ahead = m.gap if fp == h.a else -m.gap
         amount = f"{abs(ahead):.2g}" if m.metric in NOT_MS else f"{abs(ahead):.0f} ms"
