@@ -1,5 +1,9 @@
 # PathBrain Measurement & Methodology Architecture
 
+> This is how the **older engine** scores runs measured by the headless browser on the NAS. The
+> winner is now meant to come from back-to-back page loads on a real PC (`README.md`, "How a winner
+> is found"). While a PC decides, the scores here are readable but are not evidence for a win.
+
 **Status:** **Implemented.** All ten phases in §10 shipped; the sections below describe the
 system as built, with the original design reasoning preserved. Two things have moved past
 what this document originally specified and are marked inline: the **Overall** became a

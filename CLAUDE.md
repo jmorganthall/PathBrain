@@ -1,41 +1,89 @@
 # CLAUDE.md — PathBrain developer guide
 
-PathBrain is an empirical network-optimization platform that maximizes
-*human-perceived responsiveness* — scored as the **Responsiveness / Smoothness /
-Speed** axes (+ an **Overall** corner roll-up), not raw ping/throughput. (The
-original single *Seat of Pants Score* was split into these axes; SOPS is now
-legacy.) The optimizer is classical (deterministic sweep + hysteresis), not
-LLM-based. See `README.md` for the product overview.
+PathBrain finds out which firewall (SQM) settings make real web pages load best at home, by testing
+two settings **profiles** back to back on a real PC and keeping every page load. What counts as
+"best" is a rule applied to the stored tests afterwards, so the rule can change any day without
+retesting. The questions are first paint (FCP), largest paint (LCP) and smoothness, on an ordinary
+connection. Performance on an overloaded line is not the goal.
+
+## How it works now
+
+1. **PathBrain switches settings and keeps the books. A device does the measuring.** The browser
+   extension (`extension/`) in everyday Edge on a PC asks for work, loads the test sites, and posts
+   what each load measured. PathBrain never measures through the PC any other way.
+2. **Every load is kept as sent**, in `lab_samples` (`lab.store_batch`). Whether it counts is decided
+   when it is read, with a reason in words (`lab.why_not_counted`). Being slow is never a reason.
+3. **The pair is the fact.** Two profiles measured one right after the other on the same device,
+   connected the same way, are a pair. Each site is compared only with itself.
+4. **A win is a calculation.** `lab._judge` works it out from raw loads on every read, under the
+   rule in force. No win, score or ranking is stored as a fact about a profile.
+5. **No unproven winner.** Until the pairs settle it, the answer is "not settled yet" plus the tally
+   so far. The settings in use stay, and that is not a win.
+
+The word "crown" in the code means "the profile the current rule picks from the pairs". It is an
+output of steps 3 to 5. Don't design around it, and don't use it to describe a profile that has not
+won its pairs. Tell Josh results in milliseconds per measure, not as a blended score.
+
+**Who picks the winner today:** with `lab.decides_crown` on, the PC's pairs (`lab.decide`). With it
+off, which is only the shipped default, the older night race on the NAS (`crowning.resolve`).
+
+**The old engine is still here.** Before the PC, a headless browser on the NAS measured pages and a
+versioned methodology scored them (Responsiveness / Smoothness / Speed / Overall). With the PC
+deciding, those scores are retired: they stay readable, they only suggest what the PC tests first
+(`pc_order.py`), and they are never evidence for a win. Never mix NAS and PC loads in one number.
+Most of the backend's lines belong to that engine, so a file's size says nothing about its
+importance. Don't extend it.
+
+### Where it is heading
+
+Not merged when this was written (2026-12-27). Check the code before relying on any of it, and when
+one lands, move it into the rules above in the same PR.
+
+- **A stored pair.** Today `lab._pair_up` works pairs out again on every read, from which tests ran
+  near each other. A pairs table written when the pair is run is being built; judging then reads that.
+- **A chosen rule** ranks profiles by any measure, or several multiplied (#431), and undecided
+  matches show their running score (#439).
+- **Smoothness from the page fill** the extension records, in ms; the blind ratings go (#432). Today
+  layout shift stands in (`lab.smoothness_metric`).
+- **Quicker, sturdier PC turns** (#436, #438).
+- **The NAS as one more device**, running Edge with the same extension (#441, a trial that counts
+  toward nothing).
+- After those: stamp each load with browser version, extension version and site list; one look-back
+  instead of several; one queue of wanted pairs instead of a driver per kind of test.
 
 ## Layout
 
-- `backend/pathbrain/` — FastAPI app (the core); `backend/tests/` — pytest suite.
-- `frontend/` — React/MUI app, built into the backend image.
-- `docs/` — plans and `methodology.md`. `docs/history/` — narrative that used to live here:
-  `claude-md-diary.md` (why each module is the way it is) and
-  `claude-md-conventions-and-phases.md` (the old long-form Conventions and Phase map).
-  History, not rules: when it disagrees with this file or the code, those win.
+- `backend/pathbrain/` — FastAPI app; `backend/tests/` — pytest suite; `extension/` — the Edge
+  extension that measures; `frontend/` — React/MUI app, built into the backend image.
+- `docs/numbers.md` — the numbers Claude picked, for Josh to review. `docs/methodology.md` — the old
+  engine's scoring. `docs/history/` and `docs/plan-*.md` are history: the code and this file win.
 
-Key backend modules (`backend/pathbrain/`):
+The head-to-head engine (`backend/pathbrain/`):
 
-- `main.py` — app entry; `api/routes_*.py` — one router per area.
-- `runner.py` — executes a run (plugins → raw → derive → score), re-grade and verify-derivation.
-- `plugins/` — probes (`base.py`: `PluginResult`, `timed()`; `benchmark_browser.py` etc.).
-- `interpret/` — derives metrics from raw (`derive.py`, `smoothness.py`, `waterfall.py`).
-- `raw_access.py` — the single reader of a stored `BenchmarkResult.raw`'s nesting.
-- `metrics.py` — metric registry and roles ledger (`METRIC_ROLES`, `RANKABLE_ROLES`).
-- `methodology.py` — versioned rubrics (`METHODOLOGY_REGISTRY`, `CURRENT_METHODOLOGY`),
-  `required_metric_keys`, `comparability()` / `is_comparable()`.
-- `scoring/engine.py` — threshold interpolation and axis/Overall scores.
+- `lab.py`, `domain/lab.py` — store loads, say which count, pair them, judge, decide.
+- `desktop.py` — which PC is there and whose turn it is; `devices.py`, `testing_hours.py`,
+  `pc_rank.py`, `pc_links.py`, `pc_keys.py` — the PCs, their hours, speed, connection and keys.
+- Four things hand a PC a test, all through `desktop.give_turn`: the night race (`duel.py`, through
+  `runner.py` or `pc_leg.py`), all-day pairs (`allday.py`), the first look (`first_look.py`, through
+  `allday.py`) and Force test now (`forced_test.py`). Don't add another.
+- `pc_order.py`, `known_good.py` — who is tested next, and which profiles may be tested by day.
+- `results_table.py`, `lab_loads.py`, `lab_arrivals.py` — what the pages show.
+- `verdict.py` — the one read of "who wins now"; `crown_follower.py` — Auto-apply, which follows it.
+
+Shared:
+
+- `firewall_write.py` — the only firewall write path; `firewall_guard.py` — its guard and ledger;
+  `link_watch.py` — did a write interrupt the connection; `providers/` — `opnsense.py`, `mock.py`.
 - `shaper_fields.py` — the shaper-field registry (identity / writable / sweepable).
-- `firewall_write.py` — the only firewall write path; `firewall_guard.py` — its guard and ledger.
-- `providers/` — firewall providers (`opnsense.py`, `mock.py`).
-- `coordinator.py` — the apply-firewall + benchmark lock; `job_queue.py` — the universal queue.
-- `duel.py`, `explore.py`, `refresh.py`, `profile_test.py`, `challenger.py`, `sweep.py`,
-  `experiment.py`, `baseline_test.py`, `crown_follower.py` — engines that apply profiles.
-- `instrument_health.py`, `host_pressure.py` — is the measuring machine itself well.
+- `coordinator.py` — the apply-firewall + benchmark lock; `job_queue.py` — the one queue.
 - `config.py` — env-only infra config; `config_store.py` — DB-backed runtime config.
-- `models.py` / `database.py` — ORM and DB session.
+- `models.py` / `database.py` — ORM and DB session; `main.py`, `api/routes_*.py` — the app.
+
+The old NAS engine: `runner.py`, `plugins/`, `interpret/`, `raw_access.py`, `metrics.py`,
+`methodology.py`, `scoring/`, `crowning.py`, `overall_ranking.py`, `pooled_field.py`,
+`instrument_health.py`, `host_pressure.py`, and the frozen tools (`frozen.py`). `duel.py` runs the
+night race, and the lab borrows its paired test (`wilcoxon_p`, `peek_penalty`) and
+`methodology.verdict_rules`, so neither can be deleted yet.
 
 ## Commands
 
@@ -58,57 +106,37 @@ docker compose up --build   # -> http://localhost:8000
 
 ## Rules
 
-### Data: raw is never rewritten (bronze / silver / gold)
+### Two habits for every change
 
-- **Raw (bronze) is immutable.** Plugins store raw observations in `BenchmarkResult.raw`;
-  nothing edits it. Read its nesting only through `raw_access.py`
-  (`test_pause_diagnostics.py::test_raw_access_readers_agree_on_the_stored_nesting`).
-- **Derived metrics (silver) come from raw** in `interpret/`; a formula change re-derives
-  from raw, it never re-measures. `runner.verify_run_derivation` audits it
-  (`test_verify_derivation.py`).
-- **Scores (gold) are new rows.** A re-grade (`POST /api/score/regrade`) writes new `Score`
-  rows under the current methodology and leaves other versions alone
-  (`test_regrade.py::test_regrade_does_not_mutate_other_versions_at_measure`).
-  `/score/rescore` and `/score/rederive` are legacy in-place paths; do not build on them.
-- **Unmeasurable is absent, never a sentinel.** A derive function returns `None` / omits a
-  metric it cannot compute; never default to `0`
+- **Say what it removes**, not only what it adds. If it removes nothing, say why the old way has to
+  stay. The PR template has a section for it.
+- **List every number you picked.** A threshold, count, wait or default that Josh did not choose gets
+  a row in `docs/numbers.md`, in the same PR. `test_numbers_doc.py` checks each row against the code.
+
+### Page loads, pairs and wins
+
+- **Never change or delete a stored load.** Bad data is left out when it is read, with a reason.
+  `lab_samples` has no database guard yet (`field_records` has), so this one rests on you.
+- **One rule says whether a load counts:** `lab.why_not_counted`. Every usable load counts for its
+  profile; only head-to-heads may leave one out, because it has no partner
+  (`test_lab_loads.py::test_a_forced_tests_loads_count_for_the_profile_but_never_in_a_head_to_head`,
+  `test_first_look.py::test_it_can_never_reach_the_crown`).
+- **Pairs stay fair:** same device, same connection, same way of opening pages, same load on the
+  line, close in time, equal numbers of loads (`lab._pair_up`, `test_lab_flags.py`,
+  `test_lab.py::test_loaded_and_ordinary_windows_never_mix`).
+- **Measures are judged apart**, never blended by the code. Only a rule Josh chose may combine them
+  (`test_lab.py::test_each_metric_is_judged_on_its_own_and_a_split_is_a_trade_off`).
+- **Store no derived result.** A cache is fine if it can be emptied safely. A new measure is one
+  reader in `lab._FROM_RECORD` and one name in `domain/lab.py`, and re-judges all past pairs.
+- **A winner is shown with its rule and its tally.** Too few pairs, a tie and a trade-off are said as
+  such, with their size (`test_lab_verdict.py`).
+- **One read says who wins:** `verdict.current()` or `GET /api/verdict`. A page or engine doesn't work
+  out its own winner (`test_archguard_chain.py`). A ranking by another rule is fine, if it names the
+  rule and moves nothing.
+- **Only Auto-apply leaves a new profile on the firewall by itself** (`crown_follower.py`, off by
+  default). Every other test puts the settings back.
+- **Unmeasurable is absent, never 0**
   (`test_methodology.py::test_unmeasurable_crown_metric_is_quarantined`).
-- **Comparability has one gate.** Every scored view filters through
-  `methodology.is_comparable()`; do not add ad-hoc filters
-  (`test_methodology.py::test_every_current_crown_metric_gates_comparability`).
-  Instrument health quarantines through the same gate (`instrument_health.py`,
-  `test_instrument_health.py`).
-
-### Where crown rules and metrics may live
-
-- **A crown rule lives only in `methodology.py`.** Axes, weights, thresholds and the Overall
-  spec are a versioned entry in `METHODOLOGY_REGISTRY`; published versions are frozen
-  (`test_methodology.py::test_v3_methodology_still_frozen`). Change the rubric by adding a
-  version, never by editing one. GUI re-anchor and site changes also publish a new version
-  (`POST /api/methodologies/reanchor`, `POST /api/methodologies/sites`).
-- **The required set has one accessor:** `methodology.required_metric_keys()`
-  (`test_methodology.py::test_required_metric_keys_is_the_single_required_set`).
-- **A metric is one entry in `metrics.py`**; scoring sources, config defaults and the role
-  ledger derive from it (`test_metrics.py`).
-- **A shaper field is one entry in `shaper_fields.py`**; identity / writable / sweepable views
-  derive from it (`test_shaper_fields.py`). No call site re-lists metrics or fields.
-- **The frontend names no crown metric.** Dashboard, Scores over time and Settings-Impact read
-  the crown from the API (`overall_metrics`, series `role`) (`test_scores.py`).
-- **Publishing a methodology needs follow-through:** check crown agreement
-  (`crown_agreement.py`), then re-grade history (`POST /api/score/regrade`);
-  `publish_followthrough.py` runs what follows a re-grade (`test_publish_followthrough.py`).
-  The PR template's Follow-through checklist lists it.
-
-### One chain: the Verdict decides the crown
-
-- **The crown is decided in one place:** `verdict.current()` returns a typed `Verdict`
-  (`domain/verdict.py`). Auto-apply, the API and every view read it (or `GET /api/verdict`);
-  no reader calls `crowning.resolve` or a single judge's crown to act on
-  (`test_archguard_chain.py`). Other judges' crowns are `Verdict.evidence`, shown, never followed.
-- **archguard ratchets the chain:** `node scripts/archguard.mjs` (CI: `.github/workflows/archguard.yml`)
-  counts readers that still judge for themselves, promoters other than Auto-apply, and views
-  that read a crown field other than the Verdict, plus the data-framework rules. A count may
-  go down (`--lower-baseline`), never up. Never raise `.archguard-baseline.json` to pass.
 
 ### Firewall write path
 
@@ -120,20 +148,19 @@ docker compose up --build   # -> http://localhost:8000
   (`test_firewall_guard.py`). A field PathBrain never writes is never offered either
   (`test_no_unwritable_field_is_offered.py`; `flows` stays out: `test_shaper_fields.py`).
 - **Writes snapshot and restore** (baseline persisted and reconciled on startup), or are
-  explicitly armed and supervised (`crown_follower.py`, disarmed by default).
+  explicitly armed (`crown_follower.py`).
 - **Apply + benchmark sessions hold the `coordinator.py` lock** (`test_coordinator.py`);
   `runner.execute_run` re-reads the fingerprint after a run and fails it on drift.
+- **A timed-out write is never reissued**
+  (`test_firewall_guard.py::test_a_timed_out_write_that_took_is_verified_not_reissued`).
 - **PRs that touch the firewall path need the `## Firewall interaction` section** of
   `.github/pull_request_template.md` (writes per session before/after, on a timeout, on a
-  reboot), measured with `backend/tests/faults.py`'s `FaultyProvider`. CI enforces it:
-  `.github/workflows/firewall-gate.yml`. A timed-out write is never reissued.
+  reboot), measured with `backend/tests/faults.py`'s `FaultyProvider`. CI asks for it by file name
+  (`.github/workflows/firewall-gate.yml`). Its list misses `firewall_write.py`, `allday.py` and
+  `first_look.py`, so fill the section in for those yourself.
 
-### Plugins and engines
+### Engines and config
 
-- **Plugins never raise for measurement failures.** Return `PluginResult(success=False,
-  error=...)`, use `timed()` (`plugins/base.py`; `test_browser.py::test_browser_missing_playwright_is_graceful`,
-  `test_browser.py::test_browser_no_urls_fails_gracefully`).
-- **Plugins emit raw only**; statistics and aggregation belong in `interpret/`.
 - **User-triggered sessions go through `job_queue.submit()`**, never a 409 for a busy
   pipeline; return the standard placement block, register a starter in
   `job_queue.register_engines`, and drive it from the frontend with `useQueuedAction`
@@ -141,15 +168,40 @@ docker compose up --build   # -> http://localhost:8000
 - **Frozen tools start nothing:** sweep, experiment, race, profile test, refresh, baseline test and
   Explore are gated by `frozen.py` (`frozen.refuse` in the engine, `frozen.guard` on the route; 423).
   Do not route around it (`test_frozen.py`).
+- **A setting the extension needs is sent by PathBrain** with its work (`lab.pages`), so a changed
+  number needs no new extension version (`test_lab_extension_contract.py`).
 - **Config:** runtime config is DB-backed via `/api/config` (`config_store.py`); infra config
   (DB URL, OPNsense creds) is env-only (`config.py`).
 - **Timestamps are stored UTC**; the frontend parses them with `parseApiDate`
   (`frontend/src/utils/format.ts`).
 - **Log every action** with `logging_config.get_logger`.
 
+### The old NAS engine, while it is still here
+
+These keep its stored record honest. They are not where new work goes.
+
+- **Raw is immutable; scores are new rows.** Plugins store raw in `BenchmarkResult.raw`, read only
+  through `raw_access.py`; `interpret/` derives; a re-grade adds `Score` rows
+  (`test_verify_derivation.py`, `test_regrade.py`).
+- **Published methodologies are frozen.** Change scoring by adding a version to
+  `METHODOLOGY_REGISTRY`, then re-grade (`test_methodology.py::test_v3_methodology_still_frozen`).
+  Its scored views filter through `methodology.is_comparable()` and nothing else.
+- **A NAS metric is one entry in `metrics.py`** (`test_metrics.py`), and code reads its scoring legs
+  from the methodology, not by name (`test_crown_literal_guard.py`).
+- **Plugins never raise for a failed measurement**; they return `success=False` (`plugins/base.py`).
+
+### Automatic checks
+
+- `node scripts/archguard.mjs` (CI: `.github/workflows/archguard.yml`) counts places that work out a
+  winner for themselves or let data shapes go untyped. A count may go down (`--lower-baseline`),
+  never up. Never raise `.archguard-baseline.json` to pass.
+- If a check enforces something this file no longer says, fix the check in the PR that shows it, and
+  say so. Don't bend the work to fit it.
+
 ### Testing
 
 - `cd backend && python -m pytest` must pass before every PR; a change must not add failures.
+- Extension changes also pass `node --test` in `extension/` (`test_extension_js.py` runs it).
 - Frontend changes also pass `cd frontend && npm run build`.
 - Pin a behaviour with an executable test, not a comment. Use `backend/tests/faults.py` for
   firewall fault cases and `providers/mock.py` instead of a real firewall.
@@ -157,8 +209,8 @@ docker compose up --build   # -> http://localhost:8000
 
 ### PR style
 
-- Fill in `.github/pull_request_template.md`: what changed and what it replaced, the evidence
-  (measured, not asserted), follow-through, Firewall interaction when required, and the test
-  that pins it.
+- Fill in `.github/pull_request_template.md`: what changed, what it removes, the numbers you picked,
+  the evidence (measured, not asserted), follow-through, Firewall interaction when required, and
+  the test that pins it.
 - One focused change per PR. Narrative and rationale go in the PR body or `docs/history/`,
   not in this file.

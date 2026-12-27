@@ -7,10 +7,10 @@ of them and draw its own conclusion, so two screens could name two different bes
 Auto-apply could act on a third. The owner's terms: one cohesive system "that follows
 whatever we say we value as being best".
 
-This module is that one place: :func:`current` is what `crowning.resolve` decides, and
-the overnight ring alone decides it, under the methodology's rules (S20 deleted the six
-crowning policies and the speed budget's fallback chain). The other judges' crowns are
-evidence (:func:`with_evidence`), shown beside the Verdict and never followed.
+This module is that one place. With ``lab.decides_crown`` on, :func:`current` is what the PC's
+back-to-back pairs say (`lab.decide`), worked out from raw loads on each read. With it off, it
+is what the night race on the NAS says (`crowning.resolve`). The older judges' picks
+(:func:`with_evidence`) are shown beside the Verdict and never followed.
 
 Readers take a :class:`Verdict` and never call `crowning.resolve` (or a ranking) to
 decide the crown for themselves; ``tests/test_archguard_chain.py`` keeps it that way.
@@ -76,7 +76,7 @@ def now(session) -> Verdict:
 def with_evidence(session) -> Verdict:
     """The verdict now (`now`), carrying the other judges' crowns as ``evidence``
     (`crowning.evidence`: pooled, fused, math, LCP first, FCP first) for a view that shows
-    them beside it. They are read, never followed: the crown is the ring's."""
+    them beside it. They are read, never followed."""
     from dataclasses import replace
     from types import MappingProxyType
 

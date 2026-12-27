@@ -3,7 +3,7 @@
   "rules": [
     {
       "id": "crown-resolved-outside-verdict",
-      "title": "The crown resolved outside the Verdict (one chain)",
+      "title": "The winner worked out outside the Verdict (one chain)",
       "pattern": "\\bcrowning\\.resolve\\(|\\b_resolve_policy\\(",
       "include": [
         "backend/pathbrain/**/*.py"
@@ -12,11 +12,11 @@
         "backend/pathbrain/verdict.py",
         "backend/pathbrain/crowning.py"
       ],
-      "fix": "Read verdict.current(session, pooled_fp) and its typed fields. The Verdict is the one place the crown is decided (plan: one chain, S4)."
+      "fix": "Read verdict.current(session, pooled_fp) and its typed fields. The Verdict is the one place that says who wins now, from the PC's pairs or the night race."
     },
     {
       "id": "crown-judged-by-a-reader",
-      "title": "A reader asks a single judge for the crown instead of the Verdict",
+      "title": "A reader asks one of the old judges who wins instead of the Verdict",
       "pattern": "\\boverall_ranking\\.crown\\(|\\blatest_champion\\(|\\bmath_crown\\(|\\blcp_first_crown\\(|\\bfcp_first_crown\\(|\\bleg_first_crown\\(|\\bactive_policy\\(|\\bcurrent_crown\\(",
       "skipLines": "^\\s*(async\\s+)?def\\s",
       "_skipLines": "A judge's own definition (def latest_champion in duel.py) is not a reader asking it.",
@@ -30,7 +30,7 @@
         "backend/pathbrain/pooled_field.py",
         "backend/pathbrain/crown_follower.py"
       ],
-      "fix": "Read the crown and its evidence from verdict.current() (or GET /api/verdict). A judge's own crown is evidence shown beside the Verdict, never a crown a reader acts on."
+      "fix": "Read who wins from verdict.current() (or GET /api/verdict). An old judge's own pick may be shown beside it, never acted on."
     },
     {
       "id": "crown-promoted-outside-auto-apply",
@@ -40,11 +40,11 @@
         "backend/pathbrain/**/*.py"
       ],
       "exclude": [],
-      "fix": "Engines measure and the ring decides; Auto-apply (crown_follower) is the one writer that leaves a profile on the firewall. Make the engine's winner a ring candidate instead (plan: one chain, S12)."
+      "fix": "Tests measure and the Verdict decides; Auto-apply (crown_follower) is the one writer that leaves a profile on the firewall by itself. Have the profile tested head to head instead."
     },
     {
       "id": "frontend-crown-outside-verdict",
-      "title": "A view reads a crown field other than the Verdict",
+      "title": "A view names a winner from a field other than the Verdict",
       "pattern": "\\b(best_fingerprint|governing_fingerprint|champion_fingerprint|crown_fingerprint)\\b",
       "include": [
         "frontend/src/**/*.js",
@@ -53,7 +53,7 @@
         "frontend/src/**/*.tsx"
       ],
       "exclude": [],
-      "fix": "Read the crown from GET /api/verdict, so every screen names the same profile Auto-apply follows (plan: one chain, S8 to S10)."
+      "fix": "Read who wins from GET /api/verdict, so every screen names the same profile Auto-apply follows."
     },
     {
       "id": "shape-outside-domain",
@@ -68,7 +68,7 @@
         "backend/pathbrain/domain/**",
         "backend/tests/**"
       ],
-      "fix": "Add the shape to the model file that owns its layer (ORM: app/models.py, API: app/schemas.py, engine: tco_engine/models.py) or reuse one there."
+      "fix": "Add the shape to the model file that owns its layer (tables: pathbrain/models.py, everything else: pathbrain/domain/) or reuse one there."
     },
     {
       "id": "bare-dict-return",
@@ -80,7 +80,7 @@
       "exclude": [
         "backend/tests/**"
       ],
-      "fix": "Return a typed model (a Pydantic response model or an engine dataclass). If it goes to the frontend, it is part of the API contract and needs a schema in app/schemas.py."
+      "fix": "Return a typed model (a Pydantic response model or an engine dataclass). If it goes to the frontend, it is part of the API contract and needs a model in pathbrain/domain/."
     },
     {
       "id": "escape-hatch",
@@ -130,7 +130,7 @@
         "backend/migrations/**",
         "backend/alembic/**"
       ],
-      "fix": "Write an Alembic migration (TARGET_SCHEMA D6)."
+      "fix": "Declare the column in pathbrain/models.py; database.py adds missing columns at startup."
     },
     {
       "id": "defensive-read",
