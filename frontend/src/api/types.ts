@@ -5272,6 +5272,9 @@ export interface ResultsSite {
 
 export interface ResultsProfile {
   fingerprint: string;
+  name: string;
+  label: string;
+  is_sqm_off: boolean;
   loads: number;
   forced_loads: number;
   tests: number;
