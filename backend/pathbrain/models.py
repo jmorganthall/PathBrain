@@ -1353,6 +1353,8 @@ class LabSample(Base):
     link: Mapped[str | None] = mapped_column(String(8), nullable=True)
     # Measured in hours that let the PC test while someone uses it (`testing_hours`). Judged apart.
     any_time: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Measured by a device on trial (`PcKey.trial`). Shown for that device, never counted for a profile.
+    trial: Mapped[bool] = mapped_column(Boolean, default=False)
     seq: Mapped[int] = mapped_column(Integer, default=0)
     record: Mapped[LabRecord] = mapped_column(LabRecordJSON)
 
@@ -1484,6 +1486,8 @@ class PcKey(Base):
     key_hash: Mapped[str] = mapped_column(String(64), unique=True)
     # When it was disconnected or replaced. None means it still works.
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # A browser being tried out (`edge_container`): it measures only when a person asks, and its loads are kept apart.
+    trial: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class BlindSessionStatus(str, enum.Enum):

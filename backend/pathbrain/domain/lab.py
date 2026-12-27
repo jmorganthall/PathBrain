@@ -51,6 +51,8 @@ class PageSettings(BaseModel):
     away_seconds: int = Field(default=60, ge=15, le=3600)
     page_timeout_ms: int = Field(default=25000, ge=1000, le=28000)
     settle_ms: int = Field(default=3000, ge=0, le=20000)
+    open_tab_ms: int = Field(default=15000, ge=1000, le=28000)
+    answer_ms: int = Field(default=5000, ge=2000, le=20000)
     leave_page_ms: int = Field(default=5000, ge=500, le=20000)
     view_width: int = Field(default=1280, ge=320, le=3840)
     view_height: int = Field(default=800, ge=320, le=2160)
@@ -197,6 +199,9 @@ class ConnectAsk(BaseModel):
     was: Optional[str] = Field(default=None, max_length=64)
     #: The person said the name belongs to this very PC, whose extension was installed anew.
     same_pc: bool = False
+    #: A device being tried out: it measures only when a person asks, and its loads never count for a
+    #: profile. An older PathBrain refuses the field, so a trial can never join its tests by mistake.
+    trial: bool = False
 
 
 class Connected(BaseModel):
@@ -235,6 +240,7 @@ class LabCheckIn(BaseModel):
     locked_ok: Optional[bool] = None
     can_force: bool = False  # does its extension know forced tests (0.7.1 and later)?
     updates: Optional[SelfUpdate] = None  # None: an extension from before 0.7.3
+    trial: bool = False  # `ConnectAsk.trial`: only a forced test may use it
 
 
 class LabRunNow(BaseModel):
@@ -258,8 +264,9 @@ class LabTurn(BaseModel):
     #: In hours that let the PC measure while someone uses it (`testing_hours`).
     any_time: bool = False
     loads_per_site: int = 0  # how often its round loads each site
-    page: int = 0  # pages loaded so far, as a forced round reports them
+    page: int = 0  # the page it is on, as the PC reports it
     pages: int = 0  # pages in the round. 0: not reported
+    heard: float = 0.0  # when the PC last said so, on the monotonic clock
     started: bool = False
     done: bool = False
     abandoned: bool = False
@@ -540,6 +547,9 @@ class HeadToHead(BaseModel):
     days: int
     condition: Optional[str] = None  # None means an ordinary (unloaded) link
     rule: LabRule = "typical"
+    #: The grading rule in force (`grade_rule`), when a person chose one: the measures multiplied
+    #: together, and the only thing judged. Empty: each measure is judged by itself, by ``rule``.
+    grade: list[str] = Field(default_factory=list)
     judged_on: list[str]
     pairs: int
     outcome: Literal["won", "trade_off", "unclear", "too_few_pairs"]
@@ -557,6 +567,7 @@ class Matchups(BaseModel):
 
     days: int
     condition: Optional[str] = None  # None means an ordinary (unloaded) link
+    grade: list[str] = Field(default_factory=list)  # `HeadToHead.grade`, the same for all
     matchups: list[HeadToHead] = Field(default_factory=list)
     names: dict[str, str] = Field(default_factory=dict)  # each profile that met, by fingerprint
 
@@ -582,6 +593,8 @@ class PcStanding(BaseModel):
     result: PcResult
     pairs: int  # back-to-back PC pairs behind it
     detail: str
+    #: The grading rule it was judged by (`HeadToHead.grade`). Another rule may say otherwise.
+    grade: list[str] = Field(default_factory=list)
 
 
 class NextTest(BaseModel):

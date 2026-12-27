@@ -69,6 +69,7 @@ import EmptyState from "../components/EmptyState";
 import ProfileQuadrant from "../components/ProfileQuadrant";
 import ApplyConfirmDialog, { type ApplyConfirm } from "../components/ApplyConfirmDialog";
 import { Blurb, FoldCard, HelpTip } from "../components/Explain";
+import HeadToHeadRanking from "../components/HeadToHeadRanking";
 import BestProfile from "../components/BestProfile";
 import OldScoreNotes from "../components/OldScoreNotes";
 import { usePcDecides } from "../hooks/usePcDecides";
@@ -1526,6 +1527,8 @@ export default function Settings() {
         running={runningNow || testRunning || raceRunning || refreshRunning ? null : currentFingerprint} />
 
       {!pcDecides && oldNotes}
+
+      <HeadToHeadRanking onRuleChanged={() => void load()} />
 
       {!profiles || profiles.length === 0 ? (
         <Card sx={{ mb: 2 }}>
