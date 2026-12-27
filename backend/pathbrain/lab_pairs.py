@@ -6,7 +6,8 @@ the tests still to come. No result is stored: who won is worked out from the two
 on every read, by whatever rule is in force (`grade_rule`), so any measure covers every past pair.
 
 Who writes: the race after each of its turns (`duel`, :func:`record_race`), all-day testing after
-each pair (`allday`) and the first look after each step (`first_look`). Two tests that merely ran
+each pair (`allday`), the night after each pair and each light test (`night`), and the first look after
+each step (`first_look`). Two tests that merely ran
 near each other in different sessions are no pair.
 
 First-look pairs are kept like any other, and never pick a winner (``JUDGED_WHY``).
@@ -31,7 +32,7 @@ from .settings_overrides import effective_fingerprint
 log = get_logger("lab_pairs")
 
 #: The pairs that may pick a winner.
-JUDGED_WHY: tuple[PairWhy, ...] = ("race", "all_day")
+JUDGED_WHY: tuple[PairWhy, ...] = ("race", "all_day", "night")
 #: The runs a pair is made of.
 _TESTS = (*lab.JUDGED, RunStatus.FIRST_LOOK)
 _GAP = timedelta(minutes=PAIR_GAP_MINUTES)

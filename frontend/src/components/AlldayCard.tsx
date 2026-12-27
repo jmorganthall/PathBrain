@@ -37,7 +37,7 @@ function TurnOn({ view, onClose, onConfirm }: { view: AlldayView; onClose: () =>
           <li>Everyone on your network is on the other profile for about half of that time, a few minutes at a stretch. Your own settings go back each time.</li>
           <li>It stops when someone uses the PC, unless you allowed that in its testing hours.</li>
           <li>It runs at any hour a PC is free: in its testing hours if you set some, otherwise whenever it&apos;s idle.</li>
-          <li>The nightly race then starts with profiles the PC hasn&apos;t tried yet.</li>
+          <li>The night still starts with profiles the PC hasn&apos;t tried yet.</li>
           <li>{view.profiles.length ? `It switches to ${list(view.profiles.map((p) => p.name))}, in turn.` : "PathBrain picks the profiles."} SQM off is never used.</li>
           <li>Pause and the switch both stop it right away and put your settings back.</li>
         </Box>
@@ -85,7 +85,7 @@ function Details({ view, onClose, onSave }: { view: AlldayView; onClose: () => v
             <FormControlLabel control={<Switch checked={auto} onChange={(e) => setAuto(e.target.checked)} />} label="Let PathBrain pick" />
             {auto && (
               <Typography variant="body2" color="text.secondary">
-                It takes 3 at a time from the known good ones: the 10 best of the old race, plus any the nightly race has tried in 6 pairs without falling behind. One that loses drops out.
+                It takes 3 at a time from the known good ones: the 10 best of the old race, plus any the PC has tried in 6 pairs without falling behind. One that loses drops out.
               </Typography>
             )}
             <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
@@ -155,7 +155,7 @@ export default function AlldayCard({ onError }: { onError: (message: string) => 
         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
           {view.enabled
             ? `${view.pairs_today} pair${view.pairs_today === 1 ? "" : "s"} in the last 24 hours.`
-            : "Compares your live profile with other known good ones at any hour a PC is free. The nightly race keeps the untried ones."}
+            : "Compares your live profile with other known good ones at any hour a PC is free. Untried ones wait for the night."}
         </Typography>
         <Stack direction="row" spacing={1} sx={{ mt: 1.5 }}>
           {view.enabled && view.state !== "paused" && <Button variant="outlined" disabled={saving} onClick={() => void send(api.pauseAllday)}>Pause for today</Button>}

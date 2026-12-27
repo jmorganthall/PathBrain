@@ -20,6 +20,7 @@ import type {
   GradePreview,
   QueuePlacement,
   LabMatchups,
+  NightView,
   LabStatus,
   AlldayDetail,
   AlldayView,
@@ -730,6 +731,9 @@ export const api = {
   nasTrial: () => request<NasTrialView>("/nas-trial"),
   bookNasTrial: () => request<NasTrialView>("/nas-trial", { method: "POST" }),
   stopNasTrial: () => request<NasTrialView>("/nas-trial/stop", { method: "POST" }),
+  night: () => request<NightView>("/night"),
+  setNight: (light_first: boolean) => request<NightView>("/night", { method: "PUT", body: JSON.stringify({ light_first }) }),
+  stopNight: () => request<NightView>("/night/stop", { method: "POST" }),
   allday: () => request<AlldayView>("/allday"),
   alldayDetail: () => request<AlldayDetail>("/allday/detail"),
   setAllday: (change: { enabled?: boolean; profiles?: string[] }) =>

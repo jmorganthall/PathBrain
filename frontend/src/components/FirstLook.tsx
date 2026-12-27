@@ -140,7 +140,7 @@ function Start({ onClose, onStart }: { onClose: () => void; onStart: (ask: { top
             <Typography variant="body2" color="text.secondary">
               {held > 0 && `${held} change ${settings}, which nobody has timed on your connection yet. `}
               {plan.never > 0 && `${plan.never} more can't be set on this firewall. `}
-              {plan.already > 0 && `${plan.already} the PC has already raced are left out.`}
+              {plan.already > 0 && `${plan.already} the PC has already tested head to head are left out.`}
             </Typography>
             <RadioGroup value={when} onChange={(e) => setWhen(e.target.value as "now" | "tonight")} sx={{ mt: 1.5 }}>
               <FormControlLabel value="now" control={<Radio />} label="Now, whenever a PC is free" />
@@ -149,12 +149,12 @@ function Start({ onClose, onStart }: { onClose: () => void; onStart: (ask: { top
                   label={`Also test the ${held} that change ${settings}. If one interrupts your connection twice, that setting isn't switched again.`} />
               )}
               {plan.night_from && plan.night_to && (
-                <FormControlLabel value="tonight" control={<Radio />} label={`Instead of the nightly race, ${fmtDateTime(plan.night_from)} to ${fmtDateTime(plan.night_to)}`} />
+                <FormControlLabel value="tonight" control={<Radio />} label={`Instead of the nightly testing, ${fmtDateTime(plan.night_from)} to ${fmtDateTime(plan.night_to)}`} />
               )}
             </RadioGroup>
             <Alert severity="info" sx={{ mt: 1.5 }}>
               {tonight
-                ? "The race sits out this one night, and so does any check of SQM off against your current winner. SQM off is in this list instead. When every profile has had its test, they're shuffled and go again until the end. Your firewall settings change for each test and go back at the end."
+                ? "This takes the whole night, instead of the usual testing. SQM off is in this list too. When every profile has had its test, they're shuffled and go again until the end. Your firewall settings change for each test and go back at the end."
                 : `Your live firewall settings change for each test, for everyone on your network. It stops for anything else that's waiting, puts your settings back, and carries on after.`}
             </Alert>
           </>

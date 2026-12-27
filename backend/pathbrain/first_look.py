@@ -367,11 +367,12 @@ def _name(fp: str) -> str:
         return profile_names.names_for(session, [fp])[fp]
 
 
-def _settings_to_reach(fp: str, home: Home) -> tuple[list[dict], str | None]:
-    """``(its settings, why it is passed over)``. SQM off has none of its own."""
+def _settings_to_reach(fp: str, home: Home, stored: list[dict] | None = None) -> tuple[list[dict], str | None]:
+    """``(its settings, why it is passed over)``. SQM off has none of its own. ``stored``: its
+    settings, if they were looked up already."""
     if fp in (SQM_OFF_FINGERPRINT, home.fingerprint):
         return home.baseline, None
-    target = _known[fp] if fp in _known else _settings_of(fp)
+    target = stored or (_known[fp] if fp in _known else _settings_of(fp))
     writes = _switches(fp, target, home.live, home.fingerprint)
     if writes is None or target is None:
         return [], "This firewall can't be put on it any more."

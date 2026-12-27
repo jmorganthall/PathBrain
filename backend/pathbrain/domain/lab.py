@@ -23,8 +23,8 @@ LabRule = Literal["typical", "typical_and_slow"]
 
 
 #: Why two tests were run back to back (`lab_pairs`): the nightly race (or Run now), all-day
-#: testing, or the first look's chain.
-PairWhy = Literal["race", "all_day", "first_look"]
+#: testing, the night's head-to-heads, or a chain of light tests (the first look, the night).
+PairWhy = Literal["race", "all_day", "night", "first_look"]
 
 
 #: Why the extension says a load is no fair measurement (``FLAGS`` in ``extension/lib/lab.js``),

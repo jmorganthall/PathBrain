@@ -23,6 +23,7 @@ import AlldayCard from "../components/AlldayCard";
 import FirstLook from "../components/FirstLook";
 import DeviceRow, { forcing } from "../components/DeviceRow";
 import { ExtensionDownloadIcon } from "../components/ExtensionDownload";
+import NightCard from "../components/NightCard";
 import LabArrivalsCard from "../components/LabArrivalsCard";
 import Loading from "../components/Loading";
 import PageHeader from "../components/PageHeader";
@@ -192,6 +193,7 @@ export default function Devices() {
             ))}
             <ConnectBrowser sites={view.sites} devices={view.devices} />
           </Card>
+          <NightCard onError={setToast} />
           <FirstLook onError={setToast} />
           <AlldayCard onError={setToast} />
           <LabArrivalsCard compact />

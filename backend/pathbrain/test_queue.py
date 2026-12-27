@@ -1,7 +1,7 @@
 """The one queue of tests on a PC: whose turn it is, and everything that happens around a test.
 
-A **source** wants tests (`domain.test_queue.Source`): the first look a person asked for, all-day
-testing, a forced test. It only says which profile it wants next. This module does the rest, the same way for all
+A **source** wants tests (`domain.test_queue.Source`): the first look a person asked for, the
+night, all-day testing, a forced test. It only says which profile it wants next. This module does the rest, the same way for all
 of them:
 
 - **Starting.** Sources are asked in order (`_sources`); the first that wants something and has a
@@ -26,16 +26,16 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from datetime import datetime, timezone
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from . import coordinator, desktop, duel, job_queue, lab, link_watch, run_now, testing_hours, update_gate
+from . import coordinator, desktop, duel, job_queue, lab, lab_pairs, link_watch, run_now, testing_hours, update_gate
 from .config_store import get_config
 from .database import session_scope
-from .domain.lab import LabConfig
+from .domain.lab import LabConfig, PairWhy
 from .domain.test_queue import Ask, Home, Outcome, Source, Tests, Want
 from .firewall_write import apply_changes, reshape, unshape
 from .logging_config import get_logger
@@ -96,9 +96,9 @@ def reset() -> None:
 
 def _sources() -> Sequence[Source]:
     """Who may want tests, the first to be served first."""
-    from . import allday, first_look, nas_trial  # they import this module
+    from . import allday, first_look, nas_trial, night  # they import this module
 
-    return (first_look, nas_trial, allday)
+    return (first_look, nas_trial, night, allday)
 
 
 # ── What it is doing ────────────────────────────────────────────────────────────────────
@@ -320,6 +320,7 @@ def _serve(source: Source, device: str | None, cfg: LabConfig, lease: coordinato
     failed: Exception | None = None
     note: str | None = None
     tested = 0
+    before: str | None = None  # the profile measured last
     want: Want | None = None
     try:
         want = next(tests, None)
@@ -343,8 +344,9 @@ def _serve(source: Source, device: str | None, cfg: LabConfig, lease: coordinato
                 on = fp
                 _settle(lease)
             run_id = _measure(provider, want, want.device or device, cfg, lease)
-            if want.completes and owed is not None:
-                _edit(owed, measured=True)
+            if want.completes and owed is not None and home.fingerprint in (fp, before):
+                _edit(owed, measured=True)  # a pair of the live settings and the record's other profile
+            before = fp
             tested += 1
             want = _tell(tests, Outcome(run_id=run_id))
     except coordinator.LeaseRevoked:
@@ -367,6 +369,27 @@ def _serve(source: Source, device: str | None, cfg: LabConfig, lease: coordinato
     if failed is not None:
         raise failed
     log.info("%s on %s: %d tested, then your settings back. %s", source.NAME, device, tested, note or "")
+
+
+def there_and_back(a: str, b: str, settings: Mapping[str, list[dict]], names: Mapping[str, str], *,
+                   why: PairWhy, label: str, device: str | None, only_back: bool = False,
+                   on_pair: Callable[[str], None] | None = None) -> Generator[Want, Outcome, tuple[str, Outcome] | None]:
+    """Two pairs for two switches: a, b, b, a, so each goes first once, each written down as it is
+    measured. ``only_back``: just the second. Returns the profile and outcome that ended it early."""
+    for first, second in ((b, a),) if only_back else ((a, b), (b, a)):
+        tested: list[int] = []
+        for fp, partner in ((first, second), (second, None)):
+            got = yield Want(fingerprint=fp, settings=settings[fp], partner=partner, completes=partner is None,
+                             label=f"{label} · {names[fp]}", notes=f"{label} head-to-head, on {device}",
+                             kept_as=RunStatus.PC_ONLY)
+            if got.run_id is None:
+                return fp, got
+            tested.append(got.run_id)
+        with session_scope() as session:
+            lab_pairs.record(session, tested[0], tested[1], why)
+        if on_pair is not None:
+            on_pair(second)
+    return None
 
 
 def _tell(tests: Tests, outcome: Outcome) -> Want | None:
