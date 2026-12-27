@@ -15,9 +15,10 @@ _spec.loader.exec_module(gate)
 def test_the_files_known_to_write_are_found_and_readers_are_not():
     found = {f.removeprefix("backend/pathbrain/") for f in gate.firewall_files(REPO)}
     assert {"firewall_write.py", "firewall_guard.py", "session_runtime.py", "providers/opnsense.py",
-            "duel.py", "allday.py", "first_look.py", "crown_follower.py", "main.py",
+            "duel.py", "test_queue.py", "crown_follower.py", "main.py",
             "api/routes_settings.py", "api/routes_config.py"} <= found
-    assert not found & {"lab.py", "desktop.py", "verdict.py", "pc_order.py", "forced_test.py", "models.py"}
+    assert not found & {"lab.py", "desktop.py", "verdict.py", "pc_order.py", "models.py",
+                        "allday.py", "first_look.py", "forced_test.py"}  # these only ask `test_queue.py`
 
 
 @pytest.mark.parametrize("engine,writes", [
