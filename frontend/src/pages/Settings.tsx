@@ -22,6 +22,7 @@ import ListItemIcon from "@mui/material/ListItemIcon";
 import ListSubheader from "@mui/material/ListSubheader";
 import ListItemText from "@mui/material/ListItemText";
 import Menu from "@mui/material/Menu";
+import Popover from "@mui/material/Popover";
 import MenuItem from "@mui/material/MenuItem";
 import Select from "@mui/material/Select";
 import TextField from "@mui/material/TextField";
@@ -60,14 +61,15 @@ import type {
   SettingsDiagnostics,
   SettingsImpact,
   SettingsProfile,
+  VerdictNow,
 } from "../api/types";
 import Loading from "../components/Loading";
 import EmptyState from "../components/EmptyState";
 import ProfileQuadrant from "../components/ProfileQuadrant";
 import ApplyConfirmDialog, { type ApplyConfirm } from "../components/ApplyConfirmDialog";
 import { Blurb, FoldCard, HelpTip } from "../components/Explain";
-import FrozenNotice from "../components/FrozenNotice";
-import RetiredScoresNotice from "../components/RetiredScoresNotice";
+import BestProfile from "../components/BestProfile";
+import OldScoreNotes from "../components/OldScoreNotes";
 import { usePcDecides } from "../hooks/usePcDecides";
 import PageHeader from "../components/PageHeader";
 import {
@@ -85,6 +87,7 @@ import PublishIcon from "@mui/icons-material/Publish";
 import RestorePageIcon from "@mui/icons-material/Restore";
 import MergeIcon from "@mui/icons-material/CallMerge";
 import ScienceIcon from "@mui/icons-material/Science";
+import FilterListIcon from "@mui/icons-material/FilterList";
 import ViewColumnIcon from "@mui/icons-material/ViewColumn";
 import CheckIcon from "@mui/icons-material/Check";
 import { fmtDateTime, fmtDuration } from "../utils/format";
@@ -633,6 +636,8 @@ function HeirsCard({
   );
 }
 
+const NO_TIES = new Set<string>();
+
 export default function Settings() {
   const { frozen } = useFrozen();
   const navigate = useNavigate();
@@ -689,11 +694,13 @@ export default function Settings() {
   // numeric fields, both from the server.
   // The crown as the Verdict names it (the profile Auto-apply follows), and why. Every
   // crown mark on this page reads it; the per-metric #1s are "fastest on this metric".
-  const [bestFingerprint, setBestFingerprint] = useState<string | null>(null);
-  const [crownWhy, setCrownWhy] = useState<string | null>(null);
+  // undefined while it is being read, null when it couldn't be.
+  const [verdict, setVerdict] = useState<VerdictNow | null | undefined>(undefined);
+  const bestFingerprint = verdict?.fingerprint ?? null;
+  const crownWhy = verdict?.detail ?? null;
   // Profiles statistically tied with the crown (within run-to-run noise). Flagged "tied"
   // so a co-leader isn't mistaken for decisively behind the crown.
-  const [coLeaders, setCoLeaders] = useState<Set<string>>(new Set());
+  const [pooledTies, setCoLeaders] = useState<Set<string>>(new Set());
   const [currentFingerprint, setCurrentFingerprint] = useState<string | null>(null);
   const [responseFields, setResponseFields] = useState<ProfileField[]>([]);
   // The crown's heirs (limited-data / stale profiles that could still beat it) + the
@@ -717,6 +724,8 @@ export default function Settings() {
   // Nothing comparable under the current methodology yet: the field is ordered by the
   // previous version's standings until fresh runs arrive.
   const pcDecides = usePcDecides();
+  // Tied on the NAS's scores says nothing about a crown the PC decides.
+  const coLeaders = pcDecides ? NO_TIES : pooledTies;
   const [seedInfo, setSeedInfo] = useState<SeededField | null>(null);
   // The recent-evidence window sizing the "Overall (recent)" drift-lens column.
   const [crownWindow, setCrownWindow] = useState(100);
@@ -754,6 +763,7 @@ export default function Settings() {
     }
   });
   const [colMenu, setColMenu] = useState<HTMLElement | null>(null);
+  const [filterMenu, setFilterMenu] = useState<HTMLElement | null>(null);
   // The current methodology's crown metric set (from the profiles response's `overall_metrics`,
   // fcp/lcp/worst_void_fraction under v11). Declared up here (before the column memos) because the
   // crown metrics are pinned as their own standings columns, so they must be excluded from the
@@ -830,6 +840,7 @@ export default function Settings() {
   }, [filteredProfiles, hideOutliers, currentFingerprint, bestFingerprint]);
   const hiddenOutliers = (filteredProfiles?.length ?? 0) - (visibleProfiles?.length ?? 0);
   const outlierCount = outliers?.count ?? 0;
+  const filtersOn = [completeOnly, hideBelowBaseline && hasBaseline, hideOutliers && outlierCount > 0, weatherLens].filter(Boolean).length;
   // One line describing why a profile is flagged: "FCP +6.2σ (worse), Overall −4.1σ (worse)".
   const outlierWhy = (o: ProfileOutlier) =>
     o.metrics.map((m) => `${m.label} ${m.z > 0 ? "+" : ""}${m.z}σ (${m.side})`).join(", ");
@@ -937,11 +948,8 @@ export default function Settings() {
       setMinIterations(p.min_iterations);
       api
         .verdict(1)
-        .then((v) => {
-          setBestFingerprint(v.verdict.fingerprint);
-          setCrownWhy(v.verdict.detail);
-        })
-        .catch(() => {});
+        .then((v) => setVerdict(v.verdict))
+        .catch(() => setVerdict((was) => was ?? null)); // keep the last answer over none
       setOverallMetrics(p.overall_metrics ?? []);
       setCoLeaders(new Set(p.co_leaders ?? []));
       setCurrentFingerprint(p.current_fingerprint);
@@ -1371,23 +1379,42 @@ export default function Settings() {
 
   if (loading) return <Loading label="Loading settings analysis…" />;
 
+  const isOff = (fp: string) => !!profiles?.some((p) => p.fingerprint === fp && p.is_sqm_off);
+  const nameOf = (fp: string) => {
+    const p = profiles?.find((x) => x.fingerprint === fp);
+    return p ? p.name || p.label : null;
+  };
+  const oldNotes = (
+    <OldScoreNotes retired={pcDecides} impact={impact} saturation={saturation} seeded={seedInfo} fading={crownFading}
+      weather={weatherSuspect} host={hostSuspect} ranking={ranking} sources={scoreSources} ringRated={ringRated} poolSeeded={seeded}
+      onRace={frozen("race") || raceRunning || testRunning || refreshRunning || applying ? null : () => setRaceOpen(true)} />
+  );
+
   return (
     <Box>
       <PageHeader
         title="Profile standings"
         icon={<InsightsIcon />}
-        lead="Which firewall settings score best. Every distinct set of settings is a profile, ranked here by its measured Overall."
+        lead={pcDecides ? "Which firewall settings load pages fastest on your PC." : "Which firewall settings score best."}
         more={
           <>
             Each run is stamped with the firewall settings live when it ran, and runs with the
-            same settings group into a profile. A profile is <b>confident</b> once it has{" "}
-            {minIterations} total iterations; below that it is shown but never crowned.
-            Iterations, not run count, are the bar: one 15-iteration run carries far more signal
-            than fifteen single-iteration runs. Profiles the duel ladder has measured head to head
-            are placed by those results first; the rest are ordered by their pooled Overall.
+            same settings group into a profile.{" "}
+            {pcDecides ? (
+              <>
+                Only back-to-back tests on your PC pick the best one, because both profiles then
+                get the same network conditions. Every usable page load is kept, and shows in the table.
+              </>
+            ) : (
+              <>
+                A profile is <b>confident</b> once it has {minIterations} total iterations; below
+                that it is shown but never crowned. Profiles measured head to head are placed by
+                those results first; the rest are ordered by their pooled Overall.
+              </>
+            )}
           </>
         }
-        actions={
+        actions={!frozen("race") && (
           <Tooltip title="Measure the under-tested profiles that could still beat the best one, a little at a time, and drop any that fall behind. Your settings are restored afterwards.">
             <span>
               <Badge
@@ -1400,18 +1427,15 @@ export default function Settings() {
                   variant="contained"
                   startIcon={<ScienceIcon />}
                   onClick={() => setRaceOpen(true)}
-                  disabled={frozen("race") || raceRunning || testRunning || refreshRunning || applying}
+                  disabled={raceRunning || testRunning || refreshRunning || applying}
                 >
                   Race challengers
                 </Button>
               </Badge>
             </span>
           </Tooltip>
-        }
+        )}
       />
-
-      {pcDecides && <RetiredScoresNotice />}
-      <FrozenNotice kinds={["race", "refresh", "profile_test"]} />
 
       {error && (
         <Alert
@@ -1467,177 +1491,10 @@ export default function Settings() {
         </Alert>
       )}
 
-      {impact && <ImpactBanner impact={impact} />}
+      <BestProfile verdict={verdict} nameOf={nameOf} isOff={isOff}
+        running={runningNow || testRunning || raceRunning || refreshRunning ? null : currentFingerprint} />
 
-      {saturation.some((s) => s.flagged) && (
-        <Alert severity="warning" sx={{ mb: 2 }}>
-          <Typography variant="body2" sx={{ fontWeight: 700, mb: 0.5 }}>
-            Methodology check — {saturation.filter((s) => s.flagged).length === 1 ? "a metric is" : "metrics are"} too
-            lenient to rank your profiles
-          </Typography>
-          These metrics score ~100 for most profiles, so they can&apos;t tell them apart. Re-anchor
-          “best” to fix it:
-          <Box component="ul" sx={{ mt: 1, mb: 0, pl: 3 }}>
-            {saturation
-              .filter((s) => s.flagged)
-              .map((s) => (
-                <li key={s.key}>
-                  <b>{s.label}</b> saturates {Math.round(s.saturated_fraction * 100)}% of {s.profiles} profiles (best{" "}
-                  {s.best}
-                  {s.unit})
-                  {s.suggested_best != null ? (
-                    <>
-                      {" "}
-                      — suggest best →{" "}
-                      <b>
-                        {s.suggested_best}
-                        {s.unit}
-                      </b>{" "}
-                      (the fastest you’ve measured).{" "}
-                      <Button
-                        size="small"
-                        variant="text"
-                        color="inherit"
-                        sx={{ p: 0, minWidth: 0, textDecoration: "underline", verticalAlign: "baseline" }}
-                        onClick={() =>
-                          navigate(
-                            `/methodology?reanchor=${encodeURIComponent(s.key)}&best=${s.suggested_best}` +
-                              `&saturated=${saturation.filter((x) => x.flagged).length}`,
-                          )
-                        }
-                      >
-                        Re-anchor →
-                      </Button>
-                    </>
-                  ) : (
-                    "."
-                  )}
-                </li>
-              ))}
-          </Box>
-        </Alert>
-      )}
-
-      {/* Which verdict is placing which profiles. The endpoint now returns the field in the
-          primary order — the ring where it has real head-to-head evidence, pooled where it
-          hasn't — and saying so is the difference between a ranking and an unexplained list.
-          The table below is user-sortable, so this describes the data, not the current sort. */}
-      {ranking === "fused" && scoreSources && (
-        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 2 }}>
-          <b>Order:</b> one Overall scale — {scoreSources.fused} profile{scoreSources.fused === 1 ? "" : "s"} placed by
-          the fused Overall (pooled record and head-to-head rounds fitted together), {scoreSources.shrunk} by
-          the shrunk pooled Overall{scoreSources.pooled > 0 ? `, ${scoreSources.pooled} by the raw pooled Overall` : ""}.
-          <HelpTip title="Where the ring has fought a profile its pooled record and its rounds are fitted together into one Overall; everywhere else the profile's reading is shrunk toward the field by exactly as much as its own noise warrants, so a lucky five-iteration reading sits where it probably belongs rather than above the crown. All three are estimates on the same Overall scale, which is what lets them be sorted together." />
-        </Typography>
-      )}
-      {ranking === "ring" && (ringRated > 0 || seeded > 0) && (
-        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 2 }}>
-          <b>Order:</b> {ringRated} profile{ringRated === 1 ? "" : "s"} placed by head-to-head duel
-          results, then {seeded} by pooled Overall.
-          <HelpTip title="Profiles measured head to head under shared weather are placed by the duel ladder. The rest have no rounds on record and are seeded by their pooled Overall, which also decides who gets raced next. A paired comparison beats an average over conditions that were never held equal." />
-        </Typography>
-      )}
-
-      {seedInfo && (
-        <Alert severity="info" sx={{ mb: 2 }}>
-          <Typography variant="body2" sx={{ fontWeight: 700, mb: 0.5 }}>
-            {seedInfo.current_crown
-              ? `${seedInfo.profiles_without_data} profile${seedInfo.profiles_without_data === 1 ? "" : "s"} ranked under the previous methodology have no data under this one yet`
-              : "No profile has a comparable run under the current methodology yet"}
-          </Typography>
-          <Typography variant="body2">
-            {seedInfo.current_crown
-              ? "The current crown defends; until they are measured, heirs, races and duels draw the rest of the field from the standings under "
-              : "Until fresh runs arrive, heirs, races and duels are ordered by the standings under "}
-            <b>{seedInfo.version}</b>
-            {seedInfo.best_name ? (
-              <>
-                , where <b>{seedInfo.best_name}</b> was the crown
-                {seedInfo.best_prior_overall != null ? ` (Overall ${seedInfo.best_prior_overall.toFixed(1)})` : ""}
-              </>
-            ) : null}
-            {seedInfo.current_crown
-              ? " — it is the first profile the ladder challenges with. Start with “Race these”, a duel, or “Re-run profiles” (top N, winner-first)."
-              : `. ${seedInfo.profiles_without_data} profile${seedInfo.profiles_without_data === 1 ? "" : "s"} await new data — start with “Race these” or a duel.`}
-            <HelpTip title="A seed only decides the order in which profiles get measured. Nothing from the previous version is scored under this one; a profile enters the standings only once it reaches the iteration minimum on the current site list, and a crown measured under this version is never displaced by the seed." />
-          </Typography>
-        </Alert>
-      )}
-
-      {crownFading && (
-        <Alert
-          severity="warning"
-          sx={{ mb: 2 }}
-          action={
-            <Button
-              size="small"
-              color="inherit"
-              onClick={() => setRaceOpen(true)}
-              disabled={frozen("race") || raceRunning || testRunning || refreshRunning || applying}
-            >
-              Race challengers
-            </Button>
-          }
-        >
-          <Typography variant="body2" sx={{ fontWeight: 700, mb: 0.5 }}>
-            The best profile&apos;s recent runs are worse than its record
-          </Typography>
-          <b>{crownFading.label}</b>: its last {crownFading.recent_n} runs median <b>{crownFading.recent}</b>{" "}
-          against <b>{crownFading.prior}</b> before ({crownFading.delta}, beyond the ±{crownFading.threshold} noise).
-          Re-measure it before trusting its rank.
-        </Alert>
-      )}
-
-      {weatherSuspect && (
-        <Alert
-          severity="info"
-          sx={{ mb: 2 }}
-          action={
-            <Button
-              size="small"
-              color="inherit"
-              onClick={() => setRaceOpen(true)}
-              disabled={frozen("race") || raceRunning || testRunning || refreshRunning || applying}
-            >
-              Race challengers
-            </Button>
-          }
-        >
-          <Typography variant="body2" sx={{ fontWeight: 700, mb: 0.5 }}>
-            The best profile may owe its rank to good network conditions
-          </Typography>
-          <b>{weatherSuspect.label}</b> beats the field under like conditions (+{weatherSuspect.delta_median}{" "}
-          vs others in the same weather, {Math.round(weatherSuspect.coverage * 100)}% coverage) but not on
-          the raw ranking. A head-to-head race settles it.
-        </Alert>
-      )}
-
-      {hostSuspect && (
-        <Alert
-          severity="info"
-          sx={{ mb: 2 }}
-          action={
-            <Button
-              size="small"
-              color="inherit"
-              onClick={() => setRaceOpen(true)}
-              disabled={frozen("race") || raceRunning || testRunning || refreshRunning || applying}
-            >
-              Race challengers
-            </Button>
-          }
-        >
-          <Typography variant="body2" sx={{ fontWeight: 700, mb: 0.5 }}>
-            The best profile may owe its rank to a faster measuring machine
-          </Typography>
-          With the host's own speed priced out, <b>{hostSuspect.name ?? hostSuspect.label}</b> reads{" "}
-          {hostSuspect.overall_host_adjusted.toFixed(2)} (raw {hostSuspect.overall != null ? hostSuspect.overall.toFixed(2) : "—"}) against the
-          crown <b>{hostSuspect.crown_name ?? hostSuspect.crown_label}</b> at{" "}
-          {hostSuspect.crown_overall_host_adjusted != null ? hostSuspect.crown_overall_host_adjusted.toFixed(2) : "—"} (raw{" "}
-          {hostSuspect.crown_overall != null ? hostSuspect.crown_overall.toFixed(2) : "—"}). Nothing is re-ranked; a head-to-head
-          race on one machine settles it.
-        </Alert>
-      )}
+      {!pcDecides && oldNotes}
 
       {!profiles || profiles.length === 0 ? (
         <Card sx={{ mb: 2 }}>
@@ -1715,66 +1572,12 @@ export default function Settings() {
                     )),
                   ])}
                 </Menu>
-                {(hasCompletion || showCompletion) && (
-                  <Chip
-                    size="small"
-                    variant={showCompletion ? "filled" : "outlined"}
-                    color={showCompletion ? "primary" : "default"}
-                    onClick={() => setShowCompletion((v) => !v)}
-                    label={showCompletion ? "Hide completion detail" : "Show completion detail"}
-                  />
-                )}
-                {/* Re-run profiles lives here (not in the scatter card) so it's reachable even with
-                    <2 comparable profiles — exactly the state right after a methodology change
-                    quarantines history, when re-collecting comparable data matters most. It runs
-                    over all stored profiles, so it never needs the scatter's ≥2-comparable gate. */}
-                <Tooltip title="Benchmark every stored profile again, or just the top N best performers, then restore your current settings.">
-                  <span>
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      startIcon={<ScienceIcon />}
-                      onClick={() => setRefreshOpen(true)}
-                      disabled={frozen("refresh") || raceRunning || testRunning || refreshRunning || applying}
-                    >
-                      Re-run profiles
-                    </Button>
-                  </span>
-                </Tooltip>
-              </Stack>
-            </Stack>
-            <Blurb
-              sx={{ mb: 0 }}
-              more={
-                <>
-                  <b>Overall</b> and the crown-metric columns show each profile&apos;s standing
-                  (1 = best), <span style={{ color: "hsl(120,70%,55%)" }}>green</span> →{" "}
-                  <span style={{ color: "hsl(0,70%,55%)" }}>red</span>. Hover a cell for the raw
-                  measurement. The crown metrics are ranked on raw measurements within the field, so
-                  no single metric can dominate and re-grading can&apos;t move the crown; only
-                  re-measuring can.
-                  <br />
-                  <b>Best</b> is the highest Overall that meets the iteration minimum. The winner
-                  wins by any margin; profiles within run-to-run noise of it are marked{" "}
-                  <b>tied</b>, for information only.
-                  <br />
-                  <b>vs weather</b> compares a profile to what other profiles deliver under the
-                  same measured conditions. Positive means it beats the field in like weather. A
-                  weather-beater is a cue to race it, never a re-rank.
-                  {showCompletion && (
-                    <>
-                      <br />
-                      <b>Compl.</b> is the secondary Completion score (DNS/TCP/TLS/jitter/loss), a
-                      diagnostic that doesn&apos;t affect ranking.
-                    </>
-                  )}
-                </>
-              }
-            >
-              Each score column is a standing (1 = best), green → red. Hover a header for what it
-              means; <b>Columns</b> adds any metric.
-            </Blurb>
-            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
+                <Button size="small" variant="outlined" startIcon={<FilterListIcon />} onClick={(e) => setFilterMenu(e.currentTarget)}>
+                  Filters{filtersOn ? ` (${filtersOn})` : ""}
+                </Button>
+                <Popover anchorEl={filterMenu} open={Boolean(filterMenu)} onClose={() => setFilterMenu(null)}
+                  anchorOrigin={{ vertical: "bottom", horizontal: "left" }}>
+            <Stack spacing={0.5} alignItems="flex-start" sx={{ px: 2, py: 1.5, maxWidth: 420 }}>
             <Tooltip title="Runs scored under an older methodology, or missing a measurement the current one needs, are left out. Untick to count every completed run.">
               <FormControlLabel
                 control={
@@ -1842,7 +1645,7 @@ export default function Settings() {
                   }
                 />
               </Tooltip>
-              {outlierCount > 0 && (
+              {outlierCount > 0 && !frozen("refresh") && (
                 <Tooltip
                   title={
                     `Re-measure the ${outlierCount} flagged profile${outlierCount === 1 ? "" : "s"} to find out whether ` +
@@ -1889,6 +1692,68 @@ export default function Settings() {
               />
             </Tooltip>
             </Stack>
+                </Popover>
+                {(hasCompletion || showCompletion) && (
+                  <Chip
+                    size="small"
+                    variant={showCompletion ? "filled" : "outlined"}
+                    color={showCompletion ? "primary" : "default"}
+                    onClick={() => setShowCompletion((v) => !v)}
+                    label={showCompletion ? "Hide completion detail" : "Show completion detail"}
+                  />
+                )}
+                {/* Re-run profiles lives here (not in the scatter card) so it's reachable even with
+                    <2 comparable profiles — exactly the state right after a methodology change
+                    quarantines history, when re-collecting comparable data matters most. It runs
+                    over all stored profiles, so it never needs the scatter's ≥2-comparable gate. */}
+                {!frozen("refresh") && (
+                <Tooltip title="Benchmark every stored profile again, or just the top N best performers, then restore your current settings.">
+                  <span>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={<ScienceIcon />}
+                      onClick={() => setRefreshOpen(true)}
+                      disabled={frozen("refresh") || raceRunning || testRunning || refreshRunning || applying}
+                    >
+                      Re-run profiles
+                    </Button>
+                  </span>
+                </Tooltip>
+                )}
+              </Stack>
+            </Stack>
+            <Blurb
+              sx={{ mb: 0 }}
+              more={
+                <>
+                  <b>Overall</b> and the crown-metric columns show each profile&apos;s standing
+                  (1 = best), <span style={{ color: "hsl(120,70%,55%)" }}>green</span> →{" "}
+                  <span style={{ color: "hsl(0,70%,55%)" }}>red</span>. Hover a cell for the raw
+                  measurement. The crown metrics are ranked on raw measurements within the field, so
+                  no single metric can dominate and re-grading can&apos;t move the crown; only
+                  re-measuring can.
+                  <br />
+                  <b>Best</b> is the highest Overall that meets the iteration minimum. The winner
+                  wins by any margin; profiles within run-to-run noise of it are marked{" "}
+                  <b>tied</b>, for information only.
+                  <br />
+                  <b>vs weather</b> compares a profile to what other profiles deliver under the
+                  same measured conditions. Positive means it beats the field in like weather. A
+                  weather-beater is a cue to race it, never a re-rank.
+                  {showCompletion && (
+                    <>
+                      <br />
+                      <b>Compl.</b> is the secondary Completion score (DNS/TCP/TLS/jitter/loss), a
+                      diagnostic that doesn&apos;t affect ranking.
+                    </>
+                  )}
+                </>
+              }
+            >
+              Each score column is a standing (1 = best), green → red. Hover a header for what it
+              means; <b>Columns</b> adds any metric.
+            </Blurb>
             <LiveStrip running={runningNow} landed={[...landed.values()]} onResort={held ? () => setHeld(null) : null} />
             {loads && (
               <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
@@ -2703,7 +2568,7 @@ export default function Settings() {
         </Card>
       )}
 
-      {heirs && heirs.items.length > 0 && (
+      {!pcDecides && heirs && heirs.items.length > 0 && (
         <HeirsCard
           heirs={heirs}
           onRace={() => setRaceOpen(true)}
@@ -2711,7 +2576,9 @@ export default function Settings() {
         />
       )}
 
-      {bestDiff && <ProfileDiffCard diff={bestDiff} showCompletion={showCompletion} />}
+      {!pcDecides && bestDiff && <ProfileDiffCard diff={bestDiff} showCompletion={showCompletion} />}
+
+      {pcDecides && oldNotes}
 
       {/* Pointers, not copies: the pages that qualify these standings. */}
       <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 2 }}>

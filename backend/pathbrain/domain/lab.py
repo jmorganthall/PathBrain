@@ -537,6 +537,7 @@ class Matchups(BaseModel):
     days: int
     condition: Optional[str] = None  # None means an ordinary (unloaded) link
     matchups: list[HeadToHead] = Field(default_factory=list)
+    names: dict[str, str] = Field(default_factory=dict)  # each profile that met, by fingerprint
 
 
 class LabDecision(BaseModel):

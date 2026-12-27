@@ -5014,6 +5014,33 @@ export interface LabLoads {
 }
 
 /** GET /lab/status — what the test desktop is doing right now. */
+/** One measure of one matchup. Gaps are b minus a, so positive means a was better. */
+export interface LabMetricMatch {
+  metric: string;
+  pairs: number;
+  gap_pct: number | null;
+  gap: number | null;
+  call: "a" | "b" | "unclear";
+}
+
+export interface LabHeadToHead {
+  a: string;
+  b: string;
+  judged_on: string[];
+  pairs: number;
+  outcome: "won" | "trade_off" | "unclear" | "too_few_pairs";
+  winner: "a" | "b" | null;
+  metrics: LabMetricMatch[];
+  site_calls: { site: string; metric: string; better: "a" | "b"; gap_pct: number }[];
+}
+
+/** Every two profiles that met back to back on a PC, over the days the crown is decided from. */
+export interface LabMatchups {
+  days: number;
+  matchups: LabHeadToHead[];
+  names: Record<string, string>;
+}
+
 export interface LabStatus {
   state: "no_token" | "off" | "never_seen" | "gone" | "in_use" | "off_hours" | "ready" | "measuring";
   enabled: boolean;
