@@ -33,8 +33,9 @@ function TurnOn({ view, onClose, onConfirm }: { view: AlldayView; onClose: () =>
       <DialogContent>
         <Typography variant="body2">This changes your live firewall settings while people are using the network.</Typography>
         <Box component="ul" sx={{ pl: 2.5, my: 1.5, typography: "body2", "& li": { mb: 0.5 } }}>
-          <li>About every {view.every_minutes} minutes, a PC measures your live profile and one other good profile, back to back.</li>
-          <li>Everyone on your network is on the other profile for about 2 minutes. Then your own settings go back.</li>
+          <li>While a PC is free, it tests your live profile against another good one, over and over, back to back.</li>
+          <li>Everyone on your network is on the other profile for about half of that time, a few minutes at a stretch. Your own settings go back each time.</li>
+          <li>It stops when someone uses the PC, unless you allowed that in its testing hours.</li>
           <li>It runs at any hour a PC is free: in its testing hours if you set some, otherwise whenever it&apos;s idle.</li>
           <li>The nightly race then starts with profiles the PC hasn&apos;t tried yet.</li>
           <li>{view.profiles.length ? `It switches to ${list(view.profiles.map((p) => p.name))}, in turn.` : "PathBrain picks the profiles."} SQM off is never used.</li>

@@ -17,14 +17,18 @@ import type {
   DevicesView,
   ForcedTest,
   PcLink,
-  LockTest,
   LabArrivals,
   LabLoads,
+  Ranking,
+  RankMeasure,
+  GradePreview,
   QueuePlacement,
   LabMatchups,
   LabStatus,
   AlldayDetail,
   AlldayView,
+  FirstLookPlan,
+  FirstLookView,
   TestingHours,
   BrowserClient,
   ConfigSnapshot,
@@ -735,6 +739,11 @@ export const api = {
     request<void>("/devices/link", { method: "PUT", body: JSON.stringify({ device, link }) }),
   setPcHours: (device: string | null, hours: TestingHours) =>
     request<void>("/devices/hours", { method: "PUT", body: JSON.stringify({ device, hours }) }),
+  firstLook: () => request<FirstLookView>("/first-look"),
+  firstLookPlan: (top: number) => request<FirstLookPlan>(`/first-look/plan?top=${top}`),
+  startFirstLook: (ask: { top: number; loads: number; untimed: boolean; tonight: boolean }) =>
+    request<FirstLookView>("/first-look", { method: "POST", body: JSON.stringify(ask) }),
+  stopFirstLook: () => request<FirstLookView>("/first-look/stop", { method: "POST" }),
   allday: () => request<AlldayView>("/allday"),
   alldayDetail: () => request<AlldayDetail>("/allday/detail"),
   setAllday: (change: { enabled?: boolean; profiles?: string[] }) =>
@@ -743,13 +752,18 @@ export const api = {
     request<AlldayView>("/allday/pause", { method: "POST", body: JSON.stringify({ timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }) }),
   resumeAllday: () => request<AlldayView>("/allday/resume", { method: "POST" }),
   disconnectPc: (device: string) => request<void>("/devices/disconnect", { method: "POST", body: JSON.stringify({ device }) }),
-  lockTest: (device: string | null) => request<LockTest>("/devices/lock-test", { method: "POST", body: JSON.stringify({ device }) }),
   forceTestStop: () => request<ForcedTest | null>("/devices/force/stop", { method: "POST" }),
   labStatus: () => request<LabStatus>("/lab/status"),
   labMatchups: () => request<LabMatchups>("/lab/matchups"),
   labArrivals: () => request<LabArrivals>("/lab/arrivals"),
   labLoads: (days: number, metric: string | null) =>
     request<LabLoads>(`/lab/loads?days=${days}${metric ? `&metric=${encodeURIComponent(metric)}` : ""}`),
+  labRanking: (measures: RankMeasure[], days: number) =>
+    request<Ranking>(`/lab/ranking?days=${days}${measures.map((m) => `&measure=${m}`).join("")}`),
+  gradePreview: (measures: RankMeasure[]) =>
+    request<GradePreview>(`/lab/grade-rule?${measures.map((m) => `measure=${m}`).join("&")}`),
+  useGradeRule: (measures: RankMeasure[], winner: string | null) =>
+    request<GradePreview>("/lab/grade-rule", { method: "POST", body: JSON.stringify({ measures, winner }) }),
   labExtensionUrl: () => `${BASE}/lab/extension.zip`,
 
   // Config

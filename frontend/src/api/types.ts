@@ -5032,6 +5032,58 @@ export interface LabLoads {
   profiles: { fingerprint: string; name: string; loads: number; left_out: { reason: string; loads: number }[] }[];
 }
 
+/** A measure name from `Ranking.options`; the server decides which there are. */
+export type RankMeasure = string;
+
+export interface RankOption {
+  measure: RankMeasure;
+  label: string;
+  unit: "ms" | "score" | "count";
+  combines: boolean;
+}
+
+export interface RankRow {
+  fingerprint: string;
+  name: string;
+  sqm_off: boolean;
+  place: number | null; // null: not ranked yet, for the reason in `waiting`
+  pairs: number;
+  behind_pct: number | null; // null: not ranked yet
+  behind: { measure: RankMeasure; gap: number | null }[];
+  against_best: "loses" | "wins" | "unsettled" | null; // null: they never met, or this is the best
+  against_best_pairs: number;
+  beat: string[];
+  lost_to: string[];
+  waiting: "few_pairs" | "never_met" | null;
+  pairs_needed: number;
+}
+
+/** GET /lab/grade-rule — who would win if these measures picked the winner. */
+export interface GradePreview {
+  measures: RankMeasure[]; // empty: the standard rule
+  label: string;
+  in_use: boolean;
+  winner: { fingerprint: string; name: string } | null;
+  now: { fingerprint: string; name: string } | null;
+  detail: string;
+  days: number;
+  auto_apply: boolean;
+  refused: string | null; // null: it can be used
+}
+
+/** GET /lab/ranking — profiles ordered by any measure, from the stored back-to-back pairs. */
+export interface Ranking {
+  measures: RankMeasure[];
+  label: string;
+  decides_by: RankMeasure[]; // the rule that picks the winner. Empty: the standard rule
+  options: RankOption[];
+  days: number;
+  condition: string | null;
+  pairs: number;
+  pairs_to_rank: number;
+  rows: RankRow[];
+}
+
 /** GET /lab/status — what the test desktop is doing right now. */
 /** One measure of one matchup. Gaps are b minus a, so positive means a was better. */
 export interface LabMetricMatch {
@@ -5045,6 +5097,7 @@ export interface LabMetricMatch {
 export interface LabHeadToHead {
   a: string;
   b: string;
+  grade: string[]; // the chosen grading rule. Empty: each measure judged by itself
   judged_on: string[];
   pairs: number;
   outcome: "won" | "trade_off" | "unclear" | "too_few_pairs";
@@ -5156,14 +5209,6 @@ export interface PcRank {
 
 export type PcLink = "wired" | "wifi";
 
-/** What Test while locked found on one PC, in words. */
-export interface LockTest {
-  device: string | null;
-  at: string;
-  lines: string[];
-  done: boolean;
-}
-
 /** Hours a PC may measure in, on the days they begin (0 is Monday). An end at or before the start
  *  is on the next day. */
 export interface TestingWindow {
@@ -5190,7 +5235,6 @@ export interface AlldayView {
   state: "off" | "paused" | "testing" | "restoring" | "waiting";
   says: string;
   paused_until: string | null;
-  every_minutes: number;
   automatic: boolean; // PathBrain picked the profiles
   profiles: AlldayProfile[];
   pairs_today: number;
@@ -5201,6 +5245,43 @@ export interface AlldayDetail {
   live: AlldayProfile | null; // null: the firewall could not be read
   results: { rival: AlldayProfile; pairs: number; says: string; in_use: boolean; winner: "live" | "rival" | null }[];
   choices: AlldayProfile[];
+}
+
+/** GET /first-look/plan: what a press would test. */
+export interface FirstLookPlan {
+  choices: { profile: AlldayProfile; why: string; can: "any_time" | "untimed"; settings: string[] }[];
+  already: number;
+  never: number;
+  turn_seconds: [number, number]; // with 1 load per site, and with 2
+  night_from: string | null; // null: no race is scheduled
+  night_to: string | null;
+}
+
+export interface FirstLookNeighbor {
+  profile: AlldayProfile;
+  first_paint_ms: number | null; // above 0: the row's profile was faster
+  largest_paint_ms: number | null;
+}
+
+export interface FirstLookRow {
+  profile: AlldayProfile;
+  tests: number;
+  loads: number;
+  first_paint_ms: number | null;
+  largest_paint_ms: number | null;
+  ahead_pct: number | null; // null: no neighbor yet
+  neighbors: FirstLookNeighbor[];
+}
+
+/** GET /first-look: one PC test each for the top profiles, each against the next, with no crown. */
+export interface FirstLookView {
+  state: "none" | "booked" | "waiting" | "testing" | "restoring" | "done" | "stopped";
+  says: string;
+  done: number;
+  total: number;
+  rows: FirstLookRow[]; // furthest ahead of its neighbors first
+  skipped: string[];
+  seconds_left: number | null;
 }
 
 export interface TestDevice {
@@ -5221,11 +5302,9 @@ export interface TestDevice {
   /** Can its extension install new versions itself? null: the server, not heard from, or too old to say. */
   updates: "on" | "ask" | "none" | null;
   cannot_force: string | null;
-  /** Connected, with an extension that knows the lock test. */
-  can_lock_test: boolean;
-  lock_test: LockTest | null; // null: not run since PathBrain started
   last_forced: ForcedResult | null;
   has_key: boolean; // connected with "Connect this browser", so it can be disconnected
+  trial: boolean; // being tried out: only Force test now uses it, and its loads count for no profile
   link: PcLink | null; // as set by a person; null: the server, or not set
   hours: TestingHours | null; // null: the server, or any time it is idle
   opens_at: string | null; // when its next hours begin; null: they are on, or it has none
@@ -5273,6 +5352,9 @@ export interface ResultsSite {
 
 export interface ResultsProfile {
   fingerprint: string;
+  name: string;
+  label: string;
+  is_sqm_off: boolean;
   loads: number;
   forced_loads: number;
   tests: number;

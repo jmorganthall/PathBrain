@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from . import desktop
 from .domain.lab import LabConfig, LabRecord, RoundTimes
 from .iteration_cost import _as_utc as _utc, estimate_ms
-from .lab import FINISHED, JUDGED, _parse
+from .lab import FINISHED, _parse
 from .models import LabSample, Run, RunStatus
 
 #: How many of the latest rounds count, so a new extension or a new PC part shows up soon.
@@ -54,17 +54,21 @@ def _measure(turn_s: float, records: list[LabRecord]) -> tuple[float, float] | N
 
 def _rounds(session: Session, device: str | None, *, own: bool, forced: bool | None) -> list[tuple[float, float]]:
     """The latest rounds of this PC (``own``) or of any PC, newest first. A run has one PC's."""
-    loads = select(LabSample.id).where(LabSample.run_id == Run.id)
+    # The runs with loads are few and the runs are many, so start from the loads: asking every run
+    # whether it has any read the whole history once per PC, on every look at the Devices page.
+    loads = select(LabSample.run_id)
     if own:
         loads = loads.where(LabSample.device.is_not_distinct_from(device))
+    else:
+        loads = loads.where(LabSample.trial.is_(False))
     kind = Run.status.in_(FINISHED)
     if forced:
-        kind = or_(Run.status == RunStatus.FORCED, and_(kind, loads.where(LabSample.any_time).exists()))
+        kind = or_(Run.status == RunStatus.FORCED, and_(kind, Run.id.in_(loads.where(LabSample.any_time))))
     elif forced is not None:
-        kind = and_(Run.status.in_(JUDGED), loads.where(LabSample.any_time.is_(False)).exists())
+        kind = and_(kind, Run.status != RunStatus.FORCED, Run.id.in_(loads.where(LabSample.any_time.is_(False))))
     runs = session.execute(
         select(Run.id, Run.started_at, Run.finished_at, Run.per_iteration_ms, Run.iterations_completed)
-        .where(kind, Run.started_at.is_not(None), Run.finished_at.is_not(None), loads.exists())
+        .where(kind, Run.started_at.is_not(None), Run.finished_at.is_not(None), Run.id.in_(loads))
         .order_by(Run.id.desc()).limit(LATEST)).all()
     records: dict[int, list[LabRecord]] = {run.id: [] for run in runs}
     for run_id, record in session.execute(

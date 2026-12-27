@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from statistics import median
 
 from sqlalchemy import select
@@ -56,14 +56,16 @@ def standing(h: HeadToHead, challenger: str) -> PcStanding:
     said = f"{describe(h, challenger)} over {h.pairs} PC pair{'' if h.pairs == 1 else 's'}"
     if h.winner:
         won = h.winner == mine
-        return PcStanding(result="won" if won else "lost", pairs=h.pairs, detail=said)
-    paints = [m for m in h.metrics if m.metric in PAINTS and m.pairs >= BEHIND_PAIRS]
-    if len(paints) == len(PAINTS) and all(
+        return PcStanding(result="won" if won else "lost", pairs=h.pairs, detail=said, grade=h.grade)
+    # Under a chosen grading rule that rule is all that is judged, so trailing means on it.
+    judged = h.judged_on if h.grade else PAINTS
+    paints = [m for m in h.metrics if m.metric in judged and m.pairs >= BEHIND_PAIRS]
+    if len(paints) == len(judged) and all(
             (m.b_wins if mine == "a" else m.a_wins) >= BEHIND_SHARE * m.pairs for m in paints):
-        return PcStanding(result="behind", pairs=h.pairs, detail=said)
+        return PcStanding(result="behind", pairs=h.pairs, detail=said, grade=h.grade)
     if h.outcome == "trade_off" or h.pairs >= CLOSE_PAIRS:
-        return PcStanding(result="close", pairs=h.pairs, detail=said)
-    return PcStanding(result="open", pairs=h.pairs, detail=said)
+        return PcStanding(result="close", pairs=h.pairs, detail=said, grade=h.grade)
+    return PcStanding(result="open", pairs=h.pairs, detail=said, grade=h.grade)
 
 
 def against(found: Matchups, defender: str) -> Mapping[str, PcStanding]:
@@ -76,14 +78,17 @@ def against(found: Matchups, defender: str) -> Mapping[str, PcStanding]:
     return out
 
 
-def _remembered(session: Session) -> Mapping[str, PcStanding]:
+def _remembered(session: Session, grade: list[str]) -> Mapping[str, PcStanding]:
     """What the PC settled in recent duel sessions, newest first, for profiles whose page loads
-    are older than the lab still judges."""
+    are older than the lab still judges. What another grading rule settled is not remembered:
+    under this one the profile is untested, not beaten."""
     out: dict[str, PcStanding] = {}
     for matchups in session.scalars(select(Duel.matchups).order_by(Duel.id.desc()).limit(REMEMBERED_SESSIONS)):
         for m in reversed(matchups or []):
             if "pc" in m and m["challenger"] not in out:
-                out[m["challenger"]] = PcStanding.model_validate(m["pc"])
+                was = PcStanding.model_validate(m["pc"])
+                if was.grade == grade:
+                    out[m["challenger"]] = was
     return out
 
 
@@ -95,7 +100,7 @@ def results(session: Session, found: Matchups, defender: str) -> Mapping[str, Pc
         if h.winner:
             loser = h.b if h.winner == "a" else h.a
             lost[loser] = standing(h, loser)
-    return {**_remembered(session), **lost, **against(found, defender)}
+    return {**_remembered(session, found.grade), **lost, **against(found, defender)}
 
 
 # ── The old scores, as an order ───────────────────────────────────────────────────────
@@ -184,13 +189,28 @@ def starters(old: Mapping[str, list[str]], settings: Mapping[str, list[dict]],
     return out
 
 
+def old_lists(session: Session, field: Mapping[str, dict], ratings: Mapping[str, dict]) -> Mapping[str, list[str]]:
+    """What each old ranking says -> its profiles, best first."""
+    paint = _old_paint_gaps(session)
+    overall = {fp: p[k] for fp, p in field.items() for k in ("prior_overall", "overall")
+               if k in p and p[k] is not None}
+    return {
+        "in the old head-to-head results": _best_first(
+            {fp: r["rating"] for fp, r in ratings.items() if r["rating"] is not None}, field),
+        # Every paint the old ring timed in milliseconds gets its own list.
+        **{f"on old {metric.upper()}": _best_first(gaps, field) for metric, gaps in sorted(paint.items())},
+        "on the old Overall": _best_first(overall, field),
+    }
+
+
 def line_up(session: Session, found: Matchups, defender: str, field: Mapping[str, dict],
-            ratings: Mapping[str, dict], nominated: Mapping[str, str], live: str | None = None) -> list[NextTest]:
+            ratings: Mapping[str, dict], nominated: Mapping[str, str], live: str | None = None,
+            looked: Sequence[str] = ()) -> list[NextTest]:
     """Everyone who could face ``defender``, in the order the PC should test them.
 
     ``field`` is each candidate's profile by fingerprint; ``nominated`` maps the profiles put
     forward for the ring (SQM off on its nights) to the reason; ``live`` is the profile on the
-    firewall now."""
+    firewall now; ``looked`` did better than their neighbors in the first look, best first."""
     said = results(session, found, defender)
     candidates = {fp: p for fp, p in field.items() if fp != defender}
     first = {fp: why for fp, why in nominated.items() if fp in candidates}
@@ -199,18 +219,11 @@ def line_up(session: Session, found: Matchups, defender: str, field: Mapping[str
     if live in candidates and live not in said:
         first.setdefault(live, "it is on the firewall now")
 
-    paint = _old_paint_gaps(session)
-    overall = {fp: p[k] for fp, p in field.items() for k in ("prior_overall", "overall")
-               if k in p and p[k] is not None}
-    old = {
-        "in the old head-to-head results": _best_first(
-            {fp: r["rating"] for fp, r in ratings.items() if r["rating"] is not None}, field),
-        # Every paint the old ring timed in milliseconds gets its own list.
-        **{f"on old {metric.upper()}": _best_first(gaps, field) for metric, gaps in sorted(paint.items())},
-        "on the old Overall": _best_first(overall, field),
-    }
     tested = [defender, *(fp for fp in field if fp in said or fp in first)]
-    new = starters(old, {fp: p["settings"] for fp, p in field.items() if p["settings"]}, tested)
+    new = starters(old_lists(session, field, ratings), {fp: p["settings"] for fp, p in field.items() if p["settings"]}, tested)
+    untested = {fp for fp, _why in new}
+    ahead = [fp for fp in looked if fp in untested]
+    new = [*((fp, "it beat its neighbors in the first look") for fp in ahead), *(n for n in new if n[0] not in ahead)]
 
     out = [NextTest(fingerprint=fp, tier=FIRST, tier_name=TIER_NAMES[FIRST], why=why,
                     result=said[fp].result if fp in said else None) for fp, why in first.items()]
