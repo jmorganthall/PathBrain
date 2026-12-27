@@ -92,7 +92,7 @@ def test_a_stop_request_ends_a_running_run_before_its_next_iteration(monkeypatch
         assert run.finished_at is not None
         assert session.scalars(select_results(run_id)).all() == []  # nothing scored
     assert runner.run_cancelled(run_id) is True
-    assert runner._stop_reason(run_id) is None, "the request is dropped once the loop ends"
+    assert runner.stop_reason(run_id) is None, "the request is dropped once the loop ends"
 
 
 def test_a_cancel_written_to_the_row_by_someone_else_is_honoured_too(monkeypatch):

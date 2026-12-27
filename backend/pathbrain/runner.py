@@ -72,12 +72,12 @@ def request_stop(run_id: int, reason: str = "Cancelled by user.") -> None:
         _STOP_REQUESTS[int(run_id)] = reason
 
 
-def _stop_reason(run_id: int) -> str | None:
+def stop_reason(run_id: int) -> str | None:
     with _STOP_LOCK:
         return _STOP_REQUESTS.get(int(run_id))
 
 
-def _clear_stop(run_id: int) -> None:
+def clear_stop(run_id: int) -> None:
     with _STOP_LOCK:
         _STOP_REQUESTS.pop(int(run_id), None)
 
@@ -1310,7 +1310,7 @@ def execute_run(run_id: int, *, teardown: bool = True) -> None:
                 # cancel route in this process), then the row — re-read, since this session
                 # does not expire on commit — for a FAILED written by anyone else. Asked
                 # before every iteration so a cancel costs at most the iteration in flight.
-                stop = _stop_reason(run_id)
+                stop = stop_reason(run_id)
                 if stop is None and i > 0:
                     session.refresh(run, attribute_names=["status", "error"])
                     if run.status == RunStatus.FAILED:
@@ -1386,11 +1386,11 @@ def execute_run(run_id: int, *, teardown: bool = True) -> None:
             from .lab import lab_config as _lab_config
 
             turn = _desktop.give_turn(run_id, _lab_config(config),
-                                      stopped=lambda: _stop_reason(run_id) is not None,
+                                      stopped=lambda: stop_reason(run_id) is not None,
                                       beat=coordinator.beat)
             if turn == "stopped":
                 run.status = RunStatus.FAILED
-                run.error = (f"{(_stop_reason(run_id) or CANCELLED_PREFIX).rstrip('.')}. Stopped while "
+                run.error = (f"{(stop_reason(run_id) or CANCELLED_PREFIX).rstrip('.')}. Stopped while "
                              "the test desktop was measuring; nothing from this run was scored.")
                 run.finished_at = datetime.now(timezone.utc)
                 session.commit()
@@ -1584,7 +1584,7 @@ def execute_run(run_id: int, *, teardown: bool = True) -> None:
         # every scheduled monitoring run, every challenger-race iteration, every refresh
         # and sweep variant — accumulating until the host OOMed. ``teardown_plugins`` has
         # always done this correctly; the two paths had simply drifted apart.
-        _clear_stop(run_id)
+        clear_stop(run_id)
         if load is not None:
             load.stop()  # idempotent; stops the flows on a cancel or a crash too
         if teardown:
