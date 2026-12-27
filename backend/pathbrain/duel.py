@@ -4447,9 +4447,11 @@ def _run_ring(
                 # can only resume against its own reference — so re-picking the defender
                 # first closed every carried match unfinished, every night. Their defender
                 # stands in until they are seated; the drain below then finishes them
-                # before the newly picked #1 takes the ring.
+                # before the newly picked #1 takes the ring. Not when the PC decides: the
+                # rounds they carry are the NAS's, which then settle nothing, and two of
+                # them would fill the ring ahead of SQM off. They close where they stand.
                 resume_ref = (
-                    None if draining else _carried_reference(
+                    None if draining or pc_decides else _carried_reference(
                         carried, settings_by_fp, baseline, meth_version,
                     )
                 )
