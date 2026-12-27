@@ -438,6 +438,9 @@ export default function Config() {
           <Typography variant="h6" gutterBottom>
             Continuous Monitoring
           </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+            The NAS's own page tests, for Trends. They don't pick your winner, so while your PCs do, these only run when no PC is free to test.
+          </Typography>
           <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap" useFlexGap>
             <FormControlLabel
               control={

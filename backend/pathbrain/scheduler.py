@@ -408,6 +408,10 @@ def _loop(stop: threading.Event) -> None:
                 log.warning("Scheduler: monitoring run due but held this tick — %s",
                             "; ".join((resource_guard.last() or {}).get("reasons") or []))
                 due = False
+            if due:
+                # Not marked as done: it stays due, and runs once no PC is free for a test.
+                with session_scope() as session:
+                    due = not test_queue.goes_first(session)
             if due and not _active_run_exists():
                 # Non-blocking: a periodic run should defer (try next tick) rather
                 # than queue behind a long session and stall the watchdog.
