@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import lab, profile_names
-from .domain.lab import LabLoad, LabLoads, LeftOut, ProfileLoads, SiteSpread
+from .domain.lab import LabLoad, LabLoads, LeftOut, ProfileLoads, RawLoad, RawLoads, SiteSpread
 from .models import LabSample, Run, RunStatus
 from .settings_overrides import effective_fingerprint
 
@@ -80,6 +80,19 @@ def stored(session: Session, *, days: int, now: datetime | None = None) -> Store
     )]
 
 
+def raw(session: Session, *, after: int, limit: int, run_id: int | None = None) -> RawLoads:
+    """Stored loads as sent, with nothing left out or worked out, for questions no page answers."""
+    ask = select(LabSample).where(LabSample.id > after).order_by(LabSample.id).limit(limit + 1)
+    if run_id is not None:
+        ask = ask.where(LabSample.run_id == run_id)
+    found = session.scalars(ask).all()
+    return RawLoads(
+        loads=[RawLoad(id=s.id, run_id=s.run_id, seq=s.seq, device=s.device, link=s.link, trial=s.trial,
+                       extension_version=s.extension_version, browser=s.browser, record=s.record)
+               for s in found[:limit]],
+        more_after=found[limit - 1].id if len(found) > limit else None)
+
+
 def every_load(session: Session, metric: str, *, days: int = 7, condition: str | None = None,
                fingerprints: Collection[str] | None = None, now: datetime | None = None,
                rows: StoredLoads | None = None) -> LabLoads:
@@ -119,4 +132,4 @@ def every_load(session: Session, metric: str, *, days: int = 7, condition: str |
                       unmeasured[(site, fp)], left_out[(site, fp)]) for site, fp in keys])
 
 
-__all__ = ["MIN_FOR_SPREAD", "OUTLIER_WIDTHS", "MetricRefused", "every_load", "stored"]
+__all__ = ["MIN_FOR_SPREAD", "OUTLIER_WIDTHS", "MetricRefused", "every_load", "raw", "stored"]

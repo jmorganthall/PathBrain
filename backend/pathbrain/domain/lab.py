@@ -78,8 +78,9 @@ class LabConfig(BaseModel):
     enabled: bool = False
     sites: list[str] = Field(default_factory=lambda: [
         "wikipedia.org", "news.google.com", "reddit.com", "youtube.com", "slickdeals.net"])
-    #: Three, so one odd load cannot move a site's median (the median of two is their average).
-    loads_per_site: int = 3
+    #: How often a test loads each site; the median of two is their average. Josh chose two over three:
+    #: more back-to-backs an hour for nearly the same reliability. First looks and light tests use one.
+    loads_per_site: int = 2
     max_window_minutes: float = 30
     #: The device name of the only PC that may measure. None means the best one that is free.
     device: Optional[str] = Field(default=None, max_length=64)
@@ -510,6 +511,27 @@ class ProfileLoads(BaseModel):
     name: str
     loads: int  # stored, counted or not
     left_out: list[LeftOut] = Field(default_factory=list)  # most common first
+
+
+class RawLoad(BaseModel):
+    """One stored page load exactly as the PC sent it, with what PathBrain stamped on it."""
+
+    id: int
+    run_id: int
+    seq: int
+    device: Optional[str] = None  # None means the PC's extension was given no name
+    link: Optional[PcLink] = None  # None means nobody had set how the PC was connected
+    trial: bool = False
+    extension_version: Optional[str] = None  # None means it is not known
+    browser: Optional[str] = None  # None means it is not known
+    record: LabRecord
+
+
+class RawLoads(BaseModel):
+    """Stored page loads in the order they came. ``more_after`` asks for the next ones."""
+
+    loads: list[RawLoad]
+    more_after: Optional[int] = None  # None means these were the last
 
 
 class LabLoads(BaseModel):

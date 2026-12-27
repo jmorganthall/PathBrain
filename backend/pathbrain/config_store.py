@@ -9,6 +9,7 @@ first use.
 from __future__ import annotations
 
 import copy
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Callable
 
@@ -338,7 +339,7 @@ DEFAULT_CONFIG: dict = {
     "lab": {
         "enabled": False,
         "sites": ["wikipedia.org", "news.google.com", "reddit.com", "youtube.com", "slickdeals.net"],
-        "loads_per_site": 3,
+        "loads_per_site": 2,
         "max_window_minutes": 30,
         # The device name of the only PC that may measure; null lets any ready PC (`desktop`).
         "device": None,
@@ -806,12 +807,23 @@ def _upgrade_belt_every_three(stored: dict) -> dict | None:
     return None
 
 
+def _upgrade_two_loads_per_site(stored: dict) -> Mapping[str, Mapping[str, int]] | None:
+    """Josh chose two page loads per site over three (2026-12-27): about a third more back-to-backs an
+    hour, each nearly as reliable. An install that saved the old default is moved; any other number
+    was chosen and is kept. Pairs already measured with three loads keep counting."""
+    match stored:
+        case {"lab": {"loads_per_site": 3}}:
+            return {"lab": {"loads_per_site": 2}}
+    return None
+
+
 CONFIG_UPGRADES: list[tuple[str, Callable[[dict], dict | None]]] = [
     ("duel-rounds-of-five", _upgrade_rounds_of_five),
     ("duel-balanced-stopping-rule", _upgrade_balanced_stopping_rule),
     ("duel-winner-by-rating", _upgrade_winner_by_rating),
     ("field-order-fused", _upgrade_fused_field_order),
     ("duel-belt-every-three", _upgrade_belt_every_three),
+    ("lab-two-loads-per-site", _upgrade_two_loads_per_site),
 ]
 
 

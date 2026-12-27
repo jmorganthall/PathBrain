@@ -17,7 +17,7 @@ from ..database import get_session
 from ..domain.devices import ForcedTest, LockTest, MachineReport
 from ..domain.head_to_head_rank import GradeChoice, GradePreview, Ranking, RankMeasure
 from ..domain.lab import (ConnectAsk, Connected, ExtensionFiles, HeadToHead, LabArrivals, LabBatch, LabLoads, LabRule, LabRunNow, LabStatus, LabStored,
-                          LabSummary, LabWindow, Matchups, SelfUpdate)
+                          LabSummary, LabWindow, Matchups, RawLoads, SelfUpdate)
 from .routes_field import _token_ok
 
 router = APIRouter()
@@ -221,6 +221,14 @@ def lab_every_load(metric: str = "largest_paint", days: int = 7, condition: str 
                                     condition=_condition(condition), fingerprints=fingerprint)
     except lab_loads.MetricRefused as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.api_route("/lab/raw-loads", methods=["GET"], response_model=RawLoads)
+def lab_raw_loads(after: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=500), run_id: int | None = None,
+                  session: Session = Depends(get_session)) -> RawLoads:
+    """Page loads exactly as the PC sent them, oldest first: every timing, resource and picture-fill
+    step, bad loads included. ``after`` is the last id already read."""
+    return lab_loads.raw(session, after=after, limit=limit, run_id=run_id)
 
 
 @router.api_route("/lab/head-to-head", methods=["GET"], response_model=HeadToHead)

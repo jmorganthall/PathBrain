@@ -90,3 +90,14 @@ def test_the_loads_shown_are_the_loads_judged(client):
 
 def test_an_unknown_metric_is_refused(client):
     assert client.get("/api/lab/loads?metric=vibes").status_code == 422
+
+
+def test_raw_loads_come_back_as_sent_in_parts_with_bad_ones_too(client):
+    _loads("fp-raw", [500, 510], hidden=True)
+    _loads("fp-raw", [520], status=RunStatus.FAILED)
+    first = client.get("/api/lab/raw-loads", params={"limit": 2}).json()
+    rest = client.get("/api/lab/raw-loads", params={"limit": 2, "after": first["more_after"]}).json()
+    assert [x["record"]["lcp_ms"] for x in first["loads"] + rest["loads"]] == [500, 510, 520]
+    assert first["loads"][0]["record"]["hidden_before_paint"] and rest["more_after"] is None
+    one = client.get("/api/lab/raw-loads", params={"run_id": rest["loads"][0]["run_id"]}).json()
+    assert [x["seq"] for x in one["loads"]] == [0] and one["more_after"] is None
