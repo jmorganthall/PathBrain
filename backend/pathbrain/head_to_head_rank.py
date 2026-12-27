@@ -34,7 +34,7 @@ from .config_store import get_config
 from .domain.head_to_head_rank import (MULTIPLIED, Behind, Ranking, RankMeasure, RankOption, RankRow, RuleMatch)
 from .domain.lab import SLOW_PAINTS, WindowReading
 from .lab_loads import _UNITS
-from .models import LabSample, Run, RunStatus
+from .models import LabSample, Run
 from .settings_profile import SQM_OFF_FINGERPRINT
 
 LABELS: dict[RankMeasure, str] = {
@@ -171,7 +171,7 @@ def _readings(session: Session, days: int, now: datetime | None) -> list[WindowR
     global _kept
     at = now or datetime.now(timezone.utc)
     done, last = session.execute(select(func.count(Run.id), func.max(Run.finished_at))
-                                 .where(Run.status == RunStatus.COMPLETE)).one()
+                                 .where(Run.status.in_(lab.JUDGED))).one()
     key = (session.scalar(select(func.max(LabSample.id))), done, last, days, at.strftime("%Y%m%d%H"),
            tuple(lab.lab_config(get_config(session)).sites))
     kept = _kept
