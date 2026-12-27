@@ -5176,7 +5176,6 @@ export interface AlldayView {
   state: "off" | "paused" | "testing" | "restoring" | "waiting";
   says: string;
   paused_until: string | null;
-  every_minutes: number;
   automatic: boolean; // PathBrain picked the profiles
   profiles: AlldayProfile[];
   pairs_today: number;

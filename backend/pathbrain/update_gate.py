@@ -150,6 +150,11 @@ def request(mode: UpdateMode) -> PressResult:
     return PressResult(waiting=True, busy=busy, detail=f"PathBrain will update when {', '.join(busy)} finishes.")
 
 
+def waiting() -> bool:
+    """Is an update waiting for the pipeline to come free?"""
+    return _waiting is not None
+
+
 def cancel() -> bool:
     """Call off a waiting update. False when none was waiting."""
     global _waiting

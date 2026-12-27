@@ -326,7 +326,6 @@ DEFAULT_CONFIG: dict = {
     "allday": {
         "enabled": False,
         "profiles": [],
-        "every_minutes": 15,
         "paused_until": None,
         "paused_because": None,
     },
