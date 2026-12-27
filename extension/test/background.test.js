@@ -553,3 +553,33 @@ test("PathBrain's numbers are used, and odd ones fall back to the built-in ones"
   const S = s.lab.settings(s.store.lab_settings);
   assert.deepEqual([S.view_width, S.view_height, S.page_timeout_ms, S.busy_cpu_pct], [1600, 800, 25000, 60]);
 });
+
+test("a test tab the browser brought back after a crash is closed, and nobody else's group is", async () => {
+  const T = require("../lib/testtab.js");
+  const R = require("../lib/record.js");
+  const sweep = async (tabs) => {
+    const removed = [];
+    const c = {
+      tabGroups: { query: async () => [{ id: 1 }] },
+      tabs: { query: async () => tabs.map((_u, i) => ({ id: i })), ungroup: async () => {}, remove: async (id) => removed.push(id) },
+      debugger: { getTargets: async () => tabs.map((url, tabId) => ({ tabId, url })), detach: async () => { throw new Error("not attached"); } },
+    };
+    return [await T.sweep(c, (h) => R.isAllowed(h, ["reddit.com"])), removed.length];
+  };
+  assert.deepEqual(await sweep(["about:blank"]), [true, 1]);
+  assert.deepEqual(await sweep(["https://www.reddit.com/"]), [true, 1]);
+  assert.deepEqual(await sweep(["https://my.notes/"]), [false, 0]);
+  assert.deepEqual(await sweep(["about:blank", "https://www.reddit.com/"]), [false, 0]);
+
+  const s = sandbox();
+  let swept = 0;
+  s.chrome.tabGroups = { query: async () => { swept += 1; return []; } };
+  Object.assign(s.store, { upload: { server: "http://pb.lan:8000", token: "t" }, lab: { enabled: true, device: "PC" } });
+  s.env.json = { open: false };
+  s.listeners.alarm({ name: "pathbrain-lab" });
+  await s.settle();
+  assert.equal(swept, 0, "it looks only after a round that never closed its tab");
+  s.store.lab_tab_left = true;
+  s.listeners.alarm({ name: "pathbrain-lab" });
+  await until(() => swept);
+});

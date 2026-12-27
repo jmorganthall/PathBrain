@@ -65,7 +65,28 @@
     }
   }
 
-  const api = { GROUP, keepDrawing, open, close };
+  /**
+   * After a crash the browser can bring the test tab back, under a new id. Close it if it is plainly
+   * ours: alone in a PathBrain group, and still blank or on a site ``isTested`` knows. Somebody may
+   * have a group of their own by that name. True when one was closed.
+   */
+  async function sweep(chrome, isTested) {
+    const groups = await chrome.tabGroups.query({ title: GROUP });
+    if (!groups.length) return false;
+    const urls = new Map((await chrome.debugger.getTargets()).map((t) => [t.tabId, t.url]));
+    let closed = false;
+    for (const g of groups) {
+      const tabs = await chrome.tabs.query({ groupId: g.id });
+      const url = tabs.length === 1 ? urls.get(tabs[0].id) : undefined;
+      if (url === "about:blank" || (/^https:/.test(url || "") && isTested(new URL(url).hostname))) {
+        await close(chrome, tabs[0].id);
+        closed = true;
+      }
+    }
+    return closed;
+  }
+
+  const api = { GROUP, keepDrawing, open, close, sweep };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.PathBrainTestTab = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

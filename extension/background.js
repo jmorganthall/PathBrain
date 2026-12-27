@@ -212,6 +212,7 @@ async function runRound(urls, { onPage = () => {}, onLoads = null, inspect = tru
   const pulse = setInterval(() => { slept = slept || Date.now() - beat > S.sleep_gap_ms; beat = Date.now(); }, 1000);
   keepAwake(true);
   try {
+    await chrome.storage.local.set({ lab_tab_left: true });
     labTabId = await T.open(chrome, (id) => chrome.storage.session.set({ lab_tab_open: id }),
       { inspect, view: { width: S.view_width, height: S.view_height } });
     await sleep(500);
@@ -251,9 +252,17 @@ async function runRound(urls, { onPage = () => {}, onLoads = null, inspect = tru
  *  session storage: after a browser restart the same id could be somebody else's tab. */
 async function closeLabTab() {
   const { lab_tab_open } = await chrome.storage.session.get({ lab_tab_open: null });
-  if (lab_tab_open === null) return;
+  if (lab_tab_open === null) { await closeRestoredTab(); return; }
   await T.close(chrome, lab_tab_open);
   await chrome.storage.session.set({ lab_tab_open: null });
+  await chrome.storage.local.set({ lab_tab_left: false });
+}
+
+/** ``lab_tab_left``, unlike the id, outlives the browser: a round began and never closed its tab. */
+async function closeRestoredTab() {
+  const { lab_tab_left, lab_sites, sites } = await chrome.storage.local.get({ lab_tab_left: false, lab_sites: null, sites: [] });
+  if (!lab_tab_left || labTabId !== null) return;
+  if (await T.sweep(chrome, (host) => R.isAllowed(host, (lab_sites || []).concat(sites)))) await chrome.storage.local.set({ lab_tab_left: false });
 }
 
 async function askForWindow(origin, token, info) {
