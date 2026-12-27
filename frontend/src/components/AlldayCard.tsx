@@ -33,11 +33,11 @@ function TurnOn({ view, onClose, onConfirm }: { view: AlldayView; onClose: () =>
       <DialogContent>
         <Typography variant="body2">This changes your live firewall settings while people are using the network.</Typography>
         <Box component="ul" sx={{ pl: 2.5, my: 1.5, typography: "body2", "& li": { mb: 0.5 } }}>
-          <li>While a PC is free, it tests the profiles that look best on your PC against each other, back to back.</li>
-          <li>Everyone on your network is on one of those profiles during a test, about five minutes at a stretch. Your own settings go back each time.</li>
+          <li>While a PC is free, it tests your best profiles and their challengers against each other, back to back.</li>
+          <li>Everyone on your network is on one of those profiles during a test, a few minutes each. Your own settings go back whenever testing stops, and once an hour.</li>
           <li>It stops when someone uses the PC, unless you allowed that in its testing hours.</li>
           <li>It runs at any hour a PC is free: in its testing hours if you set some, otherwise whenever it&apos;s idle.</li>
-          <li>Profiles the PC hasn&apos;t tried yet wait for a first look.</li>
+          <li>Profiles the PC hasn&apos;t tried yet are tested at night.</li>
           <li>{view.profiles.length ? `It uses ${list(view.profiles.map((p) => p.name))} first.` : "PathBrain picks the profiles."} SQM off is never used.</li>
           <li>Pause and the switch both stop it right away and put your settings back.</li>
         </Box>
@@ -96,7 +96,7 @@ function Details({ view, onClose, onSave }: { view: AlldayView; onClose: () => v
             <FormControlLabel control={<Switch checked={auto} onChange={(e) => setAuto(e.target.checked)} />} label="Let PathBrain pick" />
             {auto && (
               <Typography variant="body2" color="text.secondary">
-                The four that look best on your PC play each other, the two with the fewest pairs first. One that falls behind drops out and the next takes its place. If you pick profiles instead, your live profile plays each of them.
+                The best profiles play each other, and the next best each play one of them. How the time is split is set under Testing time. If you pick profiles instead, your live profile plays each of them.
               </Typography>
             )}
             <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
@@ -166,11 +166,11 @@ export default function AlldayCard({ onError }: { onError: (message: string) => 
         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
           {view.enabled
             ? `${view.pairs_today} pair${view.pairs_today === 1 ? "" : "s"} in the last 24 hours.`
-            : "Compares the profiles that look best on your PC with each other, at any hour a PC is free. Untried ones wait for a first look."}
+            : "Compares your best profiles and their challengers, at any hour a PC is free. Untried ones are tested at night."}
         </Typography>
         {view.enabled && view.profiles.length > 0 && (
           <Typography variant="body2" sx={{ mt: 1 }}>
-            {view.automatic ? "Best so far, now playing each other" : "Your live profile against"}: {view.profiles.map((p) => p.name).join(", ")}.{view.automatic && " Not a result yet."}
+            {view.automatic ? "This matchup" : "Your live profile against"}: {view.profiles.map((p) => p.name).join(view.automatic ? " against " : ", ")}.
           </Typography>
         )}
         <Stack direction="row" spacing={1} sx={{ mt: 1.5 }}>

@@ -3,14 +3,14 @@
 A source of tests (`test_queue`), asked last. While a PC is free in the hours a person allowed on it
 (`testing_hours`; none set means any hour it is idle), one **set** follows another: two pairs of
 two profiles, measured back to back on that PC as a, b, b, a, so each side goes first once. Anything
-waiting ends a set after its first pair, and the next set of the two starts with the other side. A
-set starts and ends on the live settings.
+waiting ends a set after its first pair, and the next set of the two starts with the other side. The
+live settings go back when testing stops for any reason, and once an hour.
 
 **Who plays.** The two that `matchmaking` picks from everything the PC measured, as at night. The
 live settings are one of them only on their results. A person can choose a list instead: then the
-live settings play each of those in turn.
+live settings play each of those in turn. The same two rest for hours before they meet again.
 
-There is no pause between sets. The write ledger found that one setting took the line down, never
+There is no pause between sets, and no switch back to the live settings. The write ledger found that one setting took the line down, never
 how often PathBrain wrote (`firewall_guard`), and that setting is never written.
 
 The NAS measures nothing here, so its runs are ``RunStatus.PC_ONLY``: the lab judges them and the
@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from datetime import datetime, timedelta, timezone
 from itertools import islice
 
@@ -40,8 +40,9 @@ from .database import session_scope
 from .domain.allday import (AlldayConfig, AlldayDetail, AlldayDuel, AlldayProfile, AlldayResult, AlldaySet,
                             AlldayView)
 from .domain.lab import HeadToHead, Matchups
+from .domain.matchmaking import Turn
 from .domain.pipes import Pipes
-from .domain.test_queue import Ask, Home, Tests
+from .domain.test_queue import Ask, Home, Outcome, Tests, Want
 from .logging_config import get_logger
 from .models import AlldayPair, LabPair, Run
 from .settings_overrides import effective_fingerprint, effective_settings
@@ -57,6 +58,8 @@ CHOICES = 12
 NOT_MS = ("layout_shift", "long_task_count")
 #: After finding nothing to switch to.
 NOTHING_MINUTES = 10
+#: How long sets follow each other before the live settings go back for a moment.
+SESSION_S = 3600.0
 #: Who is playing is looked up again this often for the page; every set looks afresh.
 PICKS_S = 600.0
 
@@ -166,17 +169,18 @@ def _rivals(session: Session, live, home: str) -> list[str]:
     """Those of the list a person chose that can be used."""
     global _picks
     able = _by_day(session, live, home)
-    rivals = [fp for fp in _config(session).profiles if fp != home and able(fp)]
+    met = matchmaking.met_lately(session)
+    rivals = [fp for fp in _config(session).profiles if fp != home and able(fp) and frozenset((home, fp)) not in met]
     _picks = (time.monotonic(), rivals)
     return rivals
 
 
-def _duel(session: Session, live, home: str) -> tuple[str, str] | None:
-    """The two that play next when PathBrain picks (`matchmaking.next_match`)."""
+def _turn(session: Session, live, home: str) -> Turn | None:
+    """The two that play next when PathBrain picks (`matchmaking.next_turn`)."""
     global _picks
-    match, field = matchmaking.next_match(session, _by_day(session, live, home))
-    _picks = (time.monotonic(), field if match is not None else [])
-    return match
+    turn = matchmaking.next_turn(session, _by_day(session, live, home), "day")
+    _picks = (time.monotonic(), list(turn.match) if turn is not None and turn.match is not None else [])
+    return turn
 
 
 def _in_order(session: Session, a: str, b: str) -> tuple[str, str, bool]:
@@ -220,32 +224,48 @@ def due(session: Session, now: datetime) -> Ask | None:
 
 
 def tests(home: Home, device: str | None) -> Tests:
-    """One set: up to two pairs of the same two profiles."""
+    """One set after another, without going back to the live settings in between. After `SESSION_S`
+    they do go back, so monitoring and Auto-apply get their turn."""
+    started = time.monotonic()
+    while (yield from _set(home, device)) and time.monotonic() - started < SESSION_S:
+        pass
+
+
+def _set(home: Home, device: str | None) -> Generator[Want, Outcome, bool]:
+    """Up to two pairs of the same two profiles. True: both were measured, so another may follow."""
     here = home.fingerprint
     with session_scope() as session:
         match: tuple[str, str] | None = None
         only_back = False
+        turn: Turn | None = None
         if not home.sqm_off and _config(session).profiles:
             if rivals := _rivals(session, home.live, here):
                 rival, home_first = _next_rival(session, here, rivals)
                 # An earlier set that ended after its first pair is evened out by one that starts on the rival.
                 match, only_back = (here, rival), not home_first
-        elif not home.sqm_off and (duel := _duel(session, home.live, here)) is not None:
-            a, b, only_back = _in_order(session, *duel)
+        elif not home.sqm_off and (turn := _turn(session, home.live, here)) is not None and turn.match is not None:
+            a, b, only_back = _in_order(session, *turn.match)
             match = a, b
         if match is None:
             log.info("All-day testing: %s", "SQM is off, so nothing is switched" if home.sqm_off else "nothing to compare")
             test_queue.wait(NOTHING_MINUTES)
-            return
+            return False
         names = profile_names.names_for(session, list(match))
     settings = {fp: home.baseline if fp == here else _stored[fp] for fp in match}
-    ended = yield from test_queue.there_and_back(*match, settings, names, why="all_day", label="All-day",
-                                                 device=device, only_back=only_back)
+    matchmaking.begin(match)
+    began = time.monotonic()
+    try:
+        ended = yield from test_queue.there_and_back(*match, settings, names, why="all_day", label="All-day",
+                                                     device=device, only_back=only_back)
+    finally:
+        if turn is not None:
+            matchmaking.spend("day", turn.group, time.monotonic() - began)
     if ended is not None:
         if ended[1].refused:
             give_up_today(ended[1].why)
-        return
+        return False
     log.info("All-day testing on %s: %s against %s, both measured", device, *names.values())
+    return True
 
 
 def give_up_today(why: str) -> None:
@@ -274,7 +294,7 @@ def _shown(session: Session) -> list[str]:
         home = fingerprint(normalize(live))
         if _config(session).profiles:
             return _rivals(session, live, home)
-        _duel(session, live, home)
+        _turn(session, live, home)
         return _picks[1] if _picks is not None else []
     except Exception:  # noqa: BLE001 — the page still shows the switch
         log.warning("All-day testing: the firewall could not be read for the page", exc_info=True)
@@ -305,7 +325,9 @@ def view(session: Session) -> AlldayView:
         return say("waiting", f"Waiting for {other[0].lower()}{other[1:]}.")
     _device, why = test_queue.waiting_for(session, now)
     if why is None and not rivals:
-        why = ("None of the profiles you picked can be used by day." if cfg.profiles else
+        why = ("None of the profiles you picked can play by day right now." if cfg.profiles else
+               f"Every two it can compare by day have met in the last {matchmaking.settings(session).rest_hours} hours."
+               if matchmaking.met_lately(session) else
                "Your PC hasn't measured two profiles yet that it can compare by day.")
     left = test_queue.seconds_to_wait()
     if why is None and left > 60:
