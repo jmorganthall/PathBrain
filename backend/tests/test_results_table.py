@@ -66,6 +66,17 @@ def test_a_slower_pc_or_wifi_is_not_a_slower_profile():
     assert {got[fp].readings["largest_paint"].call for fp in ("desk", "laptop")} == {"unclear"}
 
 
+def test_forced_loads_count_but_are_compared_only_with_forced_ones():
+    """Someone may be using the PC during a forced test, which slows every profile alike."""
+    forced = [replace(x, forced=True) for x in _tests("mine", 0, 900, first_run=100)]
+    got = _by(_tests(OFF, 0, 500) + forced)["mine"]
+    assert (got.loads, got.forced_loads, got.sites[0].forced_loads) == (20, 20, 10)
+    lcp = got.readings["largest_paint"]
+    assert lcp.value == pytest.approx(900, abs=10) and lcp.call is None, "shown, not called slower"
+    off = [replace(x, forced=True) for x in _tests(OFF, 0, 1000, first_run=200)]
+    assert _by(_tests(OFF, 0, 500) + forced + off)["mine"].readings["largest_paint"].call == "better"
+
+
 def test_a_profile_equal_to_sqm_off_is_rarely_called():
     called = 0
     for seed in range(60):

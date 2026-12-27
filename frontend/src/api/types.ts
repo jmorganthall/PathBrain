@@ -4989,7 +4989,7 @@ export interface LabSiteSpread {
   site: string;
   fingerprint: string;
   name: string;
-  loads: { run_id: number; at: string; value: number; outlier: boolean }[];
+  loads: { run_id: number; at: string; value: number; outlier: boolean; forced: boolean }[];
   median: number | null;
   fastest: number | null;
   slowest: number | null;
@@ -5074,6 +5074,7 @@ export interface LabArrival {
   state: "counted" | "waiting" | "left_out";
   reason: string | null;
   live: boolean; // its round is still going
+  forced: boolean; // from a forced test or quick check, so in no head-to-head
   under_load: boolean;
 }
 
@@ -5166,6 +5167,7 @@ export interface ResultsReading {
 export interface ResultsSite {
   site: string;
   loads: number;
+  forced_loads: number;
   readings: Record<ResultsMeasure, ResultsReading>;
   spread: number | null;
   fastest: number | null;
@@ -5175,6 +5177,7 @@ export interface ResultsSite {
 export interface ResultsProfile {
   fingerprint: string;
   loads: number;
+  forced_loads: number;
   tests: number;
   readings: Record<ResultsMeasure, ResultsReading>;
   spread: number | null;

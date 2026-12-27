@@ -43,7 +43,7 @@ def latest(session: Session, *, token_set: bool, limit: int = 45) -> LabArrivals
             first_paint=rec.fcp_ms, largest_paint=rec.lcp_ms,
             smoothness=lab._FROM_RECORD[smooth](rec) if smooth else None,
             state="waiting" if waiting else "left_out" if reason else "counted", reason=reason,
-            under_load=condition_of(run.background_load) is not None))
+            forced=run.status == RunStatus.FORCED, under_load=condition_of(run.background_load) is not None))
     now_testing, going = results_table.running(session), desktop.live()
     out = [*_live(cfg, rows[0][0].id if rows else 0, now_testing), *out][:limit]
     since = datetime.now(timezone.utc) - timedelta(days=1)

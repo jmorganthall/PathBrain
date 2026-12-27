@@ -6,9 +6,10 @@ firewall has now and never writes them: the run holds the pipeline, reads the fi
 gives that PC a turn (`desktop.give_turn`) and reads the fingerprint again. The server itself
 measures nothing, so the PC starts within seconds.
 
-**Its results are kept apart.** Someone at the PC can disturb a load, so the run ends as
-``RunStatus.FORCED``: no score, no ranking and no head-to-head reads it
-(`lab.why_not_counted`). The Devices page shows it on its own.
+**Its loads count for the profile they ran on** (`lab.FINISHED`): the page-load medians, spread
+and counts. Its run ends as ``RunStatus.FORCED`` so that no head-to-head and no score reads it:
+it has no back-to-back partner, and someone at the PC can slow a load. Against SQM off it is
+compared only with other forced tests (`results_table`).
 
 **Short tests use it too** (`test_plans`). A PC joins an ordinary test only after 5 idle minutes,
 so a 1 or 5 minute test on a PC in use would end first. With ``minutes`` it repeats rounds until

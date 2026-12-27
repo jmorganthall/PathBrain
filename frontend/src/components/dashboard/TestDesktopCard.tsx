@@ -135,7 +135,7 @@ export default function TestDesktopCard() {
         )}
         {status?.clock_skewed && (
           <Alert severity="warning" sx={{ mt: 1 }}>
-            The PC's clock is {Math.abs(seen?.clock_skew_s ?? 0)} s off the server's, so some page loads may not count.
+            The PC's clock is {Math.abs(seen?.clock_skew_s ?? 0)} s off the server's, so some page loads may be unusable.
             Sync the clock on both.
           </Alert>
         )}

@@ -35,9 +35,9 @@ export default function ForceTestDialog({ name, seconds, action = "Force test no
         <Typography variant="body2">It runs even if someone is using {name}. Their own tab stays in front.</Typography>
         <Box component="ul" sx={{ pl: 2.5, my: 1.5, typography: "body2", "& li": { mb: 0.5 } }}>
           <li>A tab group named PathBrain opens in their browser and loads pages for about {minutes} {minutes === 1 ? "minute" : "minutes"}. The browser shows a bar saying PathBrain is debugging it. That's expected.</li>
-          <li>Heavy use, such as a video call or a download, can spoil the results. Pages loaded while the PC is very busy don't count.</li>
+          <li>Heavy use, such as a video call or a download, can spoil the results. Pages loaded while the PC is very busy aren't used.</li>
           <li>Firewall settings don't change. It measures the ones in use now.</li>
-          <li>Results show on this page but don't pick a winner.</li>
+          <li>Its page loads count for the profile in use now, but not in head-to-heads, because someone may be using the PC.</li>
           <li>To stop it, press Stop here, or on {name} close the PathBrain tab group or press Cancel on that bar.</li>
         </Box>
         {waits && (

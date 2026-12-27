@@ -62,13 +62,13 @@ function problemsOf(device: TestDevice): { short: string; full: string }[] {
   if (device.locked_ok === false) {
     out.push({
       short: "Can't measure while locked",
-      full: "Its browser doesn't draw pages while the PC is locked, so none of them count. Leave it unlocked for tests.",
+      full: "Its browser doesn't draw pages while the PC is locked, so none of them are usable. Leave it unlocked for tests.",
     });
   }
   if (device.clock_skew_s !== null) {
     out.push({
       short: "Its clock is off",
-      full: `Its clock is ${Math.abs(device.clock_skew_s)} s off the server's, so some page loads may not count. Set its time automatically.`,
+      full: `Its clock is ${Math.abs(device.clock_skew_s)} s off the server's, so some page loads may be unusable. Set its time automatically.`,
     });
   }
   return out;
@@ -140,7 +140,7 @@ function Result({ result }: { result: ForcedResult }) {
           </tbody>
         </Box>
       )}
-      <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{sentence(result.note)} Not used to pick a winner.</Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{sentence(result.note)} They count for the profile it ran on, but not in head-to-heads, because someone may have been using the PC.</Typography>
     </Box>
   );
 }

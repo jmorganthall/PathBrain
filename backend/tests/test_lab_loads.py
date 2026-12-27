@@ -66,7 +66,17 @@ def test_left_out_loads_are_reported_with_the_reason(client):
     row = _row(client, "fp-out")
     assert [x["value"] for x in row["loads"]] == [400] and row["unmeasured"] == 1
     assert {x["reason"]: x["loads"] for x in row["left_out"]} == {
-        "the page was hidden while it drew": 1, "recorded outside its test": 2, "its test did not complete": 1}
+        "the page was hidden while it drew": 1, "recorded outside its test": 2, "its test stopped early": 1}
+
+
+def test_a_forced_tests_loads_count_for_the_profile_but_never_in_a_head_to_head(client):
+    _loads("fp-forced", [400])
+    _loads("fp-forced", [500, 600], status=RunStatus.FORCED)
+    row = _row(client, "fp-forced")
+    assert [(x["value"], x["forced"]) for x in row["loads"]] == [(400, False), (500, True), (600, True)]
+    assert row["median"] == 500 and not row["left_out"]
+    with session_scope() as s:
+        assert [w.sites["wikipedia.org"]["largest_paint"] for w in lab.window_readings(s, {"fp-forced"}, days=90, now=NOW)] == [400]
 
 
 def test_the_loads_shown_are_the_loads_judged(client):
