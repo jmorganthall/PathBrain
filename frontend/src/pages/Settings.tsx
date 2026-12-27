@@ -62,6 +62,7 @@ import type {
   SettingsDiagnostics,
   SettingsImpact,
   SettingsProfile,
+  LabMatchups,
   VerdictNow,
 } from "../api/types";
 import Loading from "../components/Loading";
@@ -97,6 +98,7 @@ import { useMetricMeta } from "../utils/metrics";
 import type { ProfileField, ResultsSource } from "../api/types";
 import { buildFields, fmtFieldValue as fmtNumField, profileValue } from "../utils/profileFields";
 import type { FieldDef } from "../utils/profileFields";
+import { scoredOn } from "../utils/matchScore";
 import { withPcOnly } from "../utils/pcProfiles";
 import { rankByMetric, rankColor } from "../utils/ranking";
 
@@ -704,6 +706,16 @@ export default function Settings() {
   const [verdict, setVerdict] = useState<VerdictNow | null | undefined>(undefined);
   const bestFingerprint = verdict?.fingerprint ?? null;
   const crownWhy = verdict?.detail ?? null;
+  const [met, setMet] = useState<LabMatchups | null | undefined>(undefined);
+  const byLab = verdict?.policy === "lab";
+  useEffect(() => {
+    if (!byLab) return;
+    let live = true;
+    api.labMatchups().then((m) => live && setMet(m)).catch(() => live && setMet(null));
+    return () => {
+      live = false;
+    };
+  }, [byLab, verdict]); // a landed test brings a new verdict, so the matches are read again
   // Kept from earlier: the PC has not tested it enough to say so itself.
   const unproven = verdict?.source === "lab_hold";
   // Profiles statistically tied with the crown (within run-to-run noise). Flagged "tied"
@@ -1528,7 +1540,7 @@ export default function Settings() {
         </Alert>
       )}
 
-      <BestProfile verdict={verdict} nameOf={nameOf} isOff={isOff}
+      <BestProfile verdict={verdict} met={met} nameOf={nameOf} isOff={isOff}
         running={runningNow || testRunning || raceRunning || refreshRunning ? null : currentFingerprint} />
 
       {!pcDecides && oldNotes}
@@ -1766,6 +1778,7 @@ export default function Settings() {
             {pcOnly ? (
               <Typography variant="body2" color="text.secondary">
                 Page loads on your PC over the last {loads?.days ?? 7} days. The small line under a number compares it with SQM off.
+                {byLab && !!met?.matchups.length && ` Matches are scored on ${scoredOn(met.matchups[0])}.`}
               </Typography>
             ) : (
             <Blurb
@@ -2222,7 +2235,7 @@ export default function Settings() {
                       </TableCell>
                       {loadCols.map((f) => (
                         <TableCell key={f.key} align="right">
-                          {loads && <LoadCell field={f.key} row={loadRow} table={loads} isOff={isBaseline} />}
+                          {loads && <LoadCell field={f.key} row={loadRow} table={loads} isOff={isBaseline} met={byLab ? met : null} best={bestFingerprint} />}
                         </TableCell>
                       ))}
 {!pcOnly && (<>
