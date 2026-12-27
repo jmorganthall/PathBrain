@@ -426,6 +426,7 @@ def _judge(pairs: list[tuple[WindowReading, WindowReading]], a: str, b: str, *, 
 
     calls = {m.metric: m.call for m in metrics if m.metric in judged_on}
     better = {call for call in calls.values() if call != "unclear"}
+    enough = _enough_pairs(len(judged_on))
     winner = better.pop() if len(better) == 1 else None
     if winner:
         outcome = "won"
@@ -438,12 +439,12 @@ def _judge(pairs: list[tuple[WindowReading, WindowReading]], a: str, b: str, *, 
                 and others <= {"unclear", nearest}:
             outcome, winner = "won", nearest
     else:
-        outcome = "unclear" if len(pairs) >= _enough_pairs(len(judged_on)) else "too_few_pairs"
+        outcome = "unclear" if len(pairs) >= enough else "too_few_pairs"
     if slow_too and winner and any(c.better != winner for c in site_calls):
         outcome, winner = "trade_off", None
     return HeadToHead(
-        a=a, b=b, days=days, condition=condition, rule=rule, judged_on=judged_on, pairs=len(pairs), outcome=outcome,
-        winner=winner, paint_distance_pct=round(median(distances), 2) if distances else None,
+        a=a, b=b, days=days, condition=condition, rule=rule, judged_on=judged_on, pairs=len(pairs),
+        enough_pairs=enough, outcome=outcome, winner=winner, paint_distance_pct=round(median(distances), 2) if distances else None,
         metrics=metrics, site_calls=site_calls, results=results)
 
 

@@ -542,6 +542,7 @@ class HeadToHead(BaseModel):
     rule: LabRule = "typical"
     judged_on: list[str]
     pairs: int
+    enough_pairs: int  # the fewest that could settle it, and only if they all go one way
     outcome: Literal["won", "trade_off", "unclear", "too_few_pairs"]
     winner: Optional[Literal["a", "b"]] = None  # None means no winner
     #: How much nearer the winner of a paint split sits to the best of both, in percent

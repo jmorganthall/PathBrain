@@ -5037,6 +5037,8 @@ export interface LabLoads {
 export interface LabMetricMatch {
   metric: string;
   pairs: number;
+  a_wins: number;
+  b_wins: number;
   gap_pct: number | null;
   gap: number | null;
   call: "a" | "b" | "unclear";
@@ -5047,6 +5049,8 @@ export interface LabHeadToHead {
   b: string;
   judged_on: string[];
   pairs: number;
+  /** The fewest that could settle it, and only if they all go one way. */
+  enough_pairs: number;
   outcome: "won" | "trade_off" | "unclear" | "too_few_pairs";
   winner: "a" | "b" | null;
   metrics: LabMetricMatch[];

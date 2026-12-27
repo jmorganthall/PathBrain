@@ -1,6 +1,6 @@
 // The answer the standings page opens with: which profile is best, and how it did back to back
 // against each profile it met, in milliseconds. The crown is the Verdict's, never worked out here.
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Card from "@mui/material/Card";
@@ -9,13 +9,15 @@ import Link from "@mui/material/Link";
 import Typography from "@mui/material/Typography";
 import { Link as RouterLink } from "react-router-dom";
 
-import { api } from "../api/client";
 import type { LabHeadToHead, LabMatchups, VerdictNow } from "../api/types";
+import { listed as list, scoreOf, scoreSentence, toGo, type MatchScore } from "../utils/matchScore";
 import { SqmOffChip } from "./SqmOff";
 
 interface Props {
   /** undefined while it is being read, null when it couldn't be. */
   verdict: VerdictNow | null | undefined;
+  /** The PC's matches: undefined while they are being read, null when they couldn't be. */
+  met: LabMatchups | null | undefined;
   /** What to call a profile the matches don't name, or null when this page doesn't know it. */
   nameOf: (fingerprint: string) => string | null;
   isOff: (fingerprint: string) => boolean;
@@ -36,10 +38,9 @@ type Call = "better" | "worse" | "unclear";
 const COLOR: Record<Call, string> = { better: "success.main", worse: "error.main", unclear: "text.secondary" };
 
 interface Gap { size: string; word: string; call: Call }
-interface Match { other: string; pairs: number; result: "won" | "lost" | "split" | "open" | "early"; gaps: (Gap | null)[]; also: string[] }
+interface Match { other: string; pairs: number; result: "won" | "lost" | "split" | "open" | "early"; gaps: (Gap | null)[]; also: string[]; score: MatchScore; enough: number }
 
 const count = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
-const list = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
 
 /** One matchup, told from `best`'s side. */
 function toMatch(h: LabHeadToHead, best: string): Match {
@@ -67,7 +68,7 @@ function toMatch(h: LabHeadToHead, best: string): Match {
     }
   }
   const result = h.winner ? (h.winner === side ? "won" : "lost") : h.outcome === "trade_off" ? "split" : h.outcome === "unclear" ? "open" : "early";
-  return { other: h.a === best ? h.b : h.a, pairs: h.pairs, result, gaps, also };
+  return { other: h.a === best ? h.b : h.a, pairs: h.pairs, result, gaps, also, score: scoreOf(h, best), enough: h.enough_pairs };
 }
 
 const RESULT: Record<Match["result"], string> = { won: "Won", lost: "Lost", split: "Split", open: "Not settled", early: "Too early to call" };
@@ -87,10 +88,10 @@ function answer(v: VerdictNow, name: string, matches: Match[], nameFor: (fp: str
       why: `${won.length ? `It beat ${beat}, but ` : ""}${open.length ? `${won.length ? "has" : "It has"} no winner yet against ${open.length > 3 ? `${open.length} profiles` : list(open)}.` : `${won.length ? "other" : "Other"} matches point in a circle: each profile lost to another.`}`,
     };
   }
-  const pairs = matches.reduce((n, m) => n + m.pairs, 0);
+  const longest = Math.max(0, ...matches.map((m) => m.pairs));
   return {
     title: "No winner yet",
-    why: `${name} keeps the top spot until your PC has enough back-to-back tests. ${pairs ? `It has ${count(pairs, "pair")} so far.` : "It has none yet."}`,
+    why: `${name} keeps the top spot until another profile beats it. ${!longest ? "It hasn't been tested back to back yet." : longest < matches[0].enough ? `A match takes at least ${matches[0].enough} back-to-back pairs to decide, and its longest has ${longest} so far.` : "None of its matches is decided yet."}`,
   };
 }
 
@@ -114,7 +115,14 @@ function Matches({ rows, best, days, nameFor, isOff }: { rows: Match[]; best: st
               <Box component="th" scope="row" sx={{ ...cell, textAlign: "left", fontWeight: 400, overflowWrap: "anywhere" }}>
                 {isOff(m.other) ? <SqmOffChip /> : <Box component="span" sx={{ fontWeight: 600 }}>{nameFor(m.other)}</Box>}
                 <Box component="span" sx={{ display: "block", mt: 0.25, color: "text.secondary" }}>
-                  <Box component="span" sx={{ color: RESULT_COLOR[m.result] }}>{RESULT[m.result]}</Box>, {count(m.pairs, "pair")}
+                  {m.result === "early" || m.result === "open" ? (
+                    <>
+                      <Box component="span" sx={{ display: "block", color: "text.primary" }}>{scoreSentence(m.score, best, nameFor(m.other))}</Box>
+                      {count(m.pairs, "pair")} so far, {toGo(m.score)}
+                    </>
+                  ) : (
+                    <><Box component="span" sx={{ color: RESULT_COLOR[m.result] }}>{RESULT[m.result]}</Box>, {count(m.pairs, "pair")}</>
+                  )}
                   {m.also.length > 0 && <Box component="span" sx={{ display: "block" }}>Also {list(m.also)}</Box>}
                 </Box>
               </Box>
@@ -139,17 +147,8 @@ function Matches({ rows, best, days, nameFor, isOff }: { rows: Match[]; best: st
   );
 }
 
-export default function BestProfile({ verdict, nameOf, isOff, running }: Props) {
-  const [met, setMet] = useState<LabMatchups | null | undefined>(undefined);
+export default function BestProfile({ verdict, met, nameOf, isOff, running }: Props) {
   const lab = verdict?.policy === "lab";
-  useEffect(() => {
-    if (!lab) return;
-    let live = true;
-    api.labMatchups().then((m) => live && setMet(m)).catch(() => live && setMet(null));
-    return () => {
-      live = false;
-    };
-  }, [lab, verdict]); // a landed test brings a new verdict, so the matches are read again
 
   const loading = verdict === undefined || (lab && met === undefined);
   const nameFor = (fp: string) => (isOff(fp) ? "SQM off" : met?.names[fp] ?? nameOf(fp) ?? fp.slice(0, 8));

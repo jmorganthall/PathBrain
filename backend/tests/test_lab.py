@@ -275,3 +275,16 @@ def test_the_lab_reads_answer(client):
     r = client.get("/api/lab/head-to-head?a=x&b=y&days=2")
     assert r.status_code == 200 and r.json()["pairs"] == 0 and r.json()["outcome"] == "too_few_pairs"
     assert client.get("/api/lab/matchups?condition=load:r1").json()["condition"] == "load:r1"
+
+
+def test_an_undecided_match_says_the_fewest_pairs_that_could_settle_it():
+    _race("few-a", "few-b", 2, {"fcp": 200, "lcp": 400}, {"fcp": 260, "lcp": 520})
+    h = _h2h("few-a", "few-b")
+    assert h.outcome == "too_few_pairs" and (_by(h)["first_paint"].a_wins, h.pairs) == (2, 2)
+    # A clean sweep settles it at that number and not one pair sooner.
+    n = h.enough_pairs
+    assert n > h.pairs
+    _race("short-a", "short-b", n - 1, {"fcp": 200, "lcp": 400}, {"fcp": 260, "lcp": 520})
+    _race("full-a", "full-b", n, {"fcp": 200, "lcp": 400}, {"fcp": 260, "lcp": 520})
+    assert _h2h("short-a", "short-b").outcome == "too_few_pairs"
+    assert _h2h("full-a", "full-b").winner == "a"

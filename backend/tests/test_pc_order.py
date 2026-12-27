@@ -116,7 +116,7 @@ def test_a_loss_is_remembered_after_its_page_loads_are_too_old_to_judge():
 
 def _head(pairs: int, fcp_wins: int, lcp_wins: int, outcome="unclear") -> HeadToHead:
     """``b`` (the challenger) wins this many pairs on each paint."""
-    return HeadToHead(a=CROWN, b="c", days=7, judged_on=["first_paint", "largest_paint"], pairs=pairs,
+    return HeadToHead(a=CROWN, b="c", days=7, judged_on=["first_paint", "largest_paint"], pairs=pairs, enough_pairs=8,
                       outcome=outcome, metrics=[
                           MetricMatch(metric=m, pairs=pairs, a_wins=pairs - w, b_wins=w, gap_pct=1.0)
                           for m, w in (("first_paint", fcp_wins), ("largest_paint", lcp_wins))])

@@ -62,6 +62,7 @@ import type {
   SettingsDiagnostics,
   SettingsImpact,
   SettingsProfile,
+  LabMatchups,
   VerdictNow,
 } from "../api/types";
 import Loading from "../components/Loading";
@@ -703,6 +704,16 @@ export default function Settings() {
   const [verdict, setVerdict] = useState<VerdictNow | null | undefined>(undefined);
   const bestFingerprint = verdict?.fingerprint ?? null;
   const crownWhy = verdict?.detail ?? null;
+  const [met, setMet] = useState<LabMatchups | null | undefined>(undefined);
+  const byLab = verdict?.policy === "lab";
+  useEffect(() => {
+    if (!byLab) return;
+    let live = true;
+    api.labMatchups().then((m) => live && setMet(m)).catch(() => live && setMet(null));
+    return () => {
+      live = false;
+    };
+  }, [byLab, verdict]); // a landed test brings a new verdict, so the matches are read again
   // Kept from earlier: the PC has not tested it enough to say so itself.
   const unproven = verdict?.source === "lab_hold";
   // Profiles statistically tied with the crown (within run-to-run noise). Flagged "tied"
@@ -1522,7 +1533,7 @@ export default function Settings() {
         </Alert>
       )}
 
-      <BestProfile verdict={verdict} nameOf={nameOf} isOff={isOff}
+      <BestProfile verdict={verdict} met={met} nameOf={nameOf} isOff={isOff}
         running={runningNow || testRunning || raceRunning || refreshRunning ? null : currentFingerprint} />
 
       {!pcDecides && oldNotes}
@@ -2214,7 +2225,7 @@ export default function Settings() {
                       </TableCell>
                       {loadCols.map((f) => (
                         <TableCell key={f.key} align="right">
-                          {loads && <LoadCell field={f.key} row={loadRow} table={loads} isOff={isBaseline} />}
+                          {loads && <LoadCell field={f.key} row={loadRow} table={loads} isOff={isBaseline} met={byLab ? met : null} best={bestFingerprint} />}
                         </TableCell>
                       ))}
 {!pcOnly && (<>
