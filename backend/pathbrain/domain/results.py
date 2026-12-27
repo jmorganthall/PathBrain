@@ -114,6 +114,15 @@ class RunningNow(BaseModel):
     desktop_loads: int = 0
 
 
+class OnFirewall(BaseModel):
+    """The profile the firewall is on, for a page to say "your firewall is running it"."""
+
+    testing: bool  # a test holds the firewall, so what is on it now is not the person's choice
+    fingerprint: Optional[str] = None  # None means a test holds it, or the firewall didn't answer
+    name: Optional[str] = None  # None means the same
+    is_sqm_off: bool = False
+
+
 class ResultsTable(BaseModel):
     source: Source
     sources: list[Source]  # the ones with loads to show

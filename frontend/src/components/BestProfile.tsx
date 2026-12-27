@@ -35,16 +35,16 @@ const OTHERS: Record<string, string> = {
   first_paint_slowest: "slowest FCP", largest_paint_slowest: "slowest LCP",
 };
 
-type Call = "better" | "worse" | "unclear";
-const COLOR: Record<Call, string> = { better: "success.main", worse: "error.main", unclear: "text.secondary" };
+export type Call = "better" | "worse" | "unclear";
+export const GAP_COLOR: Record<Call, string> = { better: "success.main", worse: "error.main", unclear: "text.secondary" };
 
-interface Gap { size: string; word: string; call: Call }
-interface Match { other: string; pairs: number; result: "won" | "lost" | "split" | "open" | "early"; gaps: (Gap | null)[]; also: string[]; score: MatchScore; enough: number }
+export interface Gap { size: string; word: string; call: Call }
+export interface Match { other: string; pairs: number; result: "won" | "lost" | "split" | "open" | "early"; gaps: (Gap | null)[]; also: string[]; score: MatchScore; enough: number }
 
 const count = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
 
 /** One matchup, told from `best`'s side. */
-function toMatch(h: LabHeadToHead, best: string): Match {
+export function toMatch(h: LabHeadToHead, best: string): Match {
   const side = h.a === best ? "a" : "b";
   const sign = side === "a" ? 1 : -1;
   const callOf = (c: "a" | "b" | "unclear"): Call => (c === "unclear" ? c : c === side ? "better" : "worse");
@@ -73,11 +73,11 @@ function toMatch(h: LabHeadToHead, best: string): Match {
   return { other: h.a === best ? h.b : h.a, pairs: h.pairs, result, gaps, also, score: scoreOf(h, best), enough: h.enough_pairs };
 }
 
-const RESULT: Record<Match["result"], string> = { won: "Won", lost: "Lost", split: "Split", open: "Not settled", early: "Too early to call" };
+export const RESULT: Record<Match["result"], string> = { won: "Won", lost: "Lost", split: "Split", open: "Not settled", early: "Too early to call" };
 const RESULT_COLOR: Record<Match["result"], string> = { won: "success.main", lost: "error.main", split: "warning.main", open: "text.secondary", early: "text.secondary" };
 
 /** The headline and the sentence under it. */
-function answer(v: VerdictNow, name: string, matches: Match[], met: LabHeadToHead[], nameFor: (fp: string) => string): { title: string; why: string } {
+export function answer(v: VerdictNow, name: string, matches: Match[], met: LabHeadToHead[], nameFor: (fp: string) => string): { title: string; why: string } {
   const by = (r: Match["result"]) => matches.filter((m) => m.result === r).map((m) => nameFor(m.other));
   const won = by("won");
   const beat = won.length > 3 ? `${won.length} profiles` : list(won);
@@ -129,7 +129,7 @@ function Matches({ rows, best, days, nameFor, isOff }: { rows: Match[]; best: st
                 </Box>
               </Box>
               {m.gaps.map((g, i) => (
-                <Box component="td" key={PAINTS[i].metric} sx={{ ...cell, pl: 1.5, textAlign: "right", whiteSpace: "nowrap", color: COLOR[g?.call ?? "unclear"], fontWeight: g && g.call !== "unclear" ? 600 : 400 }}>
+                <Box component="td" key={PAINTS[i].metric} sx={{ ...cell, pl: 1.5, textAlign: "right", whiteSpace: "nowrap", color: GAP_COLOR[g?.call ?? "unclear"], fontWeight: g && g.call !== "unclear" ? 600 : 400 }}>
                   {g?.size ?? "none"}{" "}
                   <Box component="span" sx={{ display: { xs: "block", sm: "inline" } }}>{g?.word}</Box>
                 </Box>

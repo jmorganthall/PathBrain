@@ -5347,6 +5347,14 @@ export interface DevicesView {
 // ── The results table (GET /results-table) ──────────────────────────────────────────────
 export type ResultsMeasure = "first_paint" | "largest_paint" | "smoothness" | "wait_after_first_paint" | "longest_freeze";
 /** Where the loads were measured: the test PC, or PathBrain's own browser. */
+/** The profile the firewall is on. While a test holds the firewall, none is named. */
+export interface OnFirewall {
+  testing: boolean;
+  fingerprint: string | null; // null: a test holds it, or the firewall didn't answer
+  name: string | null;
+  is_sqm_off: boolean;
+}
+
 export type ResultsSource = "desktop" | "nas";
 
 /** `value` is the plain median. `vs_off` is the gap to SQM off on the days both were tested,
