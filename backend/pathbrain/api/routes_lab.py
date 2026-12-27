@@ -49,6 +49,10 @@ def lab_window(device: str | None = Query(default=None, max_length=64),
     window.report_due = not window.open and not trial and pc_rank.due(device, idle, can_report, lab.lab_config(config))
     if not window.open and _quiet(config):
         window.extension_update = extension_package.newer_than(version)
+    if window.settings is not None and _testing() and desktop.is_next(device, lab.lab_config(config).device):
+        # Open answers too: the extension's first ask after the round uses the latest number it got.
+        soon = min(desktop.ASK_SOON_MS, window.settings.ask_every_ms)
+        window.settings = window.settings.model_copy(update={"ask_every_ms": soon})
     if idle == "run_now":
         run_now.asked()
         window.run_now = run_now.phase()
@@ -59,11 +63,15 @@ def lab_window(device: str | None = Query(default=None, max_length=64),
 UPDATE_MARGIN_MINUTES = 30
 
 
+def _testing() -> bool:
+    """Is a session running? A duel lets go of the pipeline for a moment between pairs, so ask it too."""
+    return duel.active() or coordinator.busy()
+
+
 def _quiet(config: dict) -> bool:
     """Is nothing being measured, waiting to be, or about to be? Half a race on one version of the
     extension and half on another could not be compared."""
-    # A duel lets go of the pipeline for a moment between pairs, so ask it too.
-    if duel.active() or coordinator.busy() or job_queue.pending():
+    if _testing() or job_queue.pending():
         return False
     left = run_now.minutes_to_nightly(config, datetime.now(timezone.utc))
     return left is None or left > UPDATE_MARGIN_MINUTES

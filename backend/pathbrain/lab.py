@@ -55,6 +55,8 @@ from .domain.lab import (
     SiteList,
     WindowReading,
 )
+from .lab_stats import clear_side as _clear
+from .lab_stats import enough_pairs as _enough_pairs
 from .logging_config import get_logger
 from .models import AppConfig, LabSample, Run, RunStatus
 from .settings_overrides import effective_fingerprint
@@ -418,30 +420,6 @@ def _over_sites(gaps: Collection[float]) -> float | None:
     return median([g for g in gaps if g] or [0.0])
 
 
-def _clear(gaps: list[float], questions: int) -> str:
-    """Who is clearly better over these pairs: "a", "b" or "unclear".
-
-    The ring's own paired test (`duel.wilcoxon_p`) and its own correction for looking again
-    after every pair (`duel.peek_penalty`), with the methodology's alpha shared between the
-    ``questions`` asked of the same pairs and the two sides either could favour. Simulated on
-    equal profiles, checked after every pair up to 40, three measures name a false winner
-    about 1 time in 20."""
-    from .duel import peek_penalty, wilcoxon_p
-    from .methodology import verdict_rules
-
-    rules = verdict_rules()
-    peeks = max(1, len(gaps) - rules.wilcoxon_min_pairs)
-    limit = rules.paired_default_alpha / peek_penalty(peeks, rules) / (2 * questions)
-    if wilcoxon_p(gaps, 1, rules) <= limit:
-        return "a"
-    return "b" if wilcoxon_p(gaps, -1, rules) <= limit else "unclear"
-
-
-def _enough_pairs(questions: int) -> int:
-    """The fewest pairs that could settle anything: a clean sweep of this many is clear."""
-    return next(n for n in range(1, 100) if _clear([float(i + 1) for i in range(n)], questions) == "a")
-
-
 def _judge(pairs: list[tuple[WindowReading, WindowReading]], a: str, b: str, *, days: int,
            condition: str | None, smoothness: str | None, rule: LabRule = "typical",
            grade: Sequence[RankMeasure] = ()) -> HeadToHead:
@@ -504,6 +482,7 @@ def _judge(pairs: list[tuple[WindowReading, WindowReading]], a: str, b: str, *, 
 
     calls = {m.metric: m.call for m in metrics if m.metric in judged_on}
     better = {call for call in calls.values() if call != "unclear"}
+    enough = _enough_pairs(len(judged_on))
     winner = better.pop() if len(better) == 1 else None
     if winner:
         outcome = "won"
@@ -516,18 +495,19 @@ def _judge(pairs: list[tuple[WindowReading, WindowReading]], a: str, b: str, *, 
                 and others <= {"unclear", nearest}:
             outcome, winner = "won", nearest
     else:
-        outcome = "unclear" if len(pairs) >= _enough_pairs(len(judged_on)) else "too_few_pairs"
+        outcome = "unclear" if len(pairs) >= enough else "too_few_pairs"
     if slow_too and winner and any(c.better != winner for c in site_calls):
         outcome, winner = "trade_off", None
     if grade:
         by_grade = _graded(pairs, grade)
         metrics.append(by_grade)
-        judged_on, site_calls = [by_grade.metric], []
+        judged_on, site_calls, enough = [by_grade.metric], [], _enough_pairs(1)
         winner = by_grade.call if by_grade.call != "unclear" else None
-        outcome = "won" if winner else "unclear" if by_grade.pairs >= _enough_pairs(1) else "too_few_pairs"
+        outcome = "won" if winner else "unclear" if by_grade.pairs >= enough else "too_few_pairs"
     return HeadToHead(
-        a=a, b=b, days=days, condition=condition, rule=rule, grade=list(grade), judged_on=judged_on, pairs=len(pairs), outcome=outcome,
-        winner=winner, paint_distance_pct=round(median(distances), 2) if distances else None,
+        a=a, b=b, days=days, condition=condition, rule=rule, grade=list(grade), judged_on=judged_on, pairs=len(pairs),
+        enough_pairs=enough, outcome=outcome, winner=winner,
+        paint_distance_pct=round(median(distances), 2) if distances else None,
         metrics=metrics, site_calls=site_calls, results=results)
 
 

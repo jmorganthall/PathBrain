@@ -53,6 +53,7 @@ from .config_store import get_config
 from .database import session_scope
 from .domain.lab import Matchups, NextTest, PcStanding
 from .domain.verdict import OpenNomination
+from .lab_stats import signed_rank_p
 from .logging_config import get_logger
 from .session_runtime import FailureStreak, FirewallUnavailable, SessionAbort, describe_failure
 from .methodology import BUDGET_LEGS, VerdictRules, judged_rules, latest_score, overall_metrics, same_scale, verdict_rules
@@ -385,17 +386,6 @@ def sprt_requirements(p1: float, alpha: float, min_pairs: int, max_pairs: int) -
 # counts, which holds the realized false-positive rate at ~5%.
 
 
-def _rank_sum_counts(n: int) -> list[int]:
-    """Counts of rank subsets by sum — the exact Wilcoxon null distribution for n pairs."""
-    total = n * (n + 1) // 2
-    counts = [0] * (total + 1)
-    counts[0] = 1
-    for rank in range(1, n + 1):
-        for w in range(total, rank - 1, -1):
-            counts[w] += counts[w - rank]
-    return counts
-
-
 #: Rounds the signed-rank test needs before it can say anything at all. Below this the
 #: smallest attainable one-sided p is 1/2^n > any sane alpha, so ``wilcoxon_p`` returns a
 #: flat 1.0 — **"no opinion", not "no effect"**. Naming it matters because that 1.0 is
@@ -405,45 +395,11 @@ WILCOXON_MIN_PAIRS = verdict_rules().wilcoxon_min_pairs  # alias; the rule lives
 
 
 def wilcoxon_p(deltas: list[float], direction: int = 1, rules: VerdictRules | None = None) -> float:
-    """One-sided p-value that the paired differences favour ``direction`` (+1 = positive).
-
-    Exact for small samples (the regime a duel actually runs in — a normal approximation
-    is noticeably conservative under ~25 pairs, which would throw away the sensitivity
-    this whole change is about) and the tie-corrected normal approximation beyond.
-
-    Under ``WILCOXON_MIN_PAIRS`` rounds this returns 1.0 meaning *the test cannot speak*,
-    which is not the same claim as a large p-value from a test that could.
-    """
+    """`lab_stats.signed_rank_p` under the methodology's own limits. Under ``WILCOXON_MIN_PAIRS``
+    rounds it returns 1.0, meaning *the test cannot speak*, not a large p-value."""
     rules = rules or _rules()
-    d = [x * direction for x in deltas if x != 0]
-    n = len(d)
-    if n < rules.wilcoxon_min_pairs:  # too little to distinguish from chance at any sane alpha
-        return 1.0
-    order = sorted(range(n), key=lambda i: abs(d[i]))
-    ranks = [0.0] * n
-    i = 0
-    while i < n:  # average ranks within ties
-        j = i
-        while j + 1 < n and abs(d[order[j + 1]]) == abs(d[order[i]]):
-            j += 1
-        avg = (i + j) / 2 + 1
-        for k in range(i, j + 1):
-            ranks[order[k]] = avg
-        i = j + 1
-    w_pos = sum(r for r, x in zip(ranks, d) if x > 0)
-
-    if n <= rules.wilcoxon_exact_max_pairs and all(float(r).is_integer() for r in ranks):  # exact, no ties
-        counts = _rank_sum_counts(n)
-        total = sum(counts)
-        at_least = sum(c for w, c in enumerate(counts) if w >= w_pos)
-        return at_least / total
-
-    mean = n * (n + 1) / 4
-    var = n * (n + 1) * (2 * n + 1) / 24
-    if var <= 0:
-        return 1.0
-    z = (w_pos - mean - 0.5) / math.sqrt(var)
-    return 0.5 * math.erfc(z / math.sqrt(2))
+    return signed_rank_p(deltas, direction, min_pairs=rules.wilcoxon_min_pairs,
+                         exact_max_pairs=rules.wilcoxon_exact_max_pairs)
 
 
 def peek_penalty(peeks: int, rules: VerdictRules | None = None) -> float:

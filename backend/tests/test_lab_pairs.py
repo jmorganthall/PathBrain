@@ -3,9 +3,11 @@ the judging instead of guessing, with every page load stamped, stored once and n
 from __future__ import annotations
 
 import random
+import re
 from collections import defaultdict
 from datetime import timedelta
 from itertools import combinations
+from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, text
@@ -332,3 +334,12 @@ def test_the_update_keeps_every_load_and_then_refuses_changes(tmp_path):
             c.execute(text(sql))
         refused["already stored" if "already stored" in str(exc.value.orig) else "append-only"].append(sql)
     assert len(refused["append-only"]) == 4 and len(refused["already stored"]) == 1
+
+
+def test_only_one_file_reads_the_pairs_and_none_guesses_them():
+    """A second reader would soon pair the same tests differently, as working them out from when
+    tests ran did. Only `record_race` may look at how close two tests of one race were."""
+    code = {f.name: f.read_text(encoding="utf-8") for f in Path(lab_pairs.__file__).parent.rglob("*.py")}
+    assert {name for name, text in code.items() if re.search(r"\bLabPair\b", text)} == {"lab_pairs.py", "models.py"}
+    assert {name for name, text in code.items()
+            if re.search(r"started_at - \w+\.started_at", text)} == {"lab_pairs.py"}

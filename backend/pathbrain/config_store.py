@@ -387,8 +387,8 @@ DEFAULT_CONFIG: dict = {
     "crown_follow": {
         "enabled": False,
         "interval_minutes": 360,
-        # No crowning policy: the overnight ring alone decides the crown (`crowning.resolve`,
-        # S20). A stored legacy ``policy`` value is ignored; nothing reads it.
+        # No crowning policy: the Verdict decides (`verdict.current`): the PC's pairs with
+        # ``lab.decides_crown`` on, else the night race. A stored legacy ``policy`` value is ignored; nothing reads it.
         # The LCP-first crown's band (`pooled_field.lcp_first_crown`, shown as evidence beside
         # the Verdict): a profile qualifies when its median LCP is within this many percent
         # of the best, and the fastest FCP among the qualifiers is named. The owner's stated
