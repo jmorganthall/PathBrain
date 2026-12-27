@@ -73,6 +73,7 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 | Minutes kept clear before the night race | 10 | `test_queue.NIGHT_MARGIN_MINUTES` | |
 | Wait after a PC goes quiet mid-test, in minutes | 5 | `test_queue.RETRY_MINUTES` | For every kind of test |
 | Wait for the test before to leave, in seconds | 10 | `test_queue.LEAVE_S` | Only Force test now; then it says so and gives up |
+| Time a PC gets to update its extension, in seconds | 180 | `test_queue.UPDATE_WAIT_S` | Once per version, with no test running, on PCs with automatic updates on |
 | Wait after somebody closes the test tab, in minutes | 60 | `test_queue.SHOOED_MINUTES` | Closing it means "not now" |
 | How often the PC whose turn is next asks for work during a session, in ms | 1000 | `desktop.ASK_SOON_MS` | So it starts within a second of the firewall being ready. The extension allows no less |
 | How often a PC asks for work otherwise, in ms | 5000 | `config_store.DEFAULT_CONFIG.lab.pages.ask_every_ms` | |

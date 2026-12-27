@@ -8,6 +8,8 @@ of them:
   free PC in its hours gets the pipeline. Nothing starts while anything else holds or waits for the
   pipeline, a race or an update is near, or settings are still owed to the firewall. A forced test
   was pressed by a person, so it comes in through the job queue instead (`run`) and waits its turn.
+- **A PC whose extension can update itself** gets a moment without tests to do it (`_updating`), or
+  testing all day would keep it on the old version for ever.
 - **Between tests** the same question is asked again. When the answer isn't this source on this PC
   any more, it gives way. Only the second half of a pair is measured first.
 - **A test**: the firewall is read, switched if needed, read again, left to settle, and one PC gets
@@ -32,7 +34,7 @@ from datetime import datetime, timezone
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from . import coordinator, crown_follower, desktop, duel, job_queue, lab, lab_pairs, link_watch, run_now, testing_hours, update_gate
+from . import coordinator, crown_follower, desktop, duel, extension_package, job_queue, lab, lab_pairs, link_watch, run_now, testing_hours, update_gate
 from .config_store import get_config
 from .database import session_scope
 from .domain.lab import LabConfig, PairWhy
@@ -59,6 +61,10 @@ NIGHT_MARGIN_MINUTES = 10
 RETRY_MINUTES = 5
 #: Closing the test tab on the PC means "not now": wait this long.
 SHOOED_MINUTES = 60
+#: No extension changes itself this close to the nightly session: a bad one should show before it.
+UPDATE_MARGIN_MINUTES = 30
+#: How long a PC gets to update its extension once nothing runs. It asks for work every 30 seconds.
+UPDATE_WAIT_S = 180.0
 #: How long until settings that could not be put back are tried again.
 RETRY_S = 120.0
 #: How long a test a person started waits for the one before it to leave, once the pipeline is free.
@@ -71,6 +77,7 @@ _stop: str | None = None
 _not_before = 0.0  # monotonic
 _retry_at = 0.0  # monotonic
 _owes: bool | None = None  # are settings owed to the firewall? None: not looked up since the start
+_quiet_since: dict[tuple[str, str], float] = {}  # (PC, version it can update to) → when tests made room for it
 _home: list | None = None  # the person's own settings while a source has the pipeline
 
 
@@ -92,6 +99,7 @@ def reset() -> None:
     with _lock:
         _running, _restoring, _stop, _home = None, False, None, None
         _not_before, _retry_at, _owes = 0.0, 0.0, None
+        _quiet_since.clear()
 
 
 def _sources() -> Sequence[Source]:
@@ -182,7 +190,23 @@ def waiting_for(session: Session, now: datetime, only: str | None = None) -> tup
     device = desktop.next_in_hours(cfg.device, PAIR_MINUTES, now)
     if device is None:
         return None, _no_pc(session, cfg, now)
+    if (left is None or left > UPDATE_MARGIN_MINUTES) and _updating(device, now):
+        return None, f"Waiting for {device} to update its extension."
     return device, None
+
+
+def _updating(device: str, now: datetime) -> bool:
+    """Should this PC get a moment without tests, to update its extension? Once per version, and only
+    where updates are on. Tests under way end first, but the night's are left alone."""
+    from . import night  # it imports this module
+
+    seen = desktop.seen(device, now)
+    offered = extension_package.newer_than(seen.version) if seen is not None and seen.updates == "on" else None
+    if offered is None or _running == night.NAME:
+        return False
+    if _running is not None:
+        return (device, offered) not in _quiet_since
+    return time.monotonic() - _quiet_since.setdefault((device, offered), time.monotonic()) < UPDATE_WAIT_S
 
 
 def _no_pc(session: Session, cfg: LabConfig, now: datetime) -> str:
@@ -211,10 +235,12 @@ def _pick(session: Session, now: datetime) -> tuple[Source, Ask, str] | None:
 
 def goes_first(session: Session) -> bool:
     """Does the NAS's own hourly check wait? While the PC's pairs decide the winner, a test that a PC
-    is free for comes before it: that check decides nothing, and takes minutes no PC can test in."""
+    is free for comes before it: that check decides nothing, and takes minutes no PC can test in. So
+    does a PC's extension update, which needs those minutes too."""
     if not lab.lab_config(get_config(session)).decides_crown:
         return False
-    return _pick(session, datetime.now(timezone.utc)) is not None
+    now = datetime.now(timezone.utc)
+    return _pick(session, now) is not None or any(_updating(device, now) for device, _version in list(_quiet_since))
 
 
 def _may_start() -> bool:

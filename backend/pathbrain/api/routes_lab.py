@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
-from .. import coordinator, desktop, duel, extension_package, field_ingest, forced_test, grade_rule, head_to_head_rank, job_queue, lab, lab_arrivals, lab_loads, pc_keys, pc_rank, profile_names, run_now
+from .. import coordinator, desktop, duel, extension_package, field_ingest, forced_test, grade_rule, head_to_head_rank, job_queue, lab, lab_arrivals, lab_loads, pc_keys, pc_rank, profile_names, run_now, test_queue
 from ..config_store import get_config
 from ..database import get_session
 from ..domain.devices import ForcedTest, LockTest, MachineReport
@@ -59,10 +59,6 @@ def lab_window(device: str | None = Query(default=None, max_length=64),
     return window
 
 
-#: No extension changes itself this close to the nightly session: a bad one should show before it.
-UPDATE_MARGIN_MINUTES = 30
-
-
 def _testing() -> bool:
     """Is a session running? A duel lets go of the pipeline for a moment between pairs, so ask it too."""
     return duel.active() or coordinator.busy()
@@ -74,7 +70,7 @@ def _quiet(config: dict) -> bool:
     if _testing() or job_queue.pending():
         return False
     left = run_now.minutes_to_nightly(config, datetime.now(timezone.utc))
-    return left is None or left > UPDATE_MARGIN_MINUTES
+    return left is None or left > test_queue.UPDATE_MARGIN_MINUTES
 
 
 @router.post("/lab/lock-test", dependencies=[Depends(_token_ok)], response_class=Response, status_code=204)
