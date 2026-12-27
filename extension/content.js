@@ -30,9 +30,16 @@
   chrome.storage.local.get({ sites: [] }, (got) => { sites = got.sites || []; });
   const fill = F.watch(window, R.LOAD_WINDOW_MS);
 
+  // When the page last did something: painted, moved, worked or received a file.
+  let changedAt = 0;
+
   function observe(type, onEntries) {
     try {
-      const po = new PerformanceObserver((list) => onEntries(list.getEntries()));
+      const po = new PerformanceObserver((list) => {
+        const entries = list.getEntries();
+        for (const e of entries) changedAt = Math.max(changedAt, e.renderTime || e.loadTime || 0, e.responseEnd || e.startTime + (e.duration || 0));
+        onEntries(entries);
+      });
       po.observe({ type, buffered: true });
       return po;
     } catch (_e) {
@@ -85,6 +92,22 @@
     const step = (t) => { at.push(t); if (at.length > 10) done(); else requestAnimationFrame(step); };
     requestAnimationFrame(step);
     setTimeout(done, FRAME_WAIT_MS);
+    return true; // answered later
+  });
+
+  // Asked by the lab after the load event: answer once nothing has changed for ``quiet_ms``, or
+  // ``most_ms`` after that event.
+  chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+    if (!msg || msg.type !== "pb-quiet") return undefined;
+    const nav = performance.getEntriesByType("navigation")[0];
+    const loaded = (nav && nav.loadEventEnd) || performance.now();
+    const look = () => {
+      const now = performance.now();
+      const wait = Math.min(R.quietAt(loaded, [changedAt, fill.changedAt()], msg.quiet_ms), loaded + msg.most_ms) - now;
+      if (wait <= 0) reply({ after_ms: Math.round(now - loaded) });
+      else setTimeout(look, Math.min(wait, 100));
+    };
+    look();
     return true; // answered later
   });
 

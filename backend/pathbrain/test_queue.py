@@ -321,6 +321,7 @@ def _serve(source: Source, device: str | None, cfg: LabConfig, lease: coordinato
     note: str | None = None
     tested = 0
     before: str | None = None  # the profile measured last
+    ready_at = 0.0  # no page may load before this: the firewall was just switched
     want: Want | None = None
     try:
         want = next(tests, None)
@@ -342,8 +343,10 @@ def _serve(source: Source, device: str | None, cfg: LabConfig, lease: coordinato
                     want = _tell(tests, Outcome(why="The firewall read back as another profile.", refused=True))
                     continue
                 on = fp
-                _settle(lease)
-            run_id = _measure(provider, want, want.device or device, cfg, lease)
+                ready_at = time.monotonic() + SETTLE_S
+                if not _gets_ready(want.device or device, cfg):
+                    _settle(lease, ready_at)
+            run_id = _measure(provider, want, want.device or device, cfg, lease, ready_at)
             if want.completes and owed is not None and home.fingerprint in (fp, before):
                 _edit(owed, measured=True)  # a pair of the live settings and the record's other profile
             before = fp
@@ -408,8 +411,14 @@ def _check(lease: coordinator.Lease) -> None:
         raise _Halted(_stop)
 
 
-def _settle(lease: coordinator.Lease) -> None:
-    until = time.monotonic() + SETTLE_S
+def _gets_ready(device: str | None, cfg: LabConfig) -> bool:
+    """Can the PC sit out the pause itself, with its test tab open and blank by the end of it? An
+    extension before 0.9.0 would load its first page at once."""
+    seen = desktop.seen(device)
+    return cfg.enabled and seen is not None and seen.can_wait
+
+
+def _settle(lease: coordinator.Lease, until: float) -> None:
     while time.monotonic() < until:
         _check(lease)
         time.sleep(min(0.5, SETTLE_S))
@@ -473,7 +482,8 @@ _ENDED = {
 }
 
 
-def _measure(provider, want: Want, device: str | None, cfg: LabConfig, lease: coordinator.Lease) -> int:
+def _measure(provider, want: Want, device: str | None, cfg: LabConfig, lease: coordinator.Lease,
+             ready_at: float = 0.0) -> int:
     """One turn of the PC on the wanted profile, as a run of its own. Returns the run."""
     settings = normalize(provider.discover())
     with session_scope() as session:
@@ -488,7 +498,8 @@ def _measure(provider, want: Want, device: str | None, cfg: LabConfig, lease: co
     try:
         there = desktop.seen(device) if want.forced else None
         outcome = "not_started" if want.forced and there is None else desktop.give_turn(
-            run_id, cfg.model_copy(update={"device": device}), forced=there, stopped=stopped, beat=lease.beat)
+            run_id, cfg.model_copy(update={"device": device}), forced=there, ready_at=ready_at,
+            stopped=stopped, beat=lease.beat)
         lease.check()
         if outcome == "abandoned":
             wait(SHOOED_MINUTES)

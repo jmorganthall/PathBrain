@@ -36,6 +36,8 @@
     page_timeout_ms: [25000, 1000, 28000],
     /** After the load event, wait this long so late paints (LCP) land before the page is left. */
     settle_ms: [3000, 0, 20000],
+    /** Leave sooner, once nothing on the page has changed for this long. 0: always wait it out. */
+    quiet_ms: [0, 0, 20000],
     /** How long the test tab may take to open, and a loaded page to answer. A frozen page never does. */
     open_tab_ms: [15000, 1000, 28000],
     answer_ms: [5000, 2000, 20000],
@@ -125,6 +127,8 @@
   /** How these loads were measured: in a background tab kept drawing (lib/testtab.js). PathBrain
    *  never pairs them with loads measured another way (before 0.8.0, in a window of their own). */
   const WAY = "tab";
+  /** An experiment: several pages loading beside one another, their starts a moment apart. */
+  const STAGGERED = "staggered";
 
   /** Why a load isn't a fair measurement, in the words the tests show. PathBrain keeps the
    *  codes with the load and leaves it out of the results. Being slow is never a flag. */
@@ -152,14 +156,14 @@
    * With the display off, Windows can make the browser draw only every 100 ms, which would
    * round every paint up to the next step: that is ``slow_drawing``.
    */
-  function outcome({ site, at, loaded, page, sent, offline, cpu, slept = false, stuck = false }, { max_frame_ms, busy_cpu_pct } = settings()) {
+  function outcome({ site, at, loaded, page, sent, offline, cpu, way = WAY, slept = false, stuck = false }, { max_frame_ms, busy_cpu_pct } = settings()) {
     const flags = [];
     if (slept) flags.push("asleep");
     if (offline) flags.push("offline");
     const last = page && sent.length ? sent[sent.length - 1] : null;
     if (!last) {
       flags.push(stuck ? "timeout" : "no_page");
-      return { passed: false, frame_ms: null, record: { v: 2, host: site, recorded_at: new Date(at).toISOString(), way: WAY, flags } };
+      return { passed: false, frame_ms: null, record: { v: 2, host: site, recorded_at: new Date(at).toISOString(), way, flags } };
     }
     const { record } = last;
     const hidden = last.hidden || record.hidden_before_paint;
@@ -173,7 +177,7 @@
     if (record.fcp_ms === null) flags.push("no_first_paint");
     else if (record.lcp_ms === null) flags.push("no_largest_paint");
     if (cpu >= busy_cpu_pct) flags.push("busy_pc");
-    return { passed: sent.length > 1, frame_ms: page.frame_ms, record: Object.assign({}, record, { way: WAY, flags }) };
+    return { passed: sent.length > 1, frame_ms: page.frame_ms, record: Object.assign({}, record, { way, flags }) };
   }
 
   const counts = (load) => !load.record.flags.length;
@@ -245,7 +249,7 @@
   }
 
   const api = { WINDOW_PATH, SAMPLES_PATH, ASK_EVERY_MIN, MAX_LOADS, RUN_NOW_PATH, FORCE_STOP_PATH, LOAD_PATH,
-    SETTINGS, settings, LOCK_TEST_PATH, presence, FLAGS, outcome, counts, drew, leftOut, passSummary, setupProblem,
+    SETTINGS, settings, LOCK_TEST_PATH, WAY, STAGGERED, presence, FLAGS, outcome, counts, drew, leftOut, passSummary, setupProblem,
     windowUrl, samplesUrl, roundPlan, shouldRun, roundSettled, batchBody, authInit };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.PathBrainLab = api;

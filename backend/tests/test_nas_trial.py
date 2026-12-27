@@ -45,7 +45,7 @@ def nas(rig, monkeypatch):  # noqa: F811
                                  "hour": (datetime.now(timezone.utc).hour + 12) % 24, "duration_minutes": 360}})
     _check_in_nas()
 
-    def turn(run_id, cfg, *, stopped, beat, forced=None):
+    def turn(run_id, cfg, *, stopped, beat, forced=None, **_kw):
         rig.open += 1
         assert rig.open == 1, "two devices were asked to load pages at once"
         device = forced.device if forced else cfg.device

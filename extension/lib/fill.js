@@ -164,6 +164,7 @@
     let cost = 0;
     let endedBy = null;
     let slow = 0;
+    let changedAt = 0;
     const inputs = ["keydown", "pointerdown", "wheel", "touchstart", "scroll"];
     const onInput = () => end("input");
 
@@ -178,6 +179,8 @@
       if (t > windowMs) { end("window"); return; }
       try {
         const looks = lookAtPage(doc, win);
+        const last = snapshots[snapshots.length - 1];
+        if (looks && (!last || looks.some((look, i) => look !== last.looks[i]))) changedAt = t;
         if (looks) snapshots.push({ t, looks });
       } catch (_e) { /* a page mid-teardown: skip this sample */ }
       const took = perf.now() - t;
@@ -197,7 +200,7 @@
     }
     for (const t of inputs) win.addEventListener(t, onInput, { capture: true, passive: true });
     next();
-    return { stop(reason) { end(reason); return summarize(snapshots, endedBy, cost); } };
+    return { changedAt: () => changedAt, stop(reason) { end(reason); return summarize(snapshots, endedBy, cost); } };
   }
 
   const api = { FILL_VERSION, COLS, ROWS, EVERY_MS, TOO_SLOW_MS, hash, nextWait, summarize, watch };

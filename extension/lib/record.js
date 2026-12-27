@@ -236,6 +236,11 @@
     return roundMs(gaps[Math.floor(gaps.length / 2)]);
   }
 
+  /** When a page has been quiet for ``quietMs``: that long after its load event or the last change. */
+  function quietAt(loadedAt, changes, quietMs) {
+    return Math.max(loadedAt, ...changes) + quietMs;
+  }
+
   /** Append, keeping at most ``max`` newest records. Pure: returns a new array. */
   function appendCapped(records, rec, max) {
     const out = (records || []).concat([rec]);
@@ -246,7 +251,7 @@
   const api = {
     RECORD_VERSION, MAX_RECORDS, BLOCKING_THRESHOLD_MS, LOAD_WINDOW_MS, DEFAULT_SITES,
     hostnameOf, normalizeSite, isAllowed, matchPatterns,
-    MAX_RESOURCES, cumulativeLayoutShift, longTaskSummary, resourceEnds, buildRecord, isValidRecord, slim, frameInterval, looksBlocked, looksLikeSignIn, appendCapped,
+    MAX_RESOURCES, cumulativeLayoutShift, longTaskSummary, resourceEnds, buildRecord, isValidRecord, slim, frameInterval, looksBlocked, looksLikeSignIn, appendCapped, quietAt,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.PathBrainRecord = api;

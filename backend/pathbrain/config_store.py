@@ -357,6 +357,7 @@ DEFAULT_CONFIG: dict = {
             "away_seconds": 60,
             "page_timeout_ms": 25000,
             "settle_ms": 3000,
+            "quiet_ms": 0,
             "open_tab_ms": 15000,
             "answer_ms": 5000,
             "leave_page_ms": 5000,

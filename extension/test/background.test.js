@@ -201,24 +201,30 @@ test("a refused Run now says why and leaves nothing running", async () => {
 /** A sandbox whose test tab "loads" pages: leaving each one sends the message ``page`` returns. */
 function withPages(s, page, kind = () => ({ frame_ms: 17, status: 200, blocked: false, sign_in: false })) {
   const c = s.chrome;
-  let at = null;
+  const at = {}; // tab id -> the site it shows
+  let tabs = 4;
+  const heard = new Set();
   const did = s.env.did = [];
+  s.env.pageLog = []; // [what, tab, when, address]
   const note = (name, answer) => async (...args) => { did.push([name, ...args]); return answer; };
   c.windows = { getLastFocused: async () => { if (s.env.noWindow) throw new Error("No last-focused window"); return { id: 1 }; },
     create: note("window", { id: 2, tabs: [{ id: 5, windowId: 2 }] }) };
   c.tabGroups = { query: async () => (s.env.groups || []), update: note("group look") };
-  Object.assign(c.debugger, { attach: note("attach"), detach: note("detach"), sendCommand: note("command") });
+  Object.assign(c.debugger, { attach: async (target) => { s.env.pageLog.push(["attach", target.tabId, Date.now()]); return note("attach")(target, "1.3"); }, detach: note("detach"), sendCommand: note("command") });
   c.tabs = {
-    create: note("tab", { id: 5, windowId: 1 }), group: note("group", 9), ungroup: note("ungroup"),
-    remove: async () => { s.env.closed = true; },
+    create: async (...args) => note("tab", { id: tabs += 1, windowId: 1 })(...args), group: note("group", 9), ungroup: note("ungroup"),
+    remove: async (id) => { s.env.closed = true; s.env.pageLog.push(["remove", id, Date.now()]); },
     onRemoved: c.tabs.onRemoved,
-    onUpdated: { addListener: (fn) => { c.done = fn; }, removeListener() {} },
-    sendMessage: async () => { const k = kind(at); if (!k) throw new Error("no receiver"); return k; },
-    update: async (_id, { url }) => {
+    onUpdated: { addListener: (fn) => heard.add(fn), removeListener: (fn) => heard.delete(fn) },
+    sendMessage: async (id, msg) => {
+      if (msg.type === "pb-quiet") { if (!s.env.quiet) throw new Error("no receiver"); return { after_ms: 1 }; }
+      const k = kind(at[id]); if (!k) throw new Error("no receiver"); return k; },
+    update: async (id, { url }) => {
       if (!url) return; // muting it
-      if (at && kind(at)) s.listeners.message(Object.assign({ type: "pb-record" }, page(at)), { id: "me", tab: { id: 5 } });
-      at = url.startsWith("https") ? new URL(url).hostname : null;
-      setTimeout(() => c.done(5, { status: "complete" }), 1);
+      s.env.pageLog.push(["go", id, Date.now(), url]);
+      if (at[id] && kind(at[id])) s.listeners.message(Object.assign({ type: "pb-record", frame_ms: 17 }, page(at[id])), { id: "me", tab: { id } });
+      at[id] = url.startsWith("https") ? new URL(url).hostname : null;
+      setTimeout(() => heard.forEach((fn) => fn(id, { status: "complete" })), 1);
     },
   };
   s.lab.SETTINGS.settle_ms = [1, 0, 1];
@@ -400,7 +406,7 @@ test("the test tab opens behind the one in use, in the PathBrain group, and is k
     ["Emulation.setFocusEmulationEnabled", "Emulation.setDeviceMetricsOverride", "Page.enable", "Page.startScreencast"]);
   s.env.groups = [{ id: 3 }];
   await T.open(s.chrome, async () => {}, { view });
-  assert.deepEqual(did.filter(([what]) => what === "group")[1][1], { tabIds: [5], groupId: 3 }); // joins the one there
+  assert.deepEqual(did.filter(([what]) => what === "group")[1][1], { tabIds: [6], groupId: 3 }); // joins the one there
 });
 
 test("the computer is kept awake for a round and no longer, and a load it slept through is flagged", async () => {
@@ -619,4 +625,51 @@ test("a test tab the browser brought back after a crash is closed, and nobody el
   s.store.lab_tab_left = true;
   s.listeners.alarm({ name: "pathbrain-lab" });
   await until(() => swept);
+});
+
+/** One round for test window 4, with ``answer`` added to PathBrain's; resolves to its loads. */
+async function round(s, answer) {
+  s.store.upload = { server: "http://pb.lan:8000", token: "t" };
+  s.store.lab = { enabled: true, device: "PC" };
+  s.env.idle = "locked";
+  s.env.json = Object.assign({ open: true, window_id: 4, sites: ["reddit.com", "wikipedia.org", "youtube.com"], loads_per_site: 2 }, answer);
+  s.listeners.alarm({ name: "pathbrain-lab" });
+  const post = () => s.calls.find((c) => c.url.endsWith("/api/lab/samples"));
+  await until(post);
+  return JSON.parse(post().init.body).records;
+}
+const went = (s) => s.env.pageLog.filter(([what, , , url]) => what === "go" && url !== "about:blank");
+
+test("the test tab is opened during the pause after a firewall change, and no page before it is over", async () => {
+  const s = sandbox();
+  withPages(s, (host) => ({ record: rec(host, 1), hidden: false }));
+  const began = Date.now();
+  await round(s, { wait_ms: 900, loads_per_site: 1 });
+  const attached = s.env.pageLog.find(([what]) => what === "attach");
+  assert.ok(attached[2] - began < 500, "the tab is ready early");
+  assert.ok(went(s)[0][2] - began >= 890, "the first page is not");
+});
+
+test("staggered loading gives every site a tab of its own, says so on each load, and closes them all", async () => {
+  const s = sandbox();
+  withPages(s, (host) => ({ record: rec(host, 1), hidden: false }));
+  const records = await round(s, { stagger_ms: 60 });
+  assert.deepEqual(records.map((r) => [r.host, r.way]), ["reddit.com", "wikipedia.org", "youtube.com", "reddit.com", "wikipedia.org", "youtube.com"].map((h) => [h, "staggered"]));
+  const [a, b, c] = went(s);
+  assert.ok(b[2] - a[2] >= 55 && c[2] - b[2] >= 55, "each starts after the one before");
+  assert.equal(new Set(went(s).map((g) => g[1])).size, 3);
+  await s.settle();
+  assert.equal(s.env.pageLog.filter(([what]) => what === "remove").length, 3);
+});
+
+test("a page is left once it is quiet, and one that can't say gets the whole wait", async () => {
+  for (const [quiet, least, most] of [[true, 0, 700], [false, 780, 3000]]) {
+    const s = sandbox();
+    s.env.quiet = quiet;
+    withPages(s, (host) => ({ record: rec(host, 1), hidden: false }));
+    s.lab.SETTINGS.settle_ms = [3000, 0, 20000];
+    await round(s, { sites: ["reddit.com"], loads_per_site: 1, settings: { settle_ms: 800, quiet_ms: 500 } });
+    const [page, left] = s.env.pageLog.filter(([what]) => what === "go").slice(-2);
+    assert.ok(left[2] - page[2] >= least && left[2] - page[2] < most, `${quiet}: ${left[2] - page[2]} ms`);
+  }
 });

@@ -57,6 +57,7 @@ class PageSettings(BaseModel):
     away_seconds: int = Field(default=60, ge=15, le=3600)
     page_timeout_ms: int = Field(default=25000, ge=1000, le=28000)
     settle_ms: int = Field(default=3000, ge=0, le=20000)
+    quiet_ms: int = Field(default=0, ge=0, le=20000)
     open_tab_ms: int = Field(default=15000, ge=1000, le=28000)
     answer_ms: int = Field(default=5000, ge=2000, le=20000)
     leave_page_ms: int = Field(default=5000, ge=500, le=20000)
@@ -162,7 +163,8 @@ class LabRecord(BaseModel):
     flags: list[LoadFlag] = Field(default_factory=list, max_length=20)
     #: How it was measured: a background tab kept drawing by the browser's inspect tools. None
     #: means a window of its own (extensions before 0.8.0). The two are never paired.
-    way: Optional[Literal["tab"]] = None
+    #: ``staggered``: beside other pages, their starts a moment apart (an experiment).
+    way: Optional[Literal["tab", "staggered"]] = None
     # Record version 2. None means the record is older, or was trimmed while it waited.
     started_at: Optional[str] = None
     response_end_ms: Optional[float] = None
@@ -190,6 +192,10 @@ class LabWindow(BaseModel):
     settings: Optional[PageSettings] = None
     #: A person pressed Force test now for this PC: measure at once, even while it is in use.
     forced: bool = False
+    #: The firewall was only just changed: open the tab now, and load the first page after this long.
+    wait_ms: int = 0
+    #: Load the sites beside one another, each started this long after the one before. None: one at a time.
+    stagger_ms: Optional[int] = None
     #: Nothing is being measured and this PC's specs are due (`pc_rank`): send a report now.
     report_due: bool = False
     #: This PathBrain takes each page load as it finishes (``POST /api/lab/load``).
@@ -249,6 +255,7 @@ class LabCheckIn(BaseModel):
     #: Can this browser measure while its computer is locked? None: it hasn't found out yet.
     locked_ok: Optional[bool] = None
     can_force: bool = False  # does its extension know forced tests (0.7.1 and later)?
+    can_wait: bool = False  # does its extension know `LabWindow.wait_ms` (0.9.0 and later)?
     updates: Optional[SelfUpdate] = None  # None: an extension from before 0.7.3
     trial: bool = False  # `ConnectAsk.trial`: only a forced test or a trial night may use it
 
@@ -279,6 +286,7 @@ class LabTurn(BaseModel):
     page: int = 0  # the page it is on, as the PC reports it
     pages: int = 0  # pages in the round. 0: not reported
     heard: float = 0.0  # when the PC last said so, on the monotonic clock
+    ready_at: float = 0.0  # no page may load before this, on the monotonic clock
     started: bool = False
     done: bool = False
     abandoned: bool = False

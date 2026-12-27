@@ -111,7 +111,7 @@ def forget(device: str) -> None:
 def check_in(*, device: str | None, idle: str | None, measuring: int | None,
              version: str | None, clock: datetime | None, can_force: bool = False,
              locked_ok: bool | None = None, page: int = 0, pages: int = 0, updates: SelfUpdate | None = None,
-             trial: bool = False, now: datetime | None = None) -> None:
+             can_wait: bool = False, trial: bool = False, now: datetime | None = None) -> None:
     """Record one ask from the desktop. ``measuring`` names the run it is measuring for;
     ``page`` of ``pages`` is how far the round has got."""
     global _began
@@ -122,7 +122,7 @@ def check_in(*, device: str | None, idle: str | None, measuring: int | None,
     with _lock:
         _checkins[device] = LabCheckIn(at=now, device=device, idle=idle, version=version,
                                        clock_skew_s=skew, can_force=can_force,
-                                       locked_ok=locked_ok, updates=updates, trial=trial)
+                                       locked_ok=locked_ok, can_wait=can_wait, updates=updates, trial=trial)
         if (measuring is not None and _turn is not None and _turn.run_id == measuring
                 and _turn.device == device):
             if not _turn.started:
@@ -360,10 +360,11 @@ def ready(now: datetime | None = None, chosen: str | None = None) -> bool:
 
 
 def give_turn(run_id: int, cfg: LabConfig, *, forced: LabCheckIn | None = None,
-              stopped: Callable[[], bool] = lambda: False, beat: Callable[[], None] = lambda: None,
+              ready_at: float = 0.0, stopped: Callable[[], bool] = lambda: False, beat: Callable[[], None] = lambda: None,
               poll_s: float = 0.5) -> str:
     """Hold ``run_id`` open while the desktop measures its profile. ``forced`` gives the turn to
-    that PC even while someone is using it. Returns how it ended:
+    that PC even while someone is using it. ``ready_at``, on the monotonic clock: the PC gets ready
+    now and loads its first page then. Returns how it ended:
     ``off``, ``not_ready``, ``measured``, ``not_started``, ``timed_out``, ``abandoned`` or
     ``stopped``."""
     global _turn, _live
@@ -379,7 +380,7 @@ def give_turn(run_id: int, cfg: LabConfig, *, forced: LabCheckIn | None = None,
             _any_time.add(run_id)
         _answered.clear()
         _turn = LabTurn(run_id=run_id, device=picked.device, forced=forced is not None, any_time=any_time,
-                        loads_per_site=cfg.loads_per_site, sites=list(cfg.sites))
+                        loads_per_site=cfg.loads_per_site, sites=list(cfg.sites), ready_at=ready_at)
         _live = LiveRound(run_id=run_id, device=picked.device, expected=len(cfg.sites) * cfg.loads_per_site)
     began = time.monotonic()
     started_at: float | None = None
