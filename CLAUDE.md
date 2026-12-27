@@ -119,8 +119,8 @@ docker compose up --build   # -> http://localhost:8000
 ### Page loads, pairs and wins
 
 - **Never change or delete a stored load.** Bad data is left out when it is read, with a reason.
-  The database refuses it for `lab_samples` and `lab_pairs`, and refuses the same load twice
-  (`database._protect_lab`, `test_lab_pairs.py`).
+  The database refuses it for `lab_samples` and `lab_pairs` (`database._protect_lab`), and
+  `lab.store_batch` skips a load it already has (`test_lab_pairs.py`).
 - **A load says what measured it:** extension version, browser and the site list in force. A pair whose
   two halves are known to differ in one of them is left out. Loads from before the stamps count.
 - **One look-back,** part of the rule in force (`grade_rule.look_back`). Without one, every pair counts.

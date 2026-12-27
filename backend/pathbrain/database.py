@@ -332,20 +332,11 @@ def _migrate_field_records(eng) -> bool:
 
 
 def _protect_lab(eng) -> bool:
-    """Make the PC's page loads and the pairs they were run in append-only, and refuse a load that
-    is already stored: the same one, sent again after an answer that got lost. Idempotent, and it
-    changes no row. Returns whether the tables were there."""
-    from sqlalchemy import text
-
-    there = [_append_only(eng, table) for table in ("lab_samples", "lab_pairs")]
-    if there[0]:
-        with eng.begin() as conn:
-            conn.execute(text(
-                "CREATE TRIGGER IF NOT EXISTS trg_lab_samples_no_twice BEFORE INSERT ON lab_samples "
-                "WHEN EXISTS (SELECT 1 FROM lab_samples WHERE run_id = NEW.run_id AND device IS NEW.device "
-                "AND seq = NEW.seq AND record = NEW.record) "
-                "BEGIN SELECT RAISE(ABORT, 'this page load is already stored'); END"))
-    return all(there)
+    """Make the PC's page loads and the pairs they were run in append-only. Idempotent, and it
+    changes no row. Returns whether the tables were there. A load sent twice is stopped in
+    `lab.store_batch`, not here: an older version started on this database would answer such a round
+    with an error, and the PC would send it forever."""
+    return all([_append_only(eng, table) for table in ("lab_samples", "lab_pairs")])
 
 
 def _migrate(eng=None) -> None:

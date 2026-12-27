@@ -305,7 +305,7 @@ def _table(conn, name):
 
 def test_the_update_keeps_every_load_and_then_refuses_changes(tmp_path):
     """The tables as the running version has them, with loads in them: nothing is lost or altered,
-    and from then on nothing can be edited, deleted or stored twice."""
+    and from then on nothing can be edited or deleted."""
     eng = create_engine(f"sqlite:///{tmp_path}/old.db")
     Base.metadata.create_all(eng)
     with eng.begin() as c:
@@ -326,14 +326,15 @@ def test_the_update_keeps_every_load_and_then_refuses_changes(tmp_path):
         after = _table(c, "lab_samples")
         assert [{k: row[k] for k in before[0]} for row in after] == before
         assert all(row["browser"] is None and row["sites"] is None for row in after)
-    refused = defaultdict(list)
     for sql in ("UPDATE lab_samples SET seq = 9", "DELETE FROM lab_samples", "UPDATE lab_pairs SET why = 'x'",
-                "DELETE FROM lab_pairs", "INSERT INTO lab_samples (received_at, run_id, device, any_time, trial, seq, record) "
-                "VALUES ('2026-12-28', 1, 'pc', 0, 0, 1, '{\"v\": 2}')"):
-        with pytest.raises(DBAPIError) as exc, eng.begin() as c:
+                "DELETE FROM lab_pairs"):
+        with pytest.raises(DBAPIError, match="append-only"), eng.begin() as c:
             c.execute(text(sql))
-        refused["already stored" if "already stored" in str(exc.value.orig) else "append-only"].append(sql)
-    assert len(refused["append-only"]) == 4 and len(refused["already stored"]) == 1
+    # The version before this one, started on the updated database, can still store its loads.
+    with eng.begin() as c:
+        for _ in range(2):
+            c.execute(text("INSERT INTO lab_samples (received_at, run_id, device, any_time, trial, seq, record) "
+                           "VALUES ('2026-12-28', 1, 'pc', 0, 0, 1, '{\"v\": 2}')"))
 
 
 def test_only_one_file_reads_the_pairs_and_none_guesses_them():
