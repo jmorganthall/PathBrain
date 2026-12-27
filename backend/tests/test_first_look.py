@@ -7,7 +7,7 @@ from itertools import pairwise
 
 import pytest
 
-from pathbrain import coordinator, desktop, first_look, job_queue, known_good, lab, lab_pairs, link_watch, scheduler, test_queue, update_gate
+from pathbrain import coordinator, desktop, first_look, job_queue, known_good, lab, lab_pairs, link_watch, matchmaking, scheduler, test_queue, update_gate
 from pathbrain import session_runtime as rt
 from pathbrain.config_store import save_config
 from pathbrain.database import session_scope
@@ -176,7 +176,7 @@ def test_another_press_gives_new_neighbors():
     assert len(met & set(again)) <= 1
 
 
-def test_it_can_never_reach_the_crown(client, looks):
+def test_it_can_never_pass_for_a_head_to_head(client, looks):
     """However one-sided and however often: the head-to-heads have no such run in them."""
     with session_scope() as s:
         now, before = datetime.now(timezone.utc), None
@@ -194,7 +194,7 @@ def test_it_can_never_reach_the_crown(client, looks):
             assert before is None or lab_pairs.record(s, before, run.id, "first_look")
             before = run.id
         assert not lab.crown_matchups(s).matchups
-        assert lab.decide(lab.crown_matchups(s), "nobody", {}).outcome == "hold"
+        assert not any(p.duels for p in matchmaking.standings(s)), "so any profile that played one goes before it"
         assert first_look.leaders(s) == [looks.fps[1]]  # it does say where to look
         # Its loads still count for the profile.
         assert {r.fingerprint for r in lab.summary(s).rows} >= {looks.fps[0], looks.fps[1]}

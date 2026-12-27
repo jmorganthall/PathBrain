@@ -94,7 +94,7 @@ function Detail({ row, role, table, cast }: { row: ResultsProfile; role: Role | 
         <Box>
           <Typography component="dt" variant="body2" color="text.secondary">Matches</Typography>
           <Typography component="dd" sx={{ m: 0 }}>
-            {played ? `${row.record.won} won, ${row.record.lost} lost, ${row.record.unsettled} not settled` : "None decided or under way"}
+            {played ? `ahead in ${row.record.won}, behind in ${row.record.lost}${row.record.unsettled ? `, level in ${row.record.unsettled}` : ""}` : "None yet"}
           </Typography>
         </Box>
       </Box>
@@ -102,13 +102,13 @@ function Detail({ row, role, table, cast }: { row: ResultsProfile; role: Role | 
   );
 }
 
-export default function ProfileMap({ table, cast, early }: { table: ResultsTable; cast: Cast; /** Looks best so far, while nobody has won. */ early: string | null }) {
+export default function ProfileMap({ table, cast }: { table: ResultsTable; cast: Cast }) {
   const [frame, width] = useWidth();
   const [picked, setPicked] = useState<string | null>(null);
   const [hover, setHover] = useState<string | null>(null);
 
   const rows = useMemo(() => table.rows.filter((r) => r.readings.first_paint.value != null && r.readings.largest_paint.value != null), [table]);
-  const chosen = rows.find((r) => r.fingerprint === picked) ?? rows.find((r) => r.fingerprint === (cast.best ?? early)) ?? rows.find((r) => r.fingerprint === cast.firewall) ?? rows[0] ?? null;
+  const chosen = rows.find((r) => r.fingerprint === picked) ?? rows.find((r) => r.fingerprint === cast.best) ?? rows.find((r) => r.fingerprint === cast.firewall) ?? rows[0] ?? null;
 
   const height = Math.round(Math.min(440, Math.max(280, width * 0.56)));
   const plot = { w: Math.max(0, width - MARGIN.left - MARGIN.right), h: height - MARGIN.top - MARGIN.bottom };

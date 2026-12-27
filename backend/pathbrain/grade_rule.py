@@ -26,7 +26,7 @@ from .models import AppConfig
 log = get_logger("grade_rule")
 
 KEY = "lab_grade_rule"
-STANDARD = "the standard rule"
+STANDARD = "the standard rule (FCP × LCP)"
 
 
 class NotUsable(ValueError):
@@ -72,7 +72,7 @@ def preview(session: Session, measures: Collection[RankMeasure], days: int = 0) 
     if not cfg.decides_crown:
         refused = "Your PCs' results don't decide the winner yet, so there is nothing for a rule to change."
     elif rule and found.source == "lab_hold":
-        refused = f"There aren't enough back-to-back pairs{in_the_last(days)} to name a winner by this rule."
+        refused = f"No two profiles were tested back to back{in_the_last(days)} on this measure, so this rule has no winner."
     return GradePreview(
         measures=rule, label=head_to_head_rank.label(rule) if rule else STANDARD,
         in_use=in_force(session) == GradeRule(measures=rule, days=days), winner=profile(found.fingerprint), now=profile(now),

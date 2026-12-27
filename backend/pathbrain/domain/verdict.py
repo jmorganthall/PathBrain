@@ -6,6 +6,8 @@ from datetime import datetime
 from types import MappingProxyType
 from typing import Any, Mapping
 
+from .lab import Lead
+
 #: The other judges' crowns a Verdict may carry as evidence (shown beside it, never acted
 #: on; `crowning.evidence`): the pooled crown, the fused ranking's crown, the math crown,
 #: the two leg-first crowns.
@@ -17,10 +19,10 @@ class Verdict:
     """Which profile is the crown, who named it, and why.
 
     * ``fingerprint`` — the crown; ``None`` when nothing can be named yet. When the PC decides, that
-      is until a profile has won a match there: no older pick stands in.
+      is until it has compared two profiles: no older pick stands in.
     * ``source`` — what named it: ``ring``, or ``pooled`` on a fresh install before the ring
-      has decided anything; ``lab``, ``lab_tie`` or ``lab_hold`` when the desktop lab decides
-      (`verdict._lab`). Older Verdict rows name the crowning policies that decided them
+      has decided anything; ``lab``, or ``lab_hold`` for nobody, when the desktop lab decides
+      (`verdict._lab`; older rows also ``lab_tie``). Older Verdict rows name the crowning policies that decided them
       then (``fused``, ``duel``, ``math``, ``lcp_first``, ``fcp_first``).
     * ``policy`` — ``ring`` (`crowning.RING_POLICY`) or ``lab``; older rows name the crowning policy
       that was in force.
@@ -30,6 +32,7 @@ class Verdict:
       ``replaced``).
     * ``evidence`` — the other judges' crowns, when read (`EVIDENCE_KEYS`,
       `verdict.with_evidence`); empty otherwise.
+    * ``lead`` — how far it is in front of the next one, when the desktop lab decides.
     """
 
     fingerprint: str | None
@@ -39,6 +42,7 @@ class Verdict:
     duel_champion: Mapping[str, Any] | None = None
     speed_budget: Mapping[str, Any] = field(default_factory=dict)
     evidence: Mapping[str, Any] = field(default_factory=dict)
+    lead: Lead | None = None
 
     @classmethod
     def from_resolution(cls, resolved: Mapping[str, Any]) -> "Verdict":
@@ -68,17 +72,9 @@ class Verdict:
             "detail": self.detail,
             "duel_champion": dict(self.duel_champion) if self.duel_champion else None,
             "speed_budget": dict(self.speed_budget) or None,
+            **({"lead": self.lead.model_dump()} if self.lead else {}),
             **{k: v for k, v in self.evidence.items()},
         }
-
-
-@dataclass(frozen=True)
-class LooksBest:
-    """A profile that looks fast on the PC but has won nothing (`matchmaking.looks_best`)."""
-
-    fingerprint: str
-    name: str
-    pairs: int
 
 
 @dataclass(frozen=True)

@@ -5,27 +5,24 @@ day (`allday`).
 nobody in that group beat play each other, the matchup with the fewest pairs first. One that falls
 behind drops out and the next takes its place.
 
-No profile is the one to beat: the live one takes part on its results, like any other. But a winner
-is only replaced by one that beat it (`lab.decide`), so one of the group that won a matchup and lost
-none meets the current winner next.
+No profile is the one to beat: the live one takes part on its results, like any other. One of the
+group that won a matchup and lost none meets the current winner next.
 
-It only says where to look. Who wins is `lab.decide`'s, from head-to-head pairs alone.
+It only says where to look. Who wins is `lab.decide`'s.
 """
 from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Sequence
 from math import sqrt
-from statistics import median
 
 from sqlalchemy.orm import Session
 
-from . import grade_rule, head_to_head_rank, lab, lab_pairs, pc_order, profile_names, verdict
+from . import grade_rule, head_to_head_rank, lab, lab_pairs, pc_order, verdict
 from .domain.lab import HeadToHead
 from .domain.night import Placed
-from .domain.verdict import LooksBest
 
-#: Days of tests that place a profile.
+#: Days a pair on a PC in use counts as a turn taken.
 DAYS = 30
 #: How many of the fastest play each other at a time.
 FIELD = 4
@@ -37,24 +34,10 @@ Match = tuple[str, str]
 
 
 def standings(session: Session) -> list[Placed]:
-    """Every profile tested lately on one scale, the most promising first. It uses every pair on
-    record, light tests too, under the grading rule in force."""
-    pairs = lab_pairs.matches(session, days=DAYS, why=(*lab_pairs.JUDGED_WHY, "first_look"))
-    rule = grade_rule.current(session) or head_to_head_rank.DEFAULT_RULE
-    gaps: dict[Match, tuple[float, int]] = {}
-    count: Counter[str] = Counter()
-    for key, of_two in pairs.items():
-        found = head_to_head_rank.rule_match(of_two, rule)
-        if found.gaps:
-            gaps[key] = (median(found.gaps), len(found.gaps))
-            for fp in key:
-                count[fp] += len(found.gaps)
-    out: list[Placed] = []
-    for group in head_to_head_rank._groups(gaps):  # groups that never met: each around its own middle
-        places = head_to_head_rank._places({k: g for k, g in gaps.items() if k[0] in group}, sorted(group))
-        middle = median(places.values())
-        out += [Placed(fingerprint=fp, behind_pct=at - middle, pairs=count[fp]) for fp, at in places.items()]
-    return sorted(out, key=lambda p: (p.behind_pct - UNSURE_PCT / sqrt(p.pairs), p.fingerprint))
+    """Every profile the PC compared, the most promising first: the winner's own scale
+    (`head_to_head_rank.scale`), under the rule in force."""
+    _met, groups = head_to_head_rank.scale(session, grade_rule.current(session))
+    return sorted((p for g in groups for p in g), key=lambda p: (p.behind_pct - UNSURE_PCT / sqrt(p.pairs), p.fingerprint))
 
 
 def next_match(session: Session, able: Callable[[str], bool]) -> tuple[Match | None, list[str]]:
@@ -97,15 +80,4 @@ def next_match(session: Session, able: Callable[[str], bool]) -> tuple[Match | N
     return match, field
 
 
-def looks_best(session: Session) -> list[LooksBest]:
-    """The early favorites, best first: who `next_match` has play each other. A guess from few tests,
-    for showing while nobody has won."""
-    placed = {p.fingerprint: p for p in standings(session)}
-    playing = set(next_match(session, lambda _fp: True)[1])
-    field = [fp for fp in placed if fp in playing][:FIELD]
-    names = profile_names.names_for(session, field) if field else {}
-    return [LooksBest(fingerprint=fp, name=names[fp] if fp in names else fp[:8], pairs=placed[fp].pairs)
-            for fp in field]
-
-
-__all__ = ["DAYS", "FIELD", "UNSURE_PCT", "looks_best", "next_match", "standings"]
+__all__ = ["DAYS", "FIELD", "UNSURE_PCT", "next_match", "standings"]

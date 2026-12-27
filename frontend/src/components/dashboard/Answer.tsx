@@ -11,7 +11,7 @@ import { Link as RouterLink } from "react-router-dom";
 
 import type { LabMatchups, OnFirewall, ResultsProfile, ResultsReading, ResultsTable, VerdictNow } from "../../api/types";
 import { listed, scoredOn } from "../../utils/matchScore";
-import { answer, GAP_COLOR, toMatch } from "../BestProfile";
+import { answer, GAP_COLOR } from "../BestProfile";
 import { SqmOffChip } from "../SqmOff";
 import { count, MEASURES, ROLE_COLOR, rowOf, say, unitOf, type Cast, type Role } from "./shared";
 
@@ -98,7 +98,7 @@ function Measured({ columns, table }: { columns: Column[]; table: ResultsTable }
       )}
       {gaps && (
         <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-          Under each number: the gap to SQM off on the same days. Gray isn&apos;t settled.
+          Under each number: the gap to SQM off on the same days.
         </Typography>
       )}
     </Box>
@@ -110,10 +110,9 @@ export default function Answer({ verdict, met, table, onFirewall, cast, autoAppl
   const loading = verdict === undefined || (lab && met === undefined);
   const best = verdict?.fingerprint ?? null;
   const name = best ? nameOf(best) : "";
-  const matches = best && lab && met ? met.matchups.filter((h) => h.a === best || h.b === best).map((h) => toMatch(h, best)) : [];
 
   const said = !verdict ? null
-    : lab ? answer(verdict, name, matches, met?.matchups ?? [], nameOf)
+    : lab ? answer(verdict, name, nameOf)
     : { title: best ? `${name} is your best profile` : "No best profile yet", why: "Decided by the NAS's own head-to-heads, not by your PCs." };
 
   const columns: Column[] = [];
@@ -128,13 +127,13 @@ export default function Answer({ verdict, met, table, onFirewall, cast, autoAppl
   const lines: string[] = [];
   if (lab && met?.matchups.length) lines.push(`Scored on ${scoredOn(met.matchups[0])}.`);
   if (record && record.won + record.lost + record.unsettled > 0) {
-    lines.push(`Its matches: ${record.won} won, ${record.lost} lost, ${record.unsettled} not settled.`);
+    lines.push(`Its matches: ahead in ${record.won}, behind in ${record.lost}${record.unsettled ? `, level in ${record.unsettled}` : ""}.`);
   }
   if (onFirewall?.testing) lines.push("A test has the firewall right now. Your settings come back when it ends.");
   else if (cast.firewall) {
     lines.push(cast.firewall === best ? "Your firewall is running it." : `Your firewall is running ${cast.firewall === cast.off ? "with SQM off" : nameOf(cast.firewall)}.`);
   }
-  if (autoApply !== null) lines.push(autoApply ? "Auto-apply is on: a profile that wins a match goes on the firewall." : "Auto-apply is off, so nothing changes your firewall for you.");
+  if (autoApply !== null) lines.push(autoApply ? "Auto-apply is on: your firewall follows the best profile between tests." : "Auto-apply is off, so nothing changes your firewall for you.");
 
   return (
     <Card sx={{ mb: 2 }}>

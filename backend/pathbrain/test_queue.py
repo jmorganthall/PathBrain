@@ -32,7 +32,7 @@ from datetime import datetime, timezone
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from . import coordinator, desktop, duel, job_queue, lab, lab_pairs, link_watch, run_now, testing_hours, update_gate
+from . import coordinator, crown_follower, desktop, duel, job_queue, lab, lab_pairs, link_watch, run_now, testing_hours, update_gate
 from .config_store import get_config
 from .database import session_scope
 from .domain.lab import LabConfig, PairWhy
@@ -368,6 +368,7 @@ def _serve(source: Source, device: str | None, cfg: LabConfig, lease: coordinato
             _put_back(provider, owed, note)
     if failed is not None:
         raise failed
+    crown_follower.notify_run_complete(before)  # its pairs may have put another profile in front
     log.info("%s on %s: %d tested, then your settings back. %s", source.NAME, device, tested, note or "")
 
 

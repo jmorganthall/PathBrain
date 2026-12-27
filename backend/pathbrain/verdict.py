@@ -50,22 +50,21 @@ def under_grade(session, measures, days: int) -> Verdict:
 
 
 def _lab(session, grade=None, days: int | None = None, duel_champion=None) -> Verdict:
-    """The lab's answer (`lab.decide`): only a profile that clearly beat another back to back, on
-    ordinary page loads, is named. ``source`` says how: ``lab`` (won), ``lab_tie`` (won, but another
-    match is too close or a trade-off) or ``lab_hold`` (no winner yet, and no fingerprint). The lab
-    never falls back to the ring's pick or to an older crown. ``grade`` and ``days`` try a grading
-    rule; None takes the one in force."""
-    from . import lab, profile_names
+    """The lab's answer (`lab.decide`): whoever is in front on the PC's stored pairs, by any margin.
+    ``source``: ``lab``, or ``lab_hold`` while the PC hasn't compared two profiles (no fingerprint). The
+    lab never falls back to the ring's pick. ``grade`` and ``days`` try a grading rule; None takes the
+    one in force."""
+    from . import grade_rule, head_to_head_rank, lab, profile_names
     from .methodology import current_judgement
     from .settings_profile import SQM_OFF_FINGERPRINT
 
-    found = lab.matchups(session, days=days, grade=grade)
-    met = {fp for h in found.matchups for fp in (h.a, h.b)}
+    rule = tuple(grade_rule.current(session) if grade is None else grade) or head_to_head_rank.DEFAULT_RULE
+    _met, groups = head_to_head_rank.scale(session, rule, days=days)
     barred = () if current_judgement(session).allow_unshaped_crown else (SQM_OFF_FINGERPRINT,)
-    said = lab.decide(found, crown_fingerprint(session), profile_names.names_for(session, met) if met else {}, barred)
-    source = {"won": "lab", "tie": "lab_tie", "hold": "lab_hold"}[said.outcome]
-    return Verdict(fingerprint=said.fingerprint, source=source, policy=LAB_POLICY,
-                   detail=said.detail, duel_champion=duel_champion)
+    seen = {p.fingerprint for g in groups for p in g}
+    said = lab.decide(groups, rule, profile_names.names_for(session, seen) if seen else {}, barred)
+    return Verdict(fingerprint=said.fingerprint, source="lab" if said.fingerprint else "lab_hold", policy=LAB_POLICY,
+                   detail=said.detail, duel_champion=duel_champion, lead=said.lead)
 
 
 def now(session) -> Verdict:

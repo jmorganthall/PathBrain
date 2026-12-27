@@ -136,7 +136,7 @@ export default function Dashboard() {
       )}
       {table && !nothingYet && (
         <>
-          <ProfileMap table={table} cast={cast} early={verdict?.looks_best[0]?.fingerprint ?? null} />
+          <ProfileMap table={table} cast={cast} />
           <SiteBySite table={table} cast={cast} nameOf={nameOf} />
         </>
       )}

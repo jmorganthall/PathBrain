@@ -21,8 +21,8 @@ design below) it will
    **unreachable** from the live environment (differs in a non-writable field, the same
    ``environment_signature`` guard the challenger race uses).
 
-**Only a proven winner is applied.** When the PC's pairs decide, a profile that sits on top without
-having won a match is no reason to change the settings a person has in use.
+When the PC's pairs decide, whoever is in front is applied, by any margin: switching costs nothing,
+and if the lead moves back, so does the firewall (Josh, 2026-12-27).
 
 The apply is deliberately **mirror, no hysteresis**: the crown itself has none (the
 profile that wins, wins — see ``settings_profile``), and the follower just keeps the
@@ -251,6 +251,13 @@ def _needs_full_check(fp: str | None) -> tuple[bool, str]:
     anything it can't rule out cheaply escalates to the full check. Ties escalate too
     (``<=``/``>=``), since the crown's exact-tie break (iterations, recency) needs the
     full field."""
+    from . import lab, verdict
+
+    with session_scope() as session:
+        if lab.lab_config(get_config(session)).decides_crown:
+            leader = verdict.current(session, None).fingerprint
+            moved = leader != verdict.crown_fingerprint(session)
+            return moved, "the PC's pairs put another profile in front" if moved else "the same profile is in front"
     cache = _state.get("cache")
     if not cache:
         return True, "no cached standings yet"
@@ -318,7 +325,9 @@ def step() -> bool:
     due = (
         backstop is None
         or (now - _state["last_full_check"]) >= backstop
-        or (retry_at is not None and now >= retry_at)
+        # While something else has the firewall a retry would only be put off again. It stays due,
+        # so the first free moment between two tests is its.
+        or (retry_at is not None and now >= retry_at and coordinator.owner() is None)
     )
     if not pending and not due:
         return False
@@ -415,18 +424,6 @@ def _regrade_in_progress() -> str | None:
     return None if job is None else f"job #{job.id} ({job.label})"
 
 
-def _record_lab_verdict(version: str, result: dict) -> None:
-    """Keep the PC's answer up to date while the old scores name nobody, so no older one lingers."""
-    from . import verdict
-
-    with session_scope() as session:
-        said = verdict.current(session, None)
-        if said.policy == verdict.LAB_POLICY:
-            verdict.record(session, said, version)
-            result["policy"], result["governing_fingerprint"] = said.policy, said.fingerprint
-            result["governing_source"], result["governing_detail"] = said.source, said.detail
-
-
 def _do_check() -> dict:  # noqa: PLR0912, PLR0915 — one linear decision ladder
     now = datetime.now(timezone.utc)
     result: dict = {
@@ -462,8 +459,14 @@ def _do_check() -> dict:  # noqa: PLR0912, PLR0915 — one linear decision ladde
     best = next(
         (p for p in field.get("profiles", []) if p.get("fingerprint") == best_fp), None
     )
-    if best_fp is None or best is None:
-        _record_lab_verdict(meth_version, result)
+    from . import verdict
+
+    with session_scope() as session:
+        governing = verdict.current(session, best_fp)
+    lab_decides = governing.policy == verdict.LAB_POLICY
+    if best is None and lab_decides:
+        best_fp, best = prev_fp, {}  # the old scores name nobody, and the PC doesn't need them to
+    elif best is None:
         # No confident crown right now (bootstrap, or a methodology change quarantined
         # history). Nothing to record — a vacancy isn't a crown change — and nothing to
         # follow. The last applied profile simply stays on the firewall.
@@ -472,18 +475,13 @@ def _do_check() -> dict:  # noqa: PLR0912, PLR0915 — one linear decision ladde
         return result
 
     result["crown_fingerprint"] = best_fp
-    result["crown_label"] = best.get("label")
+    result["crown_label"] = best.get("label") if best else prev_label
     changed = best_fp != prev_fp
 
     # ── The Verdict: which profile does the FOLLOWER act on? ────────────────────────
     # The pooled crown above stays the tracked statistic (ledger + churn stats). The
     # governing target — what an armed follower actually applies — is the Verdict's
     # crown, which the overnight ring decides (`crowning.resolve`). One write path.
-    from . import verdict
-
-    with session_scope() as session:
-        governing = verdict.current(session, best_fp)
-    lab_decides = governing.policy == verdict.LAB_POLICY
     # With the PC deciding, no winner means nothing to follow: the pooled crown never stands in.
     target_fp = governing.fingerprint if lab_decides else governing.fingerprint or best_fp
     target_profile = next(
@@ -501,6 +499,14 @@ def _do_check() -> dict:  # noqa: PLR0912, PLR0915 — one linear decision ladde
             "(no comparable runs) — falling back to the pooled crown",
         )
         target_fp, target_profile = best_fp, best
+    if target_profile is None and target_fp is not None:
+        from .allday import _settings_of
+        from .profile_names import names_for
+
+        if (stored := _settings_of(target_fp)) is not None:  # the old scores have no row for it
+            with session_scope() as session:
+                target_profile = {"fingerprint": target_fp, "settings": stored,
+                                  "label": names_for(session, [target_fp])[target_fp]}
     result["policy"] = governing.policy
     result["governing_fingerprint"] = target_fp
     result["governing_label"] = target_profile.get("label") if target_profile else None
@@ -538,7 +544,7 @@ def _do_check() -> dict:  # noqa: PLR0912, PLR0915 — one linear decision ladde
     on_crown: bool | None = None
 
     if target_fp is None:
-        skip = "no profile has won on the PC yet, so the settings in use stay"
+        skip = "the PC hasn't compared two profiles yet, so the settings in use stay"
     elif live_norm is not None:
         # "On the crown" is judged *semantically* — no remaining writable diffs and the
         # same non-writable environment — not by fingerprint hash, which is

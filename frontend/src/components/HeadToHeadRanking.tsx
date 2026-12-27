@@ -71,41 +71,30 @@ const names = (measures: RankMeasure[], options: RankOption[]) =>
 
 function versusBest(row: RankRow, best: RankRow): string {
   const over = `in ${count(row.against_best_pairs, "pair")}`;
-  if (row.against_best === "loses") return `Clearly behind ${best.name} ${over}`;
-  if (row.against_best === "wins") return `Beat ${best.name} directly ${over}`;
-  if (row.against_best === "unsettled") return `Not settled against ${best.name} ${over}`;
+  if (row.against_best === "loses") return `Behind ${best.name} ${over}`;
+  if (row.against_best === "wins") return `Ahead of ${best.name} directly ${over}`;
+  if (row.against_best === "even") return `Level with ${best.name} ${over}`;
   return `Hasn't met ${best.name}. Placed through profiles both met`;
 }
 
 function headline(data: Ranking, ranked: RankRow[]): { title: string; detail: string } {
   if (ranked.length === 0) {
     return {
-      title: `No profile can be ranked by ${data.label} yet`,
-      detail: `A profile needs ${count(data.pairs_to_rank, "back-to-back pair")} on your PCs. ${
-        `${data.pairs ? count(data.pairs, "pair") : "None"} ${data.days ? `in the last ${data.days} days` : "so far"}.`
-      }`,
+      title: `Nothing to rank by ${data.label} yet`,
+      detail: `A profile needs a back-to-back pair on your PCs${data.days ? ` in the last ${data.days} days` : ""}.`,
     };
   }
-  const [best, ...rest] = ranked;
-  const clear = rest.filter((r) => r.against_best === "loses").length;
-  const lost = rest.filter((r) => r.against_best === "wins").length;
-  const open = rest.length - clear - lost;
+  const [best, next] = ranked;
   return {
-    title: clear === rest.length ? `${best.name} is best on ${data.label}` : `${best.name} leads on ${data.label}`,
-    detail: [
-      `It clearly beat ${clear} of the ${rest.length} other ranked profile${rest.length === 1 ? "" : "s"}.`,
-      open ? `${open} ${open === 1 ? "is" : "are"} not settled against it yet.` : "",
-      lost ? `${lost} beat it directly, so more pairs are needed.` : "",
-    ]
-      .filter(Boolean)
-      .join(" "),
+    title: `${best.name} is best on ${data.label}`,
+    detail: next ? `Ahead of ${ranked.length - 1} other profile${ranked.length === 2 ? "" : "s"}. Next is ${next.name}, ${next.behind_pct?.toFixed(1)}% behind.` : "The only profile ranked so far.",
   };
 }
 
 function Row({ row, best, options }: { row: RankRow; best: RankRow; options: RankOption[] }) {
   const isBest = row === best;
   const behind = isBest ? "Best" : (row.behind_pct ?? 0) < 0.05 ? "Even" : `${row.behind_pct?.toFixed(1)}% behind`;
-  const detail = isBest ? (row.beat.length ? `Beat ${row.beat.join(", ")}` : "No clear win yet") : versusBest(row, best);
+  const detail = isBest ? (row.beat.length ? `Ahead of ${row.beat.join(", ")}` : "") : versusBest(row, best);
   const sizes = isBest ? "" : gaps(row, options);
   return (
     <Box
@@ -127,7 +116,6 @@ function Row({ row, best, options }: { row: RankRow; best: RankRow; options: Ran
           {row.sqm_off ? <SqmOffChip /> : row.name}
         </Link>
       </Stack>
-      {/* Colored only once its own match against the best is settled */}
       <Typography variant="body2" sx={{ fontWeight: isBest ? 700 : 400, whiteSpace: "nowrap", color: isBest ? "success.main" : row.against_best === "loses" ? "error.main" : "text.secondary" }}>{behind}</Typography>
       <Typography variant="body2" color="text.secondary" sx={{ gridColumn: { xs: "2 / -1", md: "auto" }, display: { xs: sizes ? "block" : "none", md: "block" } }}>
         {sizes}
@@ -191,7 +179,7 @@ export default function HeadToHeadRanking({ onRuleChanged }: { onRuleChanged: ()
   const ranked = (data?.rows ?? []).filter((r) => r.place != null);
   const waiting = (data?.rows ?? []).filter((r) => r.place == null);
   const said = data ? headline(data, ranked) : null;
-  const official = data != null && data.decides_by.join() === data.measures.join() && data.decides_days === data.days;
+  const official = data != null && (data.decides_by.length ? data.decides_by : DEFAULT_RULE).join() === data.measures.join() && data.decides_days === data.days;
   const offered = options.filter((o) => more || FIRST.includes(o.measure));
 
   return (
@@ -232,7 +220,7 @@ export default function HeadToHeadRanking({ onRuleChanged }: { onRuleChanged: ()
         {data && ranked.length > 0 && (
           <>
             <Box aria-hidden sx={{ display: { xs: "none", md: "grid" }, gridTemplateColumns: COLUMNS, columnGap: 1.5, pb: 0.5 }}>
-              {["", "Profile", data.label, "Against the best", "How sure", "Pairs"].map((h, i) => (
+              {["", "Profile", data.label, "Against the best", "Head to head", "Pairs"].map((h, i) => (
                 <Typography key={i} variant="caption" color="text.secondary" sx={{ textAlign: i === 5 ? "right" : "left" }}>{h}</Typography>
               ))}
             </Box>
@@ -251,9 +239,7 @@ export default function HeadToHeadRanking({ onRuleChanged }: { onRuleChanged: ()
               <Typography key={r.fingerprint} variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
                 <Link component={RouterLink} to={`/profiles/${r.fingerprint}`}>{r.name}</Link>
                 {": "}
-                {r.waiting === "few_pairs"
-                  ? `${count(r.pairs, "pair")} so far, needs ${r.pairs_needed} more`
-                  : `${count(r.pairs, "pair")}, but none that link it to the ranked profiles`}
+                {`${count(r.pairs, "pair")}, but none that link it to the ranked profiles`}
               </Typography>
             ))}
           </Box>
@@ -268,7 +254,7 @@ export default function HeadToHeadRanking({ onRuleChanged }: { onRuleChanged: ()
             <Typography variant="body2">
               {official
                 ? `${data.label} picks the winner.`
-                : `The winner is picked by ${data.decides_by.length ? names(data.decides_by, options) : "the standard rule, which judges each measure by itself"}, counting ${data.decides_days ? `the last ${data.decides_days} days` : "every pair"}.`}
+                : `The winner is picked by ${data.decides_by.length ? names(data.decides_by, options) : "FCP × LCP"}, counting ${data.decides_days ? `the last ${data.decides_days} days` : "every pair"}.`}
             </Typography>
             {!official && <Button size="small" variant="outlined" onClick={() => setAsking({ measures: rule, days: data.days })}>Pick the winner by {data.label}{data.days ? `, last ${data.days} days` : ""}</Button>}
             {(data.decides_by.length > 0 || data.decides_days > 0) && <Button size="small" onClick={() => setAsking({ measures: [], days: 0 })}>Use the standard rule</Button>}

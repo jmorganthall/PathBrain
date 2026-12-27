@@ -348,12 +348,12 @@ def detail(session: Session) -> AlldayDetail:
         for h in lab.matchups(session, condition=condition).matchups:
             if {h.a, h.b} <= playing:
                 a, b = _named(session, [h.a, h.b])
-                duels.append(AlldayDuel(a=a, b=b, pairs=h.pairs, winner=h.winner, says=_in_ms(h, h.a),
+                duels.append(AlldayDuel(a=a, b=b, pairs=h.pairs, winner=h.leader, says=_in_ms(h, h.a),
                                         in_use=condition == lab.IN_USE))
             if home not in (h.a, h.b):
                 continue
             rival = h.b if h.a == home else h.a
-            won = None if h.winner is None else "live" if (h.winner == "a") == (h.a == home) else "rival"
+            won = None if h.leader is None else "live" if (h.leader == "a") == (h.a == home) else "rival"
             results.append(AlldayResult(rival=_named(session, [rival])[0], pairs=h.pairs, winner=won,
                                          says=_in_ms(h, rival), in_use=condition == lab.IN_USE))
     results.sort(key=lambda r: (r.in_use, -r.pairs))
