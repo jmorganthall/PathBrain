@@ -393,15 +393,13 @@ export default function ProfileQuadrant({
         {bothHigher ? (
           <>
             Top-right is best: <b>high {xField.label} and high {yField.label}</b>. The{" "}
-            <b style={{ color: bestColor }}>ringed</b> dot is the crowned profile — the
-            highest Overall under the current methodology; grey dots don’t yet have enough
+            <b style={{ color: bestColor }}>ringed</b> dot is the crowned profile; grey dots don’t yet have enough
             iterations to trust.
           </>
         ) : (
           <>
             Each axis is labelled with its “better” direction. The{" "}
-            <b style={{ color: bestColor }}>ringed</b> dot is the crowned profile — the
-            highest Overall under the current methodology; grey dots are limited-data profiles.
+            <b style={{ color: bestColor }}>ringed</b> dot is the crowned profile; grey dots are limited-data profiles.
           </>
         )}
         {points.some((p) => p.isCoLeader && !p.isBest) ? (

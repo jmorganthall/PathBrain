@@ -150,3 +150,17 @@ def test_the_crown_defends_in_the_ring_while_the_lab_decides():
     with session_scope() as s:
         save_config(s, {"lab": {"decides_crown": True}})
         assert duel.select_incumbent(s, field, None, {}, fused=False)[0] == "sitting-crown"
+
+
+def test_the_matchups_read_covers_the_crowns_days_and_names_who_met(client):
+    """The standings page shows these beside the crown, so they must be the ones that decided it."""
+    _race("named-a", "named-b", 3, {"fcp": 500, "lcp": 800}, {"fcp": 600, "lcp": 960})
+    with session_scope() as s:
+        save_config(s, {"lab": {"verdict_days": 3}})
+    try:
+        found = client.get("/api/lab/matchups").json()
+    finally:
+        with session_scope() as s:
+            save_config(s, {"lab": {"verdict_days": 7}})
+    assert found["days"] == 3 and len(found["matchups"]) == 1
+    assert set(found["names"]) == {"named-a", "named-b"} and all(found["names"].values())

@@ -21,6 +21,7 @@ import type {
   LabArrivals,
   LabLoads,
   QueuePlacement,
+  LabMatchups,
   LabStatus,
   BrowserClient,
   ConfigSnapshot,
@@ -733,6 +734,7 @@ export const api = {
   lockTest: (device: string | null) => request<LockTest>("/devices/lock-test", { method: "POST", body: JSON.stringify({ device }) }),
   forceTestStop: () => request<ForcedTest | null>("/devices/force/stop", { method: "POST" }),
   labStatus: () => request<LabStatus>("/lab/status"),
+  labMatchups: () => request<LabMatchups>("/lab/matchups"),
   labArrivals: () => request<LabArrivals>("/lab/arrivals"),
   labLoads: (days: number, metric: string | null) =>
     request<LabLoads>(`/lab/loads?days=${days}${metric ? `&metric=${encodeURIComponent(metric)}` : ""}`),
