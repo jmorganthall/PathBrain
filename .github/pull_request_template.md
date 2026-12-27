@@ -4,6 +4,16 @@
      place. A change to a decision is only reviewable against the decision it overturns —
      and it is what makes CLAUDE.md readable a year later. -->
 
+## What this removes
+
+<!-- Code, settings, pages, rules or docs that are gone because of this change. If nothing is,
+     say why the old way has to stay. -->
+
+## Numbers I picked
+
+<!-- Every threshold, count, wait or default Josh did not choose. Each needs a row in
+     docs/numbers.md in this PR. Write "None" if there are none. -->
+
 ## The evidence
 
 <!-- Any number claimed above — a threshold, a timing, a calibration, a false-verdict rate

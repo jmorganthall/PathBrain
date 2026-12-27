@@ -275,3 +275,28 @@ def test_the_lab_reads_answer(client):
     r = client.get("/api/lab/head-to-head?a=x&b=y&days=2")
     assert r.status_code == 200 and r.json()["pairs"] == 0 and r.json()["outcome"] == "too_few_pairs"
     assert client.get("/api/lab/matchups?condition=load:r1").json()["condition"] == "load:r1"
+
+
+def test_an_undecided_match_says_the_fewest_pairs_that_could_settle_it():
+    _race("few-a", "few-b", 2, {"fcp": 200, "lcp": 400}, {"fcp": 260, "lcp": 520})
+    h = _h2h("few-a", "few-b")
+    assert h.outcome == "too_few_pairs" and (_by(h)["first_paint"].a_wins, h.pairs) == (2, 2)
+    # A clean sweep settles it at that number and not one pair sooner.
+    n = h.enough_pairs
+    assert n > h.pairs
+    _race("short-a", "short-b", n - 1, {"fcp": 200, "lcp": 400}, {"fcp": 260, "lcp": 520})
+    _race("full-a", "full-b", n, {"fcp": 200, "lcp": 400}, {"fcp": 260, "lcp": 520})
+    assert _h2h("short-a", "short-b").outcome == "too_few_pairs"
+    assert _h2h("full-a", "full-b").winner == "a"
+
+
+def test_the_running_score_follows_the_rule_not_the_test():
+    """The same stored pairs, scored on another rule: other wins, another number to go."""
+    _race("rule-a", "rule-b", 3, {"fcp": 200, "lcp": 520}, {"fcp": 260, "lcp": 400})
+    with session_scope() as s:
+        def under(grade):
+            return next(h for h in lab.matchups(s, days=2, grade=grade).matchups if h.a == "rule-a")
+        standard, fcp, lcp = under([]), under(["first_paint"]), under(["largest_paint"])
+    assert [(_by(h)[h.judged_on[0]].a_wins, _by(h)[h.judged_on[0]].b_wins) for h in (fcp, lcp)] == [(3, 0), (0, 3)]
+    assert fcp.pairs == lcp.pairs == standard.pairs == 3
+    assert fcp.enough_pairs == lab._enough_pairs(1) < standard.enough_pairs

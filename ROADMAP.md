@@ -1,16 +1,15 @@
 # PathBrain roadmap — future ideas
 
-A running file for good ideas we've deliberately deferred. Keep the `Next:` bullet
-in `CLAUDE.md` for the short list of what's coming up; this doc is the fuller backlog
-with the reasoning preserved so we don't re-derive it later.
+Ideas for the older NAS engine, deliberately deferred, with the reasoning preserved. What is
+being built now (head-to-heads on a real PC) is under "Where it is heading" in `CLAUDE.md`.
+Don't start anything here without asking: much of it extends an engine that is being retired.
 
 **Format for each entry:**
 
 > **CHANGE HEADLINE:** a few sentences about the problem.
 > **So what / then what:** what are we going to do about it?
 
-Newest ideas at the top. When an item ships, move it to `CLAUDE.md`'s Phase map and
-delete it here (or strike it through with the version it landed in).
+Newest ideas at the top. When an item ships or stops making sense, delete it here.
 
 ---
 
