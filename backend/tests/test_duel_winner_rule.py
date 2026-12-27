@@ -209,10 +209,12 @@ def test_the_upgrade_moves_only_the_old_defaults_and_runs_once():
                                      "belt_every": 2},
                             # …and on the ring-first field order, the old default the
                             # pages stored the moment a chip was pressed.
-                            "crown_follow": {"ranking": "ring"}})
+                            "crown_follow": {"ranking": "ring"},
+                            "lab": {"loads_per_site": 3}})
             applied = upgrade_config(s)
             assert applied == ["duel-rounds-of-five", "duel-balanced-stopping-rule",
-                               "duel-winner-by-rating", "field-order-fused", "duel-belt-every-three"]
+                               "duel-winner-by-rating", "field-order-fused", "duel-belt-every-three",
+                               "lab-two-loads-per-site"]
             d = get_config(s)["duel"]
             assert d["iterations_per_round"] == 5 and d["crown_rule"] == "rating"
             assert d["belt_every"] == 3

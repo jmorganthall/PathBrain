@@ -35,8 +35,8 @@ def _race(a, b, make_a, make_b, n=12):
             assert lab_pairs.record(s, first, second, "race")
 
 
-def test_the_rule_is_off_until_chosen_and_a_round_loads_each_site_three_times():
-    assert LabConfig().rule == "typical" and LabConfig().loads_per_site == 3
+def test_the_rule_is_off_until_chosen_and_a_test_loads_each_site_twice():
+    assert LabConfig().rule == "typical" and LabConfig().loads_per_site == 2
     assert _h2h("off-a", "off-b").rule == "typical"
 
 

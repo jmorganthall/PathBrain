@@ -81,5 +81,5 @@ It never picks the winner.
 
 | Number | Value | Where | What Josh said |
 | --- | --- | --- | --- |
-| Page loads per site in a round | 3 | `config_store.DEFAULT_CONFIG.lab.loads_per_site` | Agreed to at least 3, 2026-12-26 |
+| Page loads per site in a back-to-back, day and night | 2 | `config_store.DEFAULT_CONFIG.lab.loads_per_site` | "Do it", 2026-12-27, to two instead of three: about 15 matchups an hour instead of 11, each nearly as reliable. Before that at least 3, 2026-12-26 |
 | Page loads per site in a first look | 1 | `domain.first_look.FirstLookAsk().loads` | "1-2 iterations per profile", 2026-12-26 |

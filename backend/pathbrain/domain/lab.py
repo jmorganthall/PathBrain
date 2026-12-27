@@ -78,8 +78,9 @@ class LabConfig(BaseModel):
     enabled: bool = False
     sites: list[str] = Field(default_factory=lambda: [
         "wikipedia.org", "news.google.com", "reddit.com", "youtube.com", "slickdeals.net"])
-    #: Three, so one odd load cannot move a site's median (the median of two is their average).
-    loads_per_site: int = 3
+    #: How often a test loads each site; the median of two is their average. Josh chose two over three:
+    #: more back-to-backs an hour for nearly the same reliability. First looks and light tests use one.
+    loads_per_site: int = 2
     max_window_minutes: float = 30
     #: The device name of the only PC that may measure. None means the best one that is free.
     device: Optional[str] = Field(default=None, max_length=64)

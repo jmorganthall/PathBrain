@@ -240,7 +240,7 @@ def test_each_length_says_what_it_would_do(client, monkeypatch):
 
 
 def test_how_many_rounds_fit():
-    cfg = LabConfig()  # five sites, three loads each
+    cfg = LabConfig(loads_per_site=3)  # five sites, three loads each
     took = RoundTimes(page_s=6, handover_s=0)
     assert test_plans._short(1, cfg, took) == (10, 60)  # two passes over five sites
     assert test_plans._short(5, cfg, took) == (45, 270)  # three full rounds
