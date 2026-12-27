@@ -23,7 +23,8 @@ class Load:
     day: date
     values: dict[Measure, float]
     forced: bool = False  # from a forced test, when someone may have been using the PC
-    machine: str = ""  # the PC and how it was connected. PathBrain's own browser has just one
+    #: The PC, how it was connected, and whether it may have been in use. The NAS has just one.
+    machine: str = ""
 
 
 class SiteLoad(BaseModel):

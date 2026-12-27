@@ -258,6 +258,8 @@ class LabTurn(BaseModel):
     run_id: int
     device: Optional[str] = None  # None means the PC's extension was given no name
     forced: bool = False
+    #: In hours that let the PC measure while someone uses it (`testing_hours`).
+    any_time: bool = False
     loads_per_site: int = 0  # how often its round loads each site
     page: int = 0  # pages loaded so far, as a forced round reports them
     pages: int = 0  # pages in the round. 0: not reported
@@ -294,7 +296,7 @@ class LiveRound(BaseModel):
 class LabStatus(BaseModel):
     """What the test desktop is doing right now."""
 
-    state: Literal["no_token", "off", "never_seen", "gone", "in_use", "ready", "measuring"]
+    state: Literal["no_token", "off", "never_seen", "gone", "in_use", "off_hours", "ready", "measuring"]
     enabled: bool
     check_in: Optional[LabCheckIn] = None  # None: nothing heard since PathBrain started
     last_round: Optional[LabRound] = None  # None: no round since PathBrain started
@@ -355,7 +357,7 @@ class WindowReading(BaseModel):
 
     window_id: int
     fingerprint: str
-    condition: Optional[str] = None  # None means an ordinary (unloaded) link
+    condition: Optional[str] = None  # `lab.load_condition`. None means an idle PC on an ordinary link
     started_at: datetime
     device: Optional[str] = None  # the PC that measured it. None means it had no name
     way: Optional[Literal["tab"]] = None  # `LabRecord.way`, the same for a whole round
@@ -378,6 +380,7 @@ class LabLoad(BaseModel):
     device: Optional[str] = None  # None means the PC's extension was given no name
     link: Optional[PcLink] = None  # None means nobody had set how the PC was connected
     forced: bool = False  # from a forced test or quick check, so in no head-to-head
+    any_time: bool = False  # someone may have been using the PC
     outlier: bool = False  # far from this profile's other loads of the site; it still counts
 
 
@@ -400,6 +403,7 @@ class LabArrival(BaseModel):
     reason: Optional[str] = None  # why it was left out
     forced: bool = False  # from a forced test or quick check, so in no head-to-head
     under_load: bool = False  # measured with the line kept busy, so judged separately
+    any_time: bool = False  # someone may have been using the PC, so judged separately
     live: bool = False  # its round is still going: shown, not stored yet
 
 

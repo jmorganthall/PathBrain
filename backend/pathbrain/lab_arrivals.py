@@ -43,7 +43,8 @@ def latest(session: Session, *, token_set: bool, limit: int = 45) -> LabArrivals
             first_paint=rec.fcp_ms, largest_paint=rec.lcp_ms,
             smoothness=lab._FROM_RECORD[smooth](rec) if smooth else None,
             state="waiting" if waiting else "left_out" if reason else "counted", reason=reason,
-            forced=run.status == RunStatus.FORCED, under_load=condition_of(run.background_load) is not None))
+            forced=run.status == RunStatus.FORCED, any_time=sample.any_time,
+            under_load=condition_of(run.background_load) is not None))
     now_testing, going = results_table.running(session), desktop.live()
     out = [*_live(cfg, rows[0][0].id if rows else 0, now_testing), *out][:limit]
     since = datetime.now(timezone.utc) - timedelta(days=1)
@@ -66,7 +67,7 @@ def _live(cfg: LabConfig, last_id: int, testing: RunningNow | None) -> list[LabA
         id=last_id + i, at=lab._parse(rec.recorded_at) or datetime.now(timezone.utc), device=going.device,
         run_id=going.run_id, site=lab._site_of(rec.host, cfg.sites), fingerprint=fp, profile=testing.name,
         sqm_off=bool(fp) and is_sqm_off_profile(fp), first_paint=rec.fcp_ms, largest_paint=rec.lcp_ms,
-        smoothness=lab._FROM_RECORD[smooth](rec) if smooth else None, state="waiting", live=True)
+        smoothness=lab._FROM_RECORD[smooth](rec) if smooth else None, state="waiting", live=True, any_time=desktop.was_any_time(going.run_id))
         for i, rec in reversed(list(enumerate(going.records, 1)))]
 
 

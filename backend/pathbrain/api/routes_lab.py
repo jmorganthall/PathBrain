@@ -130,7 +130,9 @@ def lab_run_now_stop() -> LabRunNow:
 
 @router.post("/lab/force/stop", dependencies=[Depends(_token_ok)], response_model=ForcedTest | None)
 def lab_force_stop() -> ForcedTest | None:
-    """Stop the forced test, pressed on the PC itself (or its test tab was closed)."""
+    """Stop the forced test, or a test made beside someone's work in the PC's testing hours,
+    pressed on the PC itself (or its test tab was closed)."""
+    desktop.stop_any_time()
     return forced_test.stop("Stopped on the PC.")
 
 

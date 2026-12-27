@@ -5075,7 +5075,7 @@ export interface Ranking {
 
 /** GET /lab/status — what the test desktop is doing right now. */
 export interface LabStatus {
-  state: "no_token" | "off" | "never_seen" | "gone" | "in_use" | "ready" | "measuring";
+  state: "no_token" | "off" | "never_seen" | "gone" | "in_use" | "off_hours" | "ready" | "measuring";
   enabled: boolean;
   check_in: {
     at: string;
@@ -5138,6 +5138,7 @@ export interface LabArrival {
   reason: string | null;
   live: boolean; // its round is still going
   forced: boolean; // from a forced test or quick check, so in no head-to-head
+  any_time: boolean; // someone may have been using the PC
   under_load: boolean;
 }
 
@@ -5174,10 +5175,49 @@ export interface LockTest {
   done: boolean;
 }
 
+/** Hours a PC may measure in, on the days they begin (0 is Monday). An end at or before the start
+ *  is on the next day. */
+export interface TestingWindow {
+  days: number[];
+  start: string; // "09:00"
+  end: string;
+  /** false: also while someone is using the PC. */
+  needs_idle: boolean;
+}
+
+export interface TestingHours {
+  windows: TestingWindow[];
+  timezone: string;
+}
+
+export interface AlldayProfile {
+  fingerprint: string;
+  name: string;
+}
+
+/** GET /allday: testing the live settings against good profiles, a pair at a time. */
+export interface AlldayView {
+  enabled: boolean;
+  state: "off" | "paused" | "testing" | "restoring" | "waiting";
+  says: string;
+  paused_until: string | null;
+  every_minutes: number;
+  automatic: boolean; // PathBrain picked the profiles
+  profiles: AlldayProfile[];
+  pairs_today: number;
+}
+
+/** GET /allday/detail: what it found so far and the profiles that can be chosen, best first. */
+export interface AlldayDetail {
+  live: AlldayProfile | null; // null: the firewall could not be read
+  results: { rival: AlldayProfile; pairs: number; says: string; in_use: boolean; winner: "live" | "rival" | null }[];
+  choices: AlldayProfile[];
+}
+
 export interface TestDevice {
   kind: "server" | "pc";
   name: string | null;
-  state: "measuring" | "ready" | "in_use" | "gone" | "idle" | "waiting";
+  state: "measuring" | "ready" | "in_use" | "off_hours" | "gone" | "idle" | "waiting";
   joins_next_test: boolean;
   last_seen: string | null;
   last_measured: string | null;
@@ -5194,6 +5234,8 @@ export interface TestDevice {
   last_forced: ForcedResult | null;
   has_key: boolean; // connected with "Connect this browser", so it can be disconnected
   link: PcLink | null; // as set by a person; null: the server, or not set
+  hours: TestingHours | null; // null: the server, or any time it is idle
+  opens_at: string | null; // when its next hours begin; null: they are on, or it has none
   rank: PcRank | null; // null: the server, or it has not reported its specs yet
   /** Can its browser measure while it is locked? null: not known yet. */
   locked_ok: boolean | null;

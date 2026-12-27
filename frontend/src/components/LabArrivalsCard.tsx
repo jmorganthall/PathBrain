@@ -47,6 +47,7 @@ const CHIPS: Record<LabStatus["state"], { label: string; color: "success" | "inf
   measuring: { label: "Measuring now", color: "info" },
   ready: { label: "Connected", color: "success" },
   in_use: { label: "Connected, in use", color: "warning" },
+  off_hours: { label: "Outside its testing hours", color: "default" },
   gone: { label: "Offline", color: "default" },
   never_seen: { label: "Not connected", color: "default" },
   off: { label: "Turned off", color: "default" },
@@ -67,6 +68,8 @@ function doing({ status, testing, testing_profile, round_loads, arrivals }: LabA
       return testing ? `The NAS is testing ${profile}. ${pc} goes next.` : `${pc} is ready. No test is running.`;
     case "in_use":
       return `Someone is using ${pc}. It can measure after 5 minutes with nobody at it.`;
+    case "off_hours":
+      return `${pc} is connected, but outside its testing hours.`;
     case "gone":
       return `${pc} last checked in ${fmtTimeShort(status.check_in?.at)}. Its test browser may be closed, or the PC asleep.`;
     case "never_seen":
@@ -79,11 +82,11 @@ function doing({ status, testing, testing_profile, round_loads, arrivals }: LabA
 }
 
 function Row({ x, unit, isNew, compact }: { x: LabArrival; unit: Unit; isNew: boolean; compact: boolean }) {
-  const plain = x.state === "counted" && !x.under_load && !x.forced;
+  const plain = x.state === "counted" && !x.under_load && !x.forced && !x.any_time;
   const use =
     x.state === "waiting" ? "Waiting for its test to finish"
       : x.state === "left_out" ? `Not usable: ${x.reason}`
-        : x.under_load ? "Used in busy-line results" : x.forced ? "Used, but not in head-to-heads" : "Used";
+        : x.under_load ? "Used in busy-line results" : x.forced ? "Used, but not in head-to-heads" : x.any_time ? "Used apart: the PC may have been in use" : "Used";
   const color = x.state === "left_out" ? COLORS.amber : x.state === "counted" ? COLORS.green : "text.secondary";
   return (
     <Box

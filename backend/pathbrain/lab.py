@@ -103,7 +103,7 @@ def current_window(session: Session, config: dict, *, device: str | None = None,
         return closed(reason="profile_unknown")
     return LabWindow(open=True, window_id=run.id, fingerprint=fp,
                      sites=list(cfg.sites), loads_per_site=turn.loads_per_site or cfg.loads_per_site,
-                     reason="run_in_progress", forced=turn.forced, settings=cfg.pages)
+                     reason="run_in_progress", forced=turn.forced or turn.any_time, settings=cfg.pages)
 
 
 def store_batch(session: Session, batch: LabBatch) -> LabStored:
@@ -114,9 +114,10 @@ def store_batch(session: Session, batch: LabBatch) -> LabStored:
     now = datetime.now(timezone.utc)
     links = pc_links.current(session)
     link = links[batch.device] if batch.device in links else None
+    any_time = desktop.was_any_time(batch.window_id)
     for seq, rec in enumerate(batch.records):
         session.add(LabSample(received_at=now, run_id=batch.window_id, device=batch.device,
-                              link=link, seq=seq, record=rec))
+                              link=link, any_time=any_time, seq=seq, record=rec))
     session.commit()
     log.info("Lab: stored %d load(s) for run %s from %s", len(batch.records), batch.window_id,
              batch.device or "an unnamed device")
@@ -130,10 +131,26 @@ def _parse(ts: str) -> datetime | None:
         return None
 
 
+#: The runs whose loads are judged: ordinary ones, and all-day testing's, measured on a PC alone.
+JUDGED = (RunStatus.COMPLETE, RunStatus.PC_ONLY)
+#: The condition of loads measured while someone may have been using the PC (`testing_hours`).
+IN_USE = "in_use"
+
+
+def load_condition(run: Run, sample: LabSample) -> str | None:
+    """The condition a load was measured under: the run's background load, and whether someone may
+    have been using the PC. Only windows of one condition are ever paired, so loads made beside
+    somebody's work never meet idle ones, and never reach the crown (`CROWN_CONDITION`)."""
+    load = condition_of(run.background_load)
+    if not sample.any_time:
+        return load
+    return IN_USE if load is None else f"{load}:{IN_USE}"
+
+
 #: Runs whose page loads count for the profile they ran on: finished, with the firewall's settings
-#: read before and after. Head-to-heads take ``COMPLETE`` ones only (`window_readings`): a forced
+#: read before and after. Head-to-heads take ``JUDGED`` ones only (`window_readings`): a forced
 #: test has no back-to-back partner, and someone may have been using the PC.
-FINISHED = (RunStatus.COMPLETE, RunStatus.FORCED)
+FINISHED = (*JUDGED, RunStatus.FORCED)
 
 
 def why_not_counted(rec: LabRecord, run: Run, fingerprint: str | None) -> str | None:
@@ -172,7 +189,7 @@ def summary(session: Session, *, days: int = 7, now: datetime | None = None) -> 
         rec = sample.record
         if why_not_counted(rec, run, fp):
             continue
-        key = (fp, condition_of(run.background_load))
+        key = (fp, load_condition(run, sample))
         g = groups.setdefault(key, {"runs": set(), "first": [], "largest": [], "loads": 0})
         g["runs"].add(run.id)
         g["loads"] += 1
@@ -192,7 +209,7 @@ def summary(session: Session, *, days: int = 7, now: datetime | None = None) -> 
     return LabSummary(days=days, rows=out)
 
 
-#: The condition that decides the crown: an ordinary link with no background load. Loaded
+#: The condition that decides the crown: an idle PC on a link with no background load. Loaded
 #: windows are judged too, on request, but separately: they never reach the crown.
 CROWN_CONDITION = None
 
@@ -252,7 +269,7 @@ def window_readings(session: Session, fingerprints: set[str] | None, *, days: in
     rows = session.execute(
         select(LabSample, Run, effective_fingerprint().label("fp"))
         .join(Run, LabSample.run_id == Run.id)
-        .where(Run.status == RunStatus.COMPLETE, LabSample.received_at >= since)
+        .where(Run.status.in_(JUDGED), LabSample.received_at >= since)
         .order_by(LabSample.id)
     ).all()
     runs: dict[int, tuple[Run, str, LabSample]] = {}
@@ -277,7 +294,7 @@ def window_readings(session: Session, fingerprints: set[str] | None, *, days: in
     for run_id, (run, fp, sample) in runs.items():
         probe = [ms for _t, ms in run.background_load.probe_ms] if run.background_load else []
         out.append(_with_loads(WindowReading(
-            window_id=run_id, fingerprint=fp, condition=condition_of(run.background_load),
+            window_id=run_id, fingerprint=fp, condition=load_condition(run, sample),
             started_at=as_utc(run.started_at), device=sample.device, link=sample.link, way=sample.record.way,
             latency_under_load=median(probe) if probe else None), values[run_id]))
     return sorted(out, key=lambda w: w.started_at)
