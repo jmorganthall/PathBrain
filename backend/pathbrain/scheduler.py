@@ -348,10 +348,10 @@ def _loop(stop: threading.Event) -> None:
 
             run_now.watch()
 
-            # Settings all-day testing could not put back come before anything new starts.
-            from . import allday
+            # Settings a PC test could not put back come before anything new starts.
+            from . import test_queue
 
-            allday.keep_promises()
+            test_queue.keep_promises()
 
             # The nightly schedules are checked BEFORE the busy gate below, because they
             # do not need the pipeline free: both engines take the coordination lock on
@@ -417,12 +417,9 @@ def _loop(stop: threading.Event) -> None:
                 except coordinator.CoordinatorBusy:
                     pass  # someone grabbed the lock between busy() and here; next tick
 
-            # Last, because it goes on for as long as a PC is free: a set of all-day testing. Its
-            # own thread holds the lock, and between sets everything above gets its turn. A first
-            # look somebody asked for goes ahead of it.
-            from . import first_look
-
-            first_look.step(hold=hold_scheduled) or allday.step(hold=hold_scheduled)
+            # Last, because it goes on for as long as a PC is free: the tests wanted on a PC. Its own
+            # thread holds the lock, and between sets everything above gets its turn.
+            test_queue.step(hold=hold_scheduled)
         except Exception:  # noqa: BLE001 — never let the scheduler die
             log.exception("Scheduler tick failed")
         stop.wait(_TICK_SECONDS)

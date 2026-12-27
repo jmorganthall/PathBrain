@@ -50,7 +50,7 @@ one lands, move it into the rules above in the same PR.
 - **The NAS as one more device.** Edge with the same extension already runs in its own container
   (`edge_container.py`, `docs/edge-container.md`), on trial: only Force test now uses it and its loads
   count toward nothing (`LabSample.trial`). If it proves itself, the headless browser goes.
-- After those: one queue of wanted pairs instead of a driver per kind of test.
+- After those: the night on the test queue too, so `duel.py` can go.
 
 ## Layout
 
@@ -67,9 +67,11 @@ The head-to-head engine (`backend/pathbrain/`):
 - `desktop.py` — which PC is there and whose turn it is (while a session runs, the next PC asks for
   work every second, else every 5); `devices.py`, `testing_hours.py`,
   `pc_rank.py`, `pc_links.py`, `pc_keys.py` — the PCs, their hours, speed, connection and keys.
-- Four things hand a PC a test, all through `desktop.give_turn`: the night race (`duel.py`, through
-  `runner.py` or `pc_leg.py`), all-day pairs (`allday.py`), the first look (`first_look.py`, through
-  `allday.py`) and Force test now (`forced_test.py`). Don't add another.
+- `test_queue.py` — the one queue of tests on a PC: whose turn it is, switching, measuring, stopping,
+  and putting Josh's settings back. All-day pairs (`allday.py`), the first look (`first_look.py`) and
+  Force test now (`forced_test.py`) are its sources: they only say which profile they want next.
+  A new kind of test is one more source. The night race (`duel.py`, through `runner.py` or
+  `pc_leg.py`) still hands out its own turns; nothing else may (`test_test_queue.py`).
 - `head_to_head_rank.py` — rank profiles by any measure, for looking; `grade_rule.py` — the rule in force.
 - `pc_order.py`, `known_good.py` — who is tested next, and which profiles may be tested by day.
 - `results_table.py`, `lab_loads.py`, `lab_arrivals.py` — what the pages show.
@@ -87,8 +89,7 @@ Shared:
 The old NAS engine: `runner.py`, `plugins/`, `interpret/`, `raw_access.py`, `metrics.py`,
 `methodology.py`, `scoring/`, `crowning.py`, `overall_ranking.py`, `pooled_field.py`,
 `instrument_health.py`, `host_pressure.py`, and the frozen tools (`frozen.py`). `duel.py` runs the
-night race, and the lab borrows its paired test (`wilcoxon_p`, `peek_penalty`) and
-`methodology.verdict_rules`, so neither can be deleted yet.
+night race, so it can't be deleted yet. The lab judges with its own statistics (`lab_stats.py`).
 
 ## Commands
 

@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from pathbrain import lab, lab_loads, results_table
+from pathbrain import lab, lab_loads, lab_pairs, results_table
 from pathbrain.database import session_scope
 from pathbrain.domain.lab import Fill, LabRecord
 from pathbrain.interpret.visual_fill import after_first_paint
@@ -55,7 +55,7 @@ def test_what_cannot_be_judged_is_absent(over):
     assert after_first_paint(_record(STEADY, **over)) is None
 
 
-def _window(fp: str, minutes_ago: int, samples) -> None:
+def _window(fp: str, minutes_ago: int, samples) -> int:
     start = NOW - timedelta(minutes=minutes_ago)
     with session_scope() as s:
         run = Run(label="lab", status=RunStatus.COMPLETE, settings_fingerprint=fp, started_at=start,
@@ -66,12 +66,14 @@ def _window(fp: str, minutes_ago: int, samples) -> None:
             s.add(LabSample(run_id=run.id, received_at=start, device="pc",
                             record=_record(samples, at=start + timedelta(seconds=30 + i))))
         s.commit()
+        return run.id
 
 
 def test_stored_loads_are_judged_on_it_head_to_head_without_moving_the_winner():
     for i in range(12):
-        _window("vf-steady", 600 - 20 * i, STEADY)
-        _window("vf-frozen", 590 - 20 * i, FROZEN)
+        steady, frozen = _window("vf-steady", 600 - 20 * i, STEADY), _window("vf-frozen", 590 - 20 * i, FROZEN)
+        with session_scope() as s:
+            assert lab_pairs.record(s, steady, frozen, "race")
     with session_scope() as s:
         h = lab.head_to_head(s, "vf-steady", "vf-frozen", now=NOW)
         by = {m.metric: m for m in h.metrics}

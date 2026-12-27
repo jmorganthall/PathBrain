@@ -7,7 +7,7 @@ from itertools import pairwise
 
 import pytest
 
-from pathbrain import allday, coordinator, desktop, first_look, job_queue, known_good, lab, lab_pairs, link_watch, scheduler, update_gate
+from pathbrain import coordinator, desktop, first_look, job_queue, known_good, lab, lab_pairs, link_watch, scheduler, test_queue, update_gate
 from pathbrain import session_runtime as rt
 from pathbrain.config_store import save_config
 from pathbrain.database import session_scope
@@ -25,7 +25,6 @@ QUANTA = (3000, 4000, 5000)
 def looks(rig, monkeypatch):  # noqa: F811
     """Three more stored profiles that differ in quantum, ranked best first by the old scores."""
     rig.pings = []
-    monkeypatch.setattr(first_look, "get_provider", allday.get_provider)
     monkeypatch.setattr(link_watch, "start", lambda: rig.pings.append("start"))
     monkeypatch.setattr(link_watch, "stop", lambda: rig.pings.append("stop"))
     monkeypatch.setattr(first_look, "PICK_UP_WITHIN", timedelta(hours=1))
@@ -64,8 +63,8 @@ def looks(rig, monkeypatch):  # noqa: F811
 
     monkeypatch.setattr(desktop, "give_turn", turn)
     yield rig
-    allday.halt("test over", look=True)
-    _until(lambda: not allday.active())
+    test_queue.halt(first_look.NAME, "test over")
+    _until(lambda: not test_queue.active())
     for p in mock_mod.MockProvider.pipe_states(rig):
         if not p["enabled"]:
             mock_mod.MockProvider.set_pipe_enabled(rig, p["uuid"], True)
@@ -85,10 +84,10 @@ def _start(client, **ask) -> dict:
 
 def _go() -> bool:
     """One scheduler tick, followed to its end."""
-    allday._not_before = 0.0
-    if not first_look.step():
+    test_queue._not_before = 0.0
+    if not test_queue.step():
         return False
-    _until(lambda: not allday.active())
+    _until(lambda: not test_queue.active())
     return True
 
 
@@ -207,11 +206,11 @@ def test_it_can_never_reach_the_crown(client, looks):
 def test_stopping_mid_chain_puts_the_settings_back(client, looks, night):
     looks.on_leg = lambda n: "wait" if n == 3 else "measured"
     _tonight(client) if night else _start(client)
-    assert first_look.step()
+    assert test_queue.step()
     _until(lambda: len(looks.legs) == 3)
     assert client.get("/api/first-look").json()["state"] == "testing"
     client.post("/api/first-look/stop")
-    _until(lambda: not allday.active())
+    _until(lambda: not test_queue.active())
     assert _is_home(looks) and _owed() == 0
     assert _look().note == "You stopped it." and not _go()
 
@@ -262,8 +261,8 @@ def test_a_restart_mid_chain_puts_the_settings_back(client, looks, live, sure):
     if live == "SQM off":
         mock_mod.MockProvider.set_pipe_enabled(looks, looks.pipe_states()[0]["uuid"], False)
     mock_mod._OVERRIDES["quantum"] = {"the step's own": 4000, "the one before": 3000, "SQM off": 5000 if not sure else BASE}[live]
-    allday.reset()
-    allday.keep_promises()
+    test_queue.reset()
+    test_queue.keep_promises()
     assert _is_home(looks) and _owed() == 0
 
 
@@ -278,7 +277,7 @@ def test_a_switch_that_times_out_is_never_reissued(client, looks, lands, night):
             at_fault.append(len(writes()))
             looks.fail_next("timeout", land=lands)
         if n == 4:
-            allday._stop = "enough"
+            test_queue._stop = "enough"
         return "measured"
 
     looks.on_leg = leg
@@ -300,13 +299,13 @@ def test_a_firewall_that_reboots_gets_the_settings_when_it_returns(client, looks
     looks.on_leg = lambda n: looks.dark(500) or "measured" if n == 3 else "measured"
     _start(client)
     assert _go()
-    assert _owed() == 1 and not allday._may_start()
-    allday._owes = None
-    allday.keep_promises()  # still dark
+    assert _owed() == 1 and not test_queue._may_start()
+    test_queue._owes = None
+    test_queue.keep_promises()  # still dark
     assert _owed() == 1
     looks.dark(0)
-    allday._retry_at = 0.0
-    allday.keep_promises()
+    test_queue._retry_at = 0.0
+    test_queue.keep_promises()
     assert _is_home(looks) and _owed() == 0
 
 
@@ -379,7 +378,7 @@ def test_the_booking_is_the_races_own_hours(client, looks):
         look = _look()
         assert lab.as_utc(look.ends_at) == start + timedelta(hours=6)
         if ahead > 0:
-            assert lab.as_utc(look.starts_at) == start and not first_look.step() and not first_look.has_tonight()
+            assert lab.as_utc(look.starts_at) == start and not test_queue.step() and not first_look.has_tonight()
         else:
             assert first_look.has_tonight()
 
@@ -388,7 +387,7 @@ def test_nothing_starts_before_the_booked_time(client, looks):
     _tonight(client)
     with session_scope() as s:
         s.query(FirstLookPass).one().starts_at = datetime.now(timezone.utc) + timedelta(hours=1)
-    assert not first_look.step() and not first_look.has_tonight()
+    assert not test_queue.step() and not first_look.has_tonight()
     assert client.get("/api/first-look").json()["state"] == "booked"
 
 
@@ -440,8 +439,8 @@ def test_a_night_booked_before_the_update_carries_on_after_it(client, looks):
     with engine.begin() as conn:
         conn.execute(text("ALTER TABLE first_look_passes DROP COLUMN loads"))
     init_db()
-    allday.reset()
-    allday.keep_promises()  # as at every start
+    test_queue.reset()
+    test_queue.keep_promises()  # as at every start
     assert first_look.has_tonight() and _look().loads == 1
     looks.on_leg = lambda n: "measured" if n < 7 else client.post("/api/first-look/stop") and "stopped"
     assert _go()

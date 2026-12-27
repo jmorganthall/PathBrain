@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from pydantic import SecretStr
 
-from pathbrain import coordinator, desktop, forced_test, job_queue, lab, lab_loads, test_plans
+from pathbrain import coordinator, desktop, forced_test, job_queue, lab, lab_loads, test_plans, test_queue
 from pathbrain.config import get_settings
 from pathbrain.config_store import save_config
 from pathbrain.database import session_scope
@@ -152,7 +152,7 @@ def test_no_window_opens_long_after_it_was_asked_for(client):
 def test_settings_that_change_during_it_drop_it(client, monkeypatch):
     rid = _begin(client)
     _ask(client, measuring=rid)
-    monkeypatch.setattr(forced_test, "fingerprint", lambda s: "moved")
+    monkeypatch.setattr(test_queue, "fingerprint", lambda s: "moved")
     client.post("/api/lab/samples", headers=AUTH, json={"window_id": rid, "device": "PC", "records": [_rec("reddit.com")]})
     _wait(lambda: not forced_test.active())
     assert forced_test.current().state == "failed"

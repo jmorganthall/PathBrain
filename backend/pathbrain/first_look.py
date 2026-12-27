@@ -19,8 +19,8 @@ A person starts each pass, in one of two ways:
 - **Tonight**: in the nightly race's hours, instead of the race, over and over until they end,
   with SQM off in the list.
 
-The switching, the record of what is owed to the firewall, and putting the settings back are
-all-day testing's (`allday`), including after an error, a stop or a restart.
+It is a source of tests (`test_queue`), asked before all-day testing. The switching, the record of
+what is owed to the firewall, and putting the settings back are the queue's.
 """
 from __future__ import annotations
 
@@ -34,26 +34,26 @@ from statistics import mean, median
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import allday, coordinator, desktop, device_times, duel, known_good, lab, lab_pairs, link_watch, pc_order, profile_names
+from . import allday, desktop, device_times, duel, known_good, lab, lab_pairs, pc_order, profile_names, test_queue
 from .allday import _settings_of
 from .config_store import get_config
 from .database import session_scope
 from .domain.allday import AlldayProfile
 from .domain.first_look import (FirstLookAsk, FirstLookChoice, FirstLookNeighbor, FirstLookPlan, FirstLookRow,
                                 FirstLookView)
-from .domain.lab import PAIR_GAP_MINUTES, LabConfig, WindowReading
-from .firewall_write import reshape, unshape
+from .domain.lab import PAIR_GAP_MINUTES, WindowReading
+from .domain.test_queue import Ask, Home, Tests, Want
 from .logging_config import get_logger
 from .models import FirstLookPass, FirstLookTurn, LabSample, Run, RunStatus
-from .providers import get_provider
 from .schedule import next_daily
-from .session_runtime import describe_failure
 from .settings_overrides import effective_fingerprint
 from .settings_profile import (SQM_OFF_FINGERPRINT, fingerprint, is_sqm_off_profile, normalize, plan_apply,
                                unreachable_fields)
 from .shaper_fields import FIELD_LABELS
 
 log = get_logger("first_look")
+
+NAME = "The first look"
 
 #: Tests older than this no longer show, and no longer order anything.
 DAYS = 30
@@ -76,6 +76,10 @@ _known: dict[str, list[dict]] = {}
 
 class CannotLook(ValueError):
     """It can't start; the message says why."""
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 # ── Who ─────────────────────────────────────────────────────────────────────────────────
@@ -122,13 +126,13 @@ def _window(session: Session) -> tuple[datetime, datetime] | None:
     if start is None:
         return None
     start = start.astimezone(timezone.utc)  # stored without a zone, and read back as UTC
-    lasts, now = timedelta(minutes=race["duration_minutes"]), allday._now()
+    lasts, now = timedelta(minutes=race["duration_minutes"]), _now()
     under_way = start - timedelta(days=1) + lasts
     return (now, under_way) if under_way - now > NIGHT_LEFT else (start, start + lasts)
 
 
 def plan(session: Session, top: int) -> FirstLookPlan:
-    live = allday._read_live()
+    live = test_queue.read_live()
     home = fingerprint(normalize(live))
     quiet, raced = known_good.quiet_fields(session), _raced(session)
     field = _field(session)
@@ -202,7 +206,7 @@ def start(session: Session, ask: FirstLookAsk) -> None:
     _add_round(session, look, chosen)
     session.commit()
     if not ask.tonight:
-        allday._not_before = 0.0
+        test_queue.hurry()
     log.info("First look %s: %d profiles, %s", look.id, len(chosen), "tonight" if ask.tonight else "now")
 
 
@@ -212,18 +216,18 @@ def stop(session: Session) -> None:
     if look is not None:
         _finish(session, look, "You stopped it.")
         session.commit()
-    allday.halt("The first look was stopped.", look=True)
+    test_queue.halt(NAME, "The first look was stopped.")
 
 
 def _finish(session: Session, look: FirstLookPass, note: str | None = None) -> None:
-    look.finished_at, look.note = allday._now(), note
+    look.finished_at, look.note = _now(), note
     log.info("First look %s ended%s", look.id, f": {note}" if note else "")
 
 
 def has_tonight() -> bool:
     """Does a first look have tonight's race hours? Asked when the race is due."""
     with session_scope() as session:
-        look, now = _open(session), allday._now()
+        look, now = _open(session), _now()
         return (look is not None and look.starts_at is not None and look.ends_at is not None
                 and lab.as_utc(look.starts_at) <= now + timedelta(minutes=5) and now < lab.as_utc(look.ends_at))
 
@@ -251,7 +255,7 @@ def _next(look_id: int, *, picking_up: bool) -> tuple[int, str] | None:
         look = session.get_one(FirstLookPass, look_id)
         if look.finished_at is not None:
             return None
-        now, turns = allday._now(), _turns(session, look)
+        now, turns = _now(), _turns(session, look)
         if look.ends_at is not None and now >= lab.as_utc(look.ends_at):
             _finish(session, look)
             return None
@@ -273,52 +277,28 @@ def _next(look_id: int, *, picking_up: bool) -> tuple[int, str] | None:
         return due[0].id, due[0].fingerprint
 
 
-def step(*, hold: bool = False) -> bool:
-    """Scheduler tick: carry on with a first look, if a PC is free for it. True when it did."""
-    if hold or not allday._may_start():
-        return False
-    now = allday._now()
+def due(session: Session, now: datetime) -> Ask | None:
+    look = _open(session)
+    if look is None:
+        return None
+    if look.ends_at is not None and now >= lab.as_utc(look.ends_at):
+        _finish(session, look)
+        return None
+    if look.starts_at is not None and now < lab.as_utc(look.starts_at):
+        return None
+    return Ask(device=look.device, loads_per_site=look.loads, times_switches=True)
+
+
+def failed(why: str) -> None:
+    """Like the race, a night doesn't end on one bad switch. A day does."""
     with session_scope() as session:
         look = _open(session)
-        if look is None:
-            return False
-        if look.ends_at is not None and now >= lab.as_utc(look.ends_at):
-            _finish(session, look)
-            return False
-        if look.starts_at is not None and now < lab.as_utc(look.starts_at):
-            return False
-        device, _why = allday._waiting_for(session, now, look.device)
-        if device is None:
-            return False
-        look.device = device
-        look_id = look.id
-        cfg = lab.lab_config(get_config(session)).model_copy(update={"device": device, "loads_per_site": look.loads})
-    allday._launch(_drive, look_id, device, cfg, look=True)
-    return True
-
-
-def _drive(look_id: int, device: str, cfg: LabConfig) -> None:
-    watching = link_watch.status()["running"]
-    try:
-        with coordinator.try_hold(allday.OWNER) as lease:
-            if not watching:
-                link_watch.start()  # pings only: what each switch does to the connection
-            _chain(look_id, device, cfg, lease)
-    except coordinator.CoordinatorBusy:
-        pass  # something else got there first
-    except coordinator.LeaseRevoked as exc:
-        log.error("The first look lost the pipeline; the settings go back when it is free: %s", exc)
-    except Exception as exc:  # noqa: BLE001 — recorded, never crash the thread
-        log.exception("First look %s: an error on the firewall", look_id)
-        if _at_night(look_id):  # like the race, a night doesn't end on one bad switch
-            allday._wait(allday.RETRY_MINUTES)
-        else:
-            _close(look_id, describe_failure(exc))
-            allday._give_up_today(describe_failure(exc))
-    finally:
-        if not watching and not link_watch.config()["enabled"]:
-            link_watch.stop()
-        allday._landed()
+        if look is not None and look.ends_at is not None:
+            test_queue.wait(test_queue.RETRY_MINUTES)
+            return
+        if look is not None:
+            _finish(session, look, why)
+    allday.give_up_today(why)
 
 
 def _close(look_id: int, note: str | None = None) -> None:
@@ -326,11 +306,6 @@ def _close(look_id: int, note: str | None = None) -> None:
         look = session.get_one(FirstLookPass, look_id)
         if look.finished_at is None:
             _finish(session, look, note)
-
-
-def _at_night(look_id: int) -> bool:
-    with session_scope() as session:
-        return session.get_one(FirstLookPass, look_id).ends_at is not None
 
 
 def _mark(turn_id: int, **fields) -> None:
@@ -348,75 +323,37 @@ def _failed_once_more(turn_id: int, why: str) -> None:
             turn.skipped = why
 
 
-def _may_go_on(device: str) -> bool:
+def tests(home: Home, device: str | None) -> Tests:
+    """One profile after another until the list is done."""
     with session_scope() as session:
-        return allday._stop is None and allday._waiting_for(session, allday._now(), device)[0] == device
-
-
-def _chain(look_id: int, device: str, cfg: LabConfig, lease: coordinator.Lease) -> None:
-    """One profile after another until the list is done or something else waits, then the live
-    settings back."""
-    provider = get_provider()
-    live = allday._at_home = provider.discover()
-    baseline = normalize(live)
-    home = on = fingerprint(baseline)
-    if is_sqm_off_profile(home, baseline):
+        look = _open(session)
+        if look is None:
+            return
+        look.device = device
+        look_id = look.id
+    if home.sqm_off:
         _close(look_id, "SQM is off on your firewall, so there was nothing to go back to.")
         return
-    owed: int | None = None  # the open record of what the firewall is owed
-    failed: Exception | None = None
-    note: str | None = None
-    turn_id, tested = None, 0
-    before = _last_test(look_id)
-    try:
-        while (tested == 0 or _may_go_on(device)) and (due := _next(look_id, picking_up=tested == 0)) is not None:
-            turn_id, fp = due
-            allday._check(lease)
-            if fingerprint(normalize(provider.discover())) != on:
-                raise allday._ChangedByHand("The firewall settings were changed.")
-            if fp != on:
-                target, wont = _settings_to_reach(fp, live, home, baseline)
-                if wont:
-                    _mark(turn_id, skipped=wont)
-                    continue
-                owed = allday._open_pair(device, home, fp, baseline, look=True)
-                try:
-                    _put_on(provider, owed, fp, target, baseline, was_off=on == SQM_OFF_FINGERPRINT)
-                except allday._NotTaken as exc:
-                    log.warning("First look %s: %s", look_id, exc)
-                    _mark(turn_id, skipped="The firewall read back as another profile.")
-                    on = fingerprint(normalize(provider.discover()))
-                    continue
-                on = fp
-                allday._settle(lease)
-            run_id = allday._measure(
-                provider, fp, device, cfg, lease, label=f"First look · {_name(fp)}",
-                notes=f"First look {look_id}, on {device}", kept_as=RunStatus.FIRST_LOOK)
-            _mark(turn_id, run_id=run_id)
+    before, picking_up = _last_test(look_id), True
+    while (due_now := _next(look_id, picking_up=picking_up)) is not None:
+        turn_id, fp = due_now
+        settings, wont = _settings_to_reach(fp, home)
+        if wont:
+            _mark(turn_id, skipped=wont)
+            continue
+        got = yield Want(fingerprint=fp, settings=settings, label=f"First look · {_name(fp)}",
+                         notes=f"First look {look_id}, on {device}", kept_as=RunStatus.FIRST_LOOK)
+        if got.run_id is not None:
+            _mark(turn_id, run_id=got.run_id)
             if before is not None:
                 with session_scope() as session:
-                    lab_pairs.record(session, before, run_id, "first_look")
-            before = run_id
-            tested += 1
-    except coordinator.LeaseRevoked:
-        raise  # `allday.keep_promises` puts the settings right once the pipeline is free
-    except (allday._Halted, allday._ChangedByHand) as exc:
-        note = str(exc)
-        if allday._stop is None:
-            allday._wait(allday.RETRY_MINUTES)
-            if turn_id is not None:
-                _failed_once_more(turn_id, note)
-    except Exception as exc:  # noqa: BLE001 — told after the settings are back
-        failed, note = exc, describe_failure(exc)
-        if turn_id is not None:
-            _failed_once_more(turn_id, note)
-    lease.check()
-    if owed is not None:
-        allday._restoring = True
-        allday._put_back(provider, owed, note)
-    if failed is not None:
-        raise failed
-    log.info("First look %s: %d tested, then your settings back. %s", look_id, tested, note or "")
+                    lab_pairs.record(session, before, got.run_id, "first_look")
+            before, picking_up = got.run_id, False
+        elif got.refused:
+            _mark(turn_id, skipped=got.why)
+        else:
+            _failed_once_more(turn_id, got.why)
+            return
 
 
 def _last_test(look_id: int) -> int | None:
@@ -430,14 +367,12 @@ def _name(fp: str) -> str:
         return profile_names.names_for(session, [fp])[fp]
 
 
-def _settings_to_reach(fp: str, live, home: str, baseline: list[dict]) -> tuple[list[dict], str | None]:
+def _settings_to_reach(fp: str, home: Home) -> tuple[list[dict], str | None]:
     """``(its settings, why it is passed over)``. SQM off has none of its own."""
-    if fp == SQM_OFF_FINGERPRINT:
-        return baseline, None
-    if fp == home:
-        return baseline, None
+    if fp in (SQM_OFF_FINGERPRINT, home.fingerprint):
+        return home.baseline, None
     target = _known[fp] if fp in _known else _settings_of(fp)
-    writes = _switches(fp, target, live, home)
+    writes = _switches(fp, target, home.live, home.fingerprint)
     if writes is None or target is None:
         return [], "This firewall can't be put on it any more."
     with session_scope() as session:
@@ -445,20 +380,6 @@ def _settings_to_reach(fp: str, live, home: str, baseline: list[dict]) -> tuple[
     if loud:
         return [], f"Switching its {', '.join(sorted(FIELD_LABELS[f] for f in loud))} interrupted the connection."
     return target, None
-
-
-def _put_on(provider, owed: int, fp: str, target: list[dict], baseline: list[dict], *, was_off: bool) -> None:
-    if fp == SQM_OFF_FINGERPRINT:
-        unshape(provider)
-        if fingerprint(normalize(provider.discover())) != SQM_OFF_FINGERPRINT:
-            raise allday._NotTaken("The firewall did not turn SQM off.")
-        allday._edit(owed, unsure=False)
-        return
-    if was_off:
-        reshape(provider, baseline)
-        if fingerprint(normalize(provider.discover())) == SQM_OFF_FINGERPRINT:
-            raise RuntimeError("The firewall did not turn SQM back on.")
-    allday._switch(provider, owed, target, fp)
 
 
 # ── What it found ───────────────────────────────────────────────────────────────────────
@@ -526,7 +447,7 @@ def view(session: Session) -> FirstLookView:
     rows = _rows(session)
     if look is None:
         return FirstLookView(state="none", says="", done=0, total=0, rows=rows, skipped=[])
-    turns, now = _turns(session, look), allday._now()
+    turns, now = _turns(session, look), _now()
     done, over = sum(t.run_id is not None for t in turns), [t for t in turns if t.skipped is not None]
     names = profile_names.names_for(session, [t.fingerprint for t in over])
     left = sum(t.run_id is None and t.skipped is None for t in turns)
@@ -535,19 +456,20 @@ def view(session: Session) -> FirstLookView:
         return FirstLookView(state=state, says=says, done=done, total=len(turns) - len(over), rows=rows,
                              skipped=[f"{names[t.fingerprint]}: {t.skipped}" for t in over], seconds_left=seconds)
 
-    if allday._looking and (allday._restoring or allday._stop is not None):
+    mine = test_queue.serving() == NAME
+    if mine and test_queue.putting_back():
         return say("restoring", "Putting your settings back.")
-    if allday._owes and not allday._running:
+    if test_queue.owes():
         return say("restoring", "Your settings are not back yet: the firewall didn't take them. Trying again every 2 minutes.")
     if look.finished_at is not None:
         return say("stopped", look.note) if look.note else say("done", "Done.")
     if look.starts_at is not None and now < lab.as_utc(look.starts_at):
         return say("booked", "Booked for tonight, instead of the race.")
     seconds = left * _turn_s(session, look.device, look.loads) if look.ends_at is None else None
-    if allday._looking:
+    if mine:
         return say("testing", "Testing now.", seconds)
-    _device, why = allday._waiting_for(session, now, look.device)
+    _device, why = test_queue.waiting_for(session, now, look.device)
     return say("waiting", why or "The next test starts within a few minutes.", seconds)
 
 
-__all__ = ["CannotLook", "has_tonight", "leaders", "plan", "start", "step", "stop", "view"]
+__all__ = ["CannotLook", "due", "failed", "has_tonight", "leaders", "plan", "start", "stop", "tests", "view"]

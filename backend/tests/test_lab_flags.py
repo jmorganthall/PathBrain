@@ -14,7 +14,7 @@ from sqlalchemy import select
 from pathbrain import lab, lab_pairs
 from pathbrain.database import session_scope
 from pathbrain.domain.lab import FLAG_WORDS, LabRecord, LoadFlag
-from pathbrain.models import LabSample, Run, RunStatus
+from pathbrain.models import LabPair, LabSample, Run, RunStatus
 
 START = datetime.now(timezone.utc) - timedelta(hours=2)
 
@@ -22,6 +22,7 @@ START = datetime.now(timezone.utc) - timedelta(hours=2)
 @pytest.fixture(autouse=True)
 def _clean():
     with session_scope() as s:
+        s.query(LabPair).delete()  # a deleted run's number is used again
         s.query(LabSample).delete()
 
 

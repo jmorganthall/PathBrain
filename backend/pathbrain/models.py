@@ -1435,9 +1435,10 @@ class TestingHoursSetting(Base):
 
 
 class AlldayPair(Base):
-    """One pair of all-day testing (`allday`): the settings that were live and a rival, measured
-    back to back on one PC. ``baseline`` is what goes back on the firewall. While ``finished_at``
-    is empty the firewall may still be on the rival, and PathBrain owes putting it back."""
+    """What the test queue owes the firewall (`test_queue`): the settings that were live, and the
+    other profile its tests may leave on. ``baseline`` is what goes back. While ``finished_at`` is
+    empty the firewall may still be on the other one. All-day testing counts its pairs here too
+    (``measured``)."""
 
     __tablename__ = "allday_pairs"
 
