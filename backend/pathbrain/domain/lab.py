@@ -287,6 +287,7 @@ class LabTurn(BaseModel):
     pages: int = 0  # pages in the round. 0: not reported
     heard: float = 0.0  # when the PC last said so, on the monotonic clock
     ready_at: float = 0.0  # no page may load before this, on the monotonic clock
+    stagger_ms: Optional[int] = None  # `LabWindow.stagger_ms`
     started: bool = False
     done: bool = False
     abandoned: bool = False

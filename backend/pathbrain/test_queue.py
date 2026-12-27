@@ -96,9 +96,9 @@ def reset() -> None:
 
 def _sources() -> Sequence[Source]:
     """Who may want tests, the first to be served first."""
-    from . import allday, first_look, nas_trial, night  # they import this module
+    from . import allday, first_look, nas_trial, night, stagger_trial  # they import this module
 
-    return (first_look, nas_trial, night, allday)
+    return (first_look, nas_trial, stagger_trial, night, allday)
 
 
 # ── What it is doing ────────────────────────────────────────────────────────────────────
@@ -499,7 +499,7 @@ def _measure(provider, want: Want, device: str | None, cfg: LabConfig, lease: co
         there = desktop.seen(device) if want.forced else None
         outcome = "not_started" if want.forced and there is None else desktop.give_turn(
             run_id, cfg.model_copy(update={"device": device}), forced=there, ready_at=ready_at,
-            stopped=stopped, beat=lease.beat)
+            stagger_ms=want.stagger_ms, stopped=stopped, beat=lease.beat)
         lease.check()
         if outcome == "abandoned":
             wait(SHOOED_MINUTES)

@@ -61,6 +61,9 @@ class RunStatus(str, enum.Enum):
     #: The PC's page loads count for the profile (`lab.FINISHED`), the NAS's never do
     #: (`LabSample.trial`), and the head-to-heads the crown is decided from read neither.
     NAS_TRIAL = "nas_trial"
+    #: A finished turn of the staggered-loading experiment (`stagger_trial`). It judges a way of loading
+    #: pages, so its loads are kept and count for nothing.
+    STAGGER_TRIAL = "stagger_trial"
 
 
 class Run(Base):
