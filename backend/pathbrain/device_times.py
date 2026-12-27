@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from . import desktop
 from .domain.lab import LabConfig, LabRecord, RoundTimes
 from .iteration_cost import _as_utc as _utc, estimate_ms
-from .lab import FINISHED, JUDGED, _parse
+from .lab import FINISHED, _parse
 from .models import LabSample, Run, RunStatus
 
 #: How many of the latest rounds count, so a new extension or a new PC part shows up soon.
@@ -61,7 +61,7 @@ def _rounds(session: Session, device: str | None, *, own: bool, forced: bool | N
     if forced:
         kind = or_(Run.status == RunStatus.FORCED, and_(kind, loads.where(LabSample.any_time).exists()))
     elif forced is not None:
-        kind = and_(Run.status.in_(JUDGED), loads.where(LabSample.any_time.is_(False)).exists())
+        kind = and_(kind, Run.status != RunStatus.FORCED, loads.where(LabSample.any_time.is_(False)).exists())
     runs = session.execute(
         select(Run.id, Run.started_at, Run.finished_at, Run.per_iteration_ms, Run.iterations_completed)
         .where(kind, Run.started_at.is_not(None), Run.finished_at.is_not(None), loads.exists())

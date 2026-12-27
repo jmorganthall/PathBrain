@@ -148,8 +148,9 @@ def load_condition(run: Run, sample: LabSample) -> str | None:
 
 #: Runs whose page loads count for the profile they ran on: finished, with the firewall's settings
 #: read before and after. Head-to-heads take ``JUDGED`` ones only (`window_readings`): a forced
-#: test has no back-to-back partner, and someone may have been using the PC.
-FINISHED = (*JUDGED, RunStatus.FORCED)
+#: test has no back-to-back partner, and someone may have been using the PC. A first look is one
+#: test each, for deciding where to look next (`first_look`), not for picking a winner.
+FINISHED = (*JUDGED, RunStatus.FORCED, RunStatus.FIRST_LOOK)
 
 
 def why_not_counted(rec: LabRecord, run: Run, fingerprint: str | None) -> str | None:
@@ -255,7 +256,8 @@ def _matched(x: WindowReading, y: WindowReading) -> tuple[WindowReading, WindowR
 
 
 def window_readings(session: Session, fingerprints: set[str] | None, *, days: int = 7,
-                    now: datetime | None = None) -> list[WindowReading]:
+                    now: datetime | None = None,
+                    statuses: Collection[RunStatus] = JUDGED) -> list[WindowReading]:
     """Each completed run's per-site medians, oldest first, for the head-to-heads: a forced
     test's loads count for its profile but never reach this. Only loads that count
     (`summary`'s rules) go into a median. Read from raw every time, so nothing derived is
@@ -268,7 +270,7 @@ def window_readings(session: Session, fingerprints: set[str] | None, *, days: in
     rows = session.execute(
         select(LabSample, Run, effective_fingerprint().label("fp"))
         .join(Run, LabSample.run_id == Run.id)
-        .where(Run.status.in_(JUDGED), LabSample.received_at >= since)
+        .where(Run.status.in_(statuses), LabSample.received_at >= since)
         .order_by(LabSample.id)
     ).all()
     runs: dict[int, tuple[Run, str, LabSample]] = {}

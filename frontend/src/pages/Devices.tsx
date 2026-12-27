@@ -20,6 +20,7 @@ import type { DevicesView, PcLink, TestDevice, TestingHours, TestPlan } from "..
 import ForceTestDialog from "../components/ForceTestDialog";
 import ConnectBrowser, { JustConnected } from "../components/ConnectBrowser";
 import AlldayCard from "../components/AlldayCard";
+import FirstLook from "../components/FirstLook";
 import DeviceRow, { forcing } from "../components/DeviceRow";
 import { ExtensionDownloadIcon } from "../components/ExtensionDownload";
 import LabArrivalsCard from "../components/LabArrivalsCard";
@@ -182,6 +183,7 @@ export default function Devices() {
             ))}
             <ConnectBrowser sites={view.sites} devices={view.devices} />
           </Card>
+          <FirstLook onError={setToast} />
           <AlldayCard onError={setToast} />
           <LabArrivalsCard compact />
           <Card>
