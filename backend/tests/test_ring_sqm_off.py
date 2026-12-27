@@ -9,6 +9,7 @@ import pytest
 
 from pathbrain import duel as duel_mod, firewall_write
 from pathbrain.database import session_scope
+from pathbrain.domain.lab import Matchups
 from pathbrain.models import Duel, DuelStatus
 from pathbrain.providers.base import ConfigProvider, FqCodelConfig
 from pathbrain.settings_profile import SQM_OFF_FINGERPRINT, normalize
@@ -75,6 +76,22 @@ def test_shaping_off_against_shaping_on_can_always_differ():
     off = [{**pipe, "enabled": False} for pipe in shaped]  # same inert fields, pipes off
     books = {"crown": {"settings": shaped}, SQM_OFF_FINGERPRINT: {"settings": off}}
     assert duel_mod._bout_cannot_differ(books, SQM_OFF_FINGERPRINT, "crown") is None
+    field = {"profiles": [{"fingerprint": fp, **p} for fp, p in books.items()]}
+    assert duel_mod.undecidable_bouts(field, "crown", [SQM_OFF_FINGERPRINT]) == {}
+
+
+@pytest.mark.parametrize("inert", [{}, {"flows": 4096}])
+def test_sqm_off_is_first_in_the_pcs_line_whatever_settings_its_pipes_still_hold(inert):
+    """Live on Dec 27: SQM off was missing from the line, because the settings its switched-off
+    pipes still hold were compared as if they were in force."""
+    shaped = normalize(Pipes().discover())
+    off = [{**pipe, "enabled": False, **inert} for pipe in shaped]
+    other = [{**pipe, "quantum": 3000} for pipe in shaped]
+    field = {"profiles": [{"fingerprint": fp, "settings": pipes} for fp, pipes in
+                          (("crown", shaped), ("other", other), (SQM_OFF_FINGERPRINT, off))]}
+    with session_scope() as s:
+        line = duel_mod._pc_line_up(s, field, "crown", shaped, {}, Matchups(days=7))
+    assert [c.fingerprint for c in line] == [SQM_OFF_FINGERPRINT, "other"]
 
 
 def _fought(s, days_ago: float, verdict: str = "incumbent"):
