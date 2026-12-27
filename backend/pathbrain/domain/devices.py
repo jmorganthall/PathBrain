@@ -100,6 +100,8 @@ class TestDevice(BaseModel):
     last_forced: Optional[ForcedResult] = None  # None means it never finished a forced test
     #: It was connected with Connect this browser, so it has a key of its own to take back.
     has_key: bool = False
+    #: Being tried out: only Force test now uses it, and its loads never count for a profile.
+    trial: bool = False
     link: Optional[PcLink] = None  # as set by a person. None means the server, or not set
     hours: Optional[TestingHours] = None  # None means the server, or any time it is idle
     opens_at: Optional[datetime] = None  # when its next hours begin. None: they are on, or it has none

@@ -49,7 +49,7 @@ from .config_store import get_config, save_config
 from .database import session_scope
 from .domain.allday import (AlldayConfig, AlldayDetail, AlldayProfile, AlldayResult, AlldaySet, AlldayView)
 from .domain.lab import HeadToHead, LabConfig, Matchups
-from .firewall_write import apply_changes
+from .firewall_write import apply_changes, reshape
 from .logging_config import get_logger
 from .models import AlldayPair, FirewallWrite, Run, RunStatus
 from .providers import get_provider
@@ -85,6 +85,7 @@ PICKS_S = 600.0
 
 _lock = threading.Lock()
 _running = False
+_looking = False  # what runs is a first look (`first_look`), which borrows this module's switching
 _restoring = False
 _stop: str | None = None
 _not_before = 0.0  # monotonic
@@ -102,15 +103,19 @@ class _Halted(Exception):
     """The pair ends early, for a reason that is nobody's fault."""
 
 
+class _NotTaken(RuntimeError):
+    """The firewall answered, but reads as another profile than the one written."""
+
+
 class _ChangedByHand(Exception):
     """The firewall is on neither of the pair's profiles: somebody else set it."""
 
 
 def reset() -> None:
     """Forget everything (tests)."""
-    global _running, _restoring, _stop, _not_before, _retry_at, _owes, _picks, _at_home
+    global _running, _looking, _restoring, _stop, _not_before, _retry_at, _owes, _picks, _at_home
     with _lock:
-        _running = _restoring = False
+        _running = _looking = _restoring = False
         _at_home = None
         _stop, _not_before, _retry_at, _owes, _picks = None, 0.0, 0.0, None, None
 
@@ -175,11 +180,11 @@ def resume(session: Session) -> None:
     save_config(session, {"allday": {"paused_until": None, "paused_because": None}})
 
 
-def halt(reason: str) -> None:
-    """End the pair under way, if any, and put the settings back."""
+def halt(reason: str, *, look: bool = False) -> None:
+    """End the pair under way (``look``: the first look), if any, and put the settings back."""
     global _stop
     with _lock:
-        if _running:
+        if _running and _looking == look:
             _stop = reason
 
 
@@ -241,10 +246,13 @@ def _next_rival(session: Session, home: str, rivals: list[str]) -> tuple[str, bo
 # ── When ────────────────────────────────────────────────────────────────────────────────
 
 
-def _waiting_for(session: Session, now: datetime) -> tuple[str | None, str | None]:
-    """``(the PC a pair would use, why none starts now)``; one of them is None."""
+def _waiting_for(session: Session, now: datetime, only: str | None = None) -> tuple[str | None, str | None]:
+    """``(the PC a pair would use, why none starts now)``; one of them is None. ``only``: no PC
+    but this one will do."""
     config = get_config(session)
     cfg = lab.lab_config(config)
+    if only is not None:
+        cfg = cfg.model_copy(update={"device": only})
     if not cfg.enabled:
         return None, "Testing on PCs is off."
     if duel.active():
@@ -279,11 +287,29 @@ def _no_pc(session: Session, cfg: LabConfig, now: datetime) -> str:
     return "Waiting for a PC to come online."
 
 
+def _may_start() -> bool:
+    return not _running and _owes is False and time.monotonic() >= _not_before
+
+
+def _launch(target: Callable[..., None], *args, look: bool = False) -> None:
+    global _running, _looking, _stop
+    with _lock:
+        _running, _looking, _stop = True, look, None
+    threading.Thread(target=target, args=args, name="pathbrain-allday", daemon=True).start()
+
+
+def _landed() -> None:
+    """The thread that switches is done."""
+    global _running, _looking, _restoring, _at_home
+    with _lock:
+        _running = _looking = _restoring = False
+        _at_home = None
+
+
 def step(*, hold: bool = False) -> bool:
     """Scheduler tick: start a pair if one is due. True when it did. ``hold``: the server is short
     of memory or busy, so nothing scheduled may start."""
-    global _running, _stop
-    if hold or _running or _owes is not False or time.monotonic() < _not_before:
+    if hold or not _may_start():
         return False
     now = _now()
     with session_scope() as session:
@@ -294,9 +320,7 @@ def step(*, hold: bool = False) -> bool:
         if device is None:
             return False
         lab_cfg = lab.lab_config(get_config(session)).model_copy(update={"device": device})
-    with _lock:
-        _running, _stop = True, None
-    threading.Thread(target=_drive, args=(device, lab_cfg), name="pathbrain-allday", daemon=True).start()
+    _launch(_drive, device, lab_cfg)
     return True
 
 
@@ -309,7 +333,6 @@ def _wait(minutes: float) -> None:
 
 
 def _drive(device: str, lab_cfg: LabConfig) -> None:
-    global _running, _restoring, _at_home
     try:
         with coordinator.try_hold(OWNER) as lease:
             _set(device, lab_cfg, lease)
@@ -321,9 +344,7 @@ def _drive(device: str, lab_cfg: LabConfig) -> None:
         log.exception("All-day testing: a pair failed")
         _give_up_today(describe_failure(exc))
     finally:
-        with _lock:
-            _running = _restoring = False
-            _at_home = None
+        _landed()
 
 
 def _give_up_today(why: str) -> None:
@@ -365,16 +386,18 @@ def _go_on(device: str) -> bool:
                 and _waiting_for(session, now)[0] == device)
 
 
-def _open_pair(device: str, home: str, rival: str, baseline: list[dict]) -> int:
+def _open_pair(device: str, home: str, rival: str, baseline: list[dict], *, look: bool = False) -> int:
     """A new pair on record. One still open is this set's first pair, on the same rival: it closes
-    in the same step, so at no moment is the firewall away from home without a pair that says so."""
+    in the same step, so at no moment is the firewall away from home without a pair that says so.
+    ``look``: a step of the first look. The one still open is its step before, on another profile,
+    so the new one starts out ``unsure``."""
     global _owes
     with session_scope() as session:
-        for before in session.scalars(select(AlldayPair).where(
-                AlldayPair.finished_at.is_(None), AlldayPair.rival_fingerprint == rival,
-                AlldayPair.home_fingerprint == home)):
+        still_open = select(AlldayPair).where(AlldayPair.finished_at.is_(None), AlldayPair.home_fingerprint == home)
+        for before in session.scalars(still_open if look else still_open.where(AlldayPair.rival_fingerprint == rival)):
             before.finished_at = _now()
-        pair = AlldayPair(device=device, home_fingerprint=home, rival_fingerprint=rival, baseline=baseline)
+        pair = AlldayPair(device=device, home_fingerprint=home, rival_fingerprint=rival, baseline=baseline,
+                          unsure=look, note="A step of the first look." if look else None)
         session.add(pair)
         session.flush()
         pair_id = pair.id
@@ -401,7 +424,8 @@ def _pair(provider, device: str, lab_cfg: LabConfig, lease: coordinator.Lease,
             if reads != fp:
                 _switch(provider, pair_id, settings, fp)
                 _settle(lease)
-            _measure(provider, pair_id, fp, names[fp], device, lab_cfg, lease)
+            _measure(provider, fp, device, lab_cfg, lease, label=f"All-day · {names[fp]}",
+                     notes=f"All-day pair {pair_id}, on {device}")
         _edit(pair_id, measured=True)
     except coordinator.LeaseRevoked:
         raise  # someone else has the firewall now: `keep_promises` puts it right once it is free
@@ -450,7 +474,7 @@ def _switch(provider, pair_id: int, settings: list[dict], fp: str) -> None:
     apply_changes(provider, plan_apply(settings, provider.discover())[0])
     reached = fingerprint(normalize(provider.discover()))
     if reached != fp:
-        raise RuntimeError(f"The firewall did not take profile {fp}; it reads as {reached}.")
+        raise _NotTaken(f"The firewall did not take profile {fp}; it reads as {reached}.")
     _edit(pair_id, unsure=False)
 
 
@@ -463,11 +487,13 @@ _ENDED = {
 }
 
 
-def _measure(provider, pair_id: int, fp: str, name: str, device: str, cfg: LabConfig, lease: coordinator.Lease) -> None:
+def _measure(provider, fp: str, device: str, cfg: LabConfig, lease: coordinator.Lease, *, label: str, notes: str,
+             kept_as: RunStatus = RunStatus.PC_ONLY) -> int:
+    """One turn of the PC on ``fp``, as a run of its own. Returns the run."""
     settings = normalize(provider.discover())
     with session_scope() as session:
-        run = Run(label=f"All-day · {name}", status=RunStatus.RUNNING, iterations=1, started_at=_now(),
-                  settings=settings, settings_fingerprint=fingerprint(settings), notes=f"All-day pair {pair_id}, on {device}")
+        run = Run(label=label, status=RunStatus.RUNNING, iterations=1, started_at=_now(),
+                  settings=settings, settings_fingerprint=fingerprint(settings), notes=notes)
         session.add(run)
         session.flush()
         run_id = run.id
@@ -487,10 +513,11 @@ def _measure(provider, pair_id: int, fp: str, name: str, device: str, cfg: LabCo
             if run.status != RunStatus.RUNNING:
                 problem = problem or "It was cancelled."  # from the jobs menu, which closed the run
             else:
-                run.status = RunStatus.PC_ONLY if problem is None else RunStatus.FAILED
+                run.status = kept_as if problem is None else RunStatus.FAILED
                 run.error, run.finished_at = problem, _now()
     if problem is not None:
         raise _Halted(problem)
+    return run_id
 
 
 # ── Putting the settings back ───────────────────────────────────────────────────────────
@@ -508,7 +535,8 @@ def _put_back(provider, pair_id: int, note: str | None = None) -> None:
     global _owes
     with session_scope() as session:
         pair = session.get_one(AlldayPair, pair_id)
-        baseline, ours = pair.baseline, (pair.home_fingerprint, pair.rival_fingerprint)
+        baseline, home, ours = pair.baseline, pair.home_fingerprint, (pair.home_fingerprint, pair.rival_fingerprint)
+        may_be_off = pair.unsure or is_sqm_off_profile(pair.rival_fingerprint)
         unsure, replaced = pair.unsure, _someone_else_wrote(session, pair)
     live = provider.discover()
     if replaced or (not unsure and fingerprint(normalize(live)) not in ours):
@@ -522,6 +550,11 @@ def _put_back(provider, pair_id: int, note: str | None = None) -> None:
             left = plan_apply(baseline, provider.discover())[0]
             if left:
                 raise RuntimeError(f"The firewall did not take your settings back: {len(left)} still differ.")
+        if may_be_off and is_sqm_off_profile(fingerprint(normalize(live))):  # only the first look turns SQM off
+            _edit(pair_id, unsure=True)
+            reshape(provider, baseline)
+            if fingerprint(normalize(provider.discover())) != home:
+                raise RuntimeError("The firewall did not turn SQM back on.")
     _edit(pair_id, finished_at=_now(), unsure=False, **({"note": note} if note else {}))
     _owes = False
 
@@ -584,17 +617,19 @@ def view(session: Session) -> AlldayView:
         pairs_today=session.scalar(select(func.count(AlldayPair.id)).where(
             AlldayPair.measured.is_(True), AlldayPair.started_at >= now - timedelta(days=1))) or 0)
     rivals = _shown_rivals(session)
-    if _restoring or (_running and _stop is not None):
+    if not _looking and (_restoring or (_running and _stop is not None)):
         return say("restoring", "Putting your settings back.")
     if _owes and not _running:
         return say("restoring", "Your settings are not back yet: the firewall didn't take them. Trying again every 2 minutes.")
-    if _running:
+    if _running and not _looking:
         return say("testing", "Testing a pair now.")
     if not cfg.enabled:
         return say("off", "Off. Nothing switches.")
     if _paused(cfg, now):
         because = f" {cfg.paused_because}" if cfg.paused_because else ""
         return say("paused", f"Paused.{because}", lab.as_utc(cfg.paused_until))
+    if _looking:
+        return say("waiting", "Waiting for the first look.")
     _device, why = _waiting_for(session, now)
     if why is None and not rivals:
         why = "There is no other good profile this firewall can take."

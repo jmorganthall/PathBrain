@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from statistics import median
 
 from sqlalchemy import select
@@ -189,13 +189,28 @@ def starters(old: Mapping[str, list[str]], settings: Mapping[str, list[dict]],
     return out
 
 
+def old_lists(session: Session, field: Mapping[str, dict], ratings: Mapping[str, dict]) -> Mapping[str, list[str]]:
+    """What each old ranking says -> its profiles, best first."""
+    paint = _old_paint_gaps(session)
+    overall = {fp: p[k] for fp, p in field.items() for k in ("prior_overall", "overall")
+               if k in p and p[k] is not None}
+    return {
+        "in the old head-to-head results": _best_first(
+            {fp: r["rating"] for fp, r in ratings.items() if r["rating"] is not None}, field),
+        # Every paint the old ring timed in milliseconds gets its own list.
+        **{f"on old {metric.upper()}": _best_first(gaps, field) for metric, gaps in sorted(paint.items())},
+        "on the old Overall": _best_first(overall, field),
+    }
+
+
 def line_up(session: Session, found: Matchups, defender: str, field: Mapping[str, dict],
-            ratings: Mapping[str, dict], nominated: Mapping[str, str], live: str | None = None) -> list[NextTest]:
+            ratings: Mapping[str, dict], nominated: Mapping[str, str], live: str | None = None,
+            looked: Sequence[str] = ()) -> list[NextTest]:
     """Everyone who could face ``defender``, in the order the PC should test them.
 
     ``field`` is each candidate's profile by fingerprint; ``nominated`` maps the profiles put
     forward for the ring (SQM off on its nights) to the reason; ``live`` is the profile on the
-    firewall now."""
+    firewall now; ``looked`` did better than their neighbors in the first look, best first."""
     said = results(session, found, defender)
     candidates = {fp: p for fp, p in field.items() if fp != defender}
     first = {fp: why for fp, why in nominated.items() if fp in candidates}
@@ -204,18 +219,11 @@ def line_up(session: Session, found: Matchups, defender: str, field: Mapping[str
     if live in candidates and live not in said:
         first.setdefault(live, "it is on the firewall now")
 
-    paint = _old_paint_gaps(session)
-    overall = {fp: p[k] for fp, p in field.items() for k in ("prior_overall", "overall")
-               if k in p and p[k] is not None}
-    old = {
-        "in the old head-to-head results": _best_first(
-            {fp: r["rating"] for fp, r in ratings.items() if r["rating"] is not None}, field),
-        # Every paint the old ring timed in milliseconds gets its own list.
-        **{f"on old {metric.upper()}": _best_first(gaps, field) for metric, gaps in sorted(paint.items())},
-        "on the old Overall": _best_first(overall, field),
-    }
     tested = [defender, *(fp for fp in field if fp in said or fp in first)]
-    new = starters(old, {fp: p["settings"] for fp, p in field.items() if p["settings"]}, tested)
+    new = starters(old_lists(session, field, ratings), {fp: p["settings"] for fp, p in field.items() if p["settings"]}, tested)
+    untested = {fp for fp, _why in new}
+    ahead = [fp for fp in looked if fp in untested]
+    new = [*((fp, "it beat its neighbors in the first look") for fp in ahead), *(n for n in new if n[0] not in ahead)]
 
     out = [NextTest(fingerprint=fp, tier=FIRST, tier_name=TIER_NAMES[FIRST], why=why,
                     result=said[fp].result if fp in said else None) for fp, why in first.items()]

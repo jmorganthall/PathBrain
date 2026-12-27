@@ -29,8 +29,10 @@ SERVER_MEASURES = {"browser": "page loads (headless browser)", "icmp": "ping", "
 def _server(session: Session, cfg: LabConfig) -> TestDevice:
     running = session.scalars(select(Run).where(Run.status == RunStatus.RUNNING)
                               .order_by(Run.started_at.desc()).limit(1)).first()
-    tests, last = session.execute(
-        select(func.count(Run.id), func.max(Run.finished_at)).where(Run.status == RunStatus.COMPLETE)).one()
+    # Both from the index on status and time: the latest finish over every run reads the whole table.
+    tests = session.scalar(select(func.count()).select_from(Run).where(Run.status == RunStatus.COMPLETE)) or 0
+    last = session.scalar(select(Run.finished_at).where(Run.status == RunStatus.COMPLETE)
+                          .order_by(Run.created_at.desc()).limit(1))
     state = "idle"
     if running is not None:
         state = "waiting" if desktop.turn_run_id() == running.id else "measuring"
@@ -59,14 +61,14 @@ def view(session: Session, cfg: LabConfig, *, token_set: bool) -> DevicesView:
             "clock_skew_s": seen.clock_skew_s if skewed else None,
             "cannot_force": forced_test.refusal(seen.device, cfg),
             "joins_next_test": up is not None and up.device == seen.device})
-    keyed = pc_keys.devices(session)
+    keyed, trials = pc_keys.devices(session), pc_keys.trials(session)
     for name in keyed - pcs.keys():  # connected, and not heard from since PathBrain started
         pcs[name] = TestDevice(kind="pc", name=name, state="gone", cannot_force=forced_test.OFFLINE, pages=0, measures=measures)
     links = pc_links.current(session)
     hours, now = testing_hours.current(session), datetime.now(timezone.utc)
     turn = desktop.turn()
     for name, pc in pcs.items():
-        pc.has_key = name in keyed
+        pc.has_key, pc.trial = name in keyed, name in trials
         pc.link = links[name] if name in links else None
         pc.hours = hours[name] if name in hours else None
         if pc.hours is not None and testing_hours.open_window(pc.hours, now) is None:

@@ -5251,6 +5251,43 @@ export interface AlldayDetail {
   choices: AlldayProfile[];
 }
 
+/** GET /first-look/plan: what a press would test. */
+export interface FirstLookPlan {
+  choices: { profile: AlldayProfile; why: string; can: "any_time" | "untimed"; settings: string[] }[];
+  already: number;
+  never: number;
+  turn_seconds: [number, number]; // with 1 load per site, and with 2
+  night_from: string | null; // null: no race is scheduled
+  night_to: string | null;
+}
+
+export interface FirstLookNeighbor {
+  profile: AlldayProfile;
+  first_paint_ms: number | null; // above 0: the row's profile was faster
+  largest_paint_ms: number | null;
+}
+
+export interface FirstLookRow {
+  profile: AlldayProfile;
+  tests: number;
+  loads: number;
+  first_paint_ms: number | null;
+  largest_paint_ms: number | null;
+  ahead_pct: number | null; // null: no neighbor yet
+  neighbors: FirstLookNeighbor[];
+}
+
+/** GET /first-look: one PC test each for the top profiles, each against the next, with no crown. */
+export interface FirstLookView {
+  state: "none" | "booked" | "waiting" | "testing" | "restoring" | "done" | "stopped";
+  says: string;
+  done: number;
+  total: number;
+  rows: FirstLookRow[]; // furthest ahead of its neighbors first
+  skipped: string[];
+  seconds_left: number | null;
+}
+
 export interface TestDevice {
   kind: "server" | "pc";
   name: string | null;
@@ -5271,6 +5308,7 @@ export interface TestDevice {
   cannot_force: string | null;
   last_forced: ForcedResult | null;
   has_key: boolean; // connected with "Connect this browser", so it can be disconnected
+  trial: boolean; // being tried out: only Force test now uses it, and its loads count for no profile
   link: PcLink | null; // as set by a person; null: the server, or not set
   hours: TestingHours | null; // null: the server, or any time it is idle
   opens_at: string | null; // when its next hours begin; null: they are on, or it has none

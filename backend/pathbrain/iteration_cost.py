@@ -122,7 +122,7 @@ def iteration_cost(session, *, now: datetime | None = None) -> IterationCost:
     rows = session.execute(
         select(Run.finished_at, Run.created_at, Run.per_iteration_ms, Run.iterations_completed)
         .where(Run.status == RunStatus.COMPLETE, Run.per_iteration_ms.is_not(None))
-        .order_by(Run.id.desc())
+        .order_by(Run.created_at.desc(), Run.id.desc())  # the index on status and time has this order
         .limit(SCAN_LIMIT)
     ).all()
     samples = [

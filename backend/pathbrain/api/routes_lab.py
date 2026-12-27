@@ -39,13 +39,14 @@ def lab_window(device: str | None = Query(default=None, max_length=64),
     """Is it the desktop's turn to measure? Asked by the extension every 30 seconds, and once
     more with ``measuring`` as it starts a round. Each ask is also its check-in."""
     device = device or None  # an empty name is no name, as in the uploads
+    trial = device in pc_keys.trials(session)
     desktop.check_in(device=device, idle=idle, measuring=measuring, version=version, clock=clock,
                      can_force=can_force, locked_ok=locked_ok, page=page, pages=pages,
-                     updates=updates)
+                     updates=updates, trial=trial)
     config = get_config(session)
     pc_rank.ranks(session)  # the first ask after a restart loads the PCs' scores
     window = lab.current_window(session, config, device=device)
-    window.report_due = not window.open and pc_rank.due(device, idle, can_report, lab.lab_config(config))
+    window.report_due = not window.open and not trial and pc_rank.due(device, idle, can_report, lab.lab_config(config))
     if not window.open and _quiet(config):
         window.extension_update = extension_package.newer_than(version)
     if idle == "run_now":

@@ -96,5 +96,7 @@ services:
     volumes:
       - pathbrain-data:/data
 
+  # Optional, on trial: a clean Edge with PathBrain's extension. See docs/edge-container.md.
+
 volumes:
   pathbrain-data:
