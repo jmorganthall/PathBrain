@@ -5284,6 +5284,46 @@ export interface FirstLookView {
   seconds_left: number | null;
 }
 
+/** What one device did on the NAS trial's nights. */
+export interface TrialSide {
+  device: "nas" | "pc";
+  loads: number;
+  usable: number;
+  left_out: { reason: string; loads: number }[];
+  same_pairs: number;
+  first_paint_ms: number | null; // null: no pair of one profile against itself yet
+  largest_paint_ms: number | null;
+}
+
+export type TrialCall = "same" | "opposite" | "unclear";
+
+/** A matchup the PC had settled, run again on both. Gaps: how much faster the winner was, in ms. */
+export interface TrialMatch {
+  winner: AlldayProfile;
+  loser: AlldayProfile;
+  pairs: number;
+  enough: boolean;
+  nas_says: TrialCall;
+  pc_says: TrialCall;
+  nas_first_paint_ms: number | null; // null: not measured
+  nas_largest_paint_ms: number | null;
+  pc_first_paint_ms: number | null;
+  pc_largest_paint_ms: number | null;
+}
+
+/** GET /nas-trial: the NAS's Edge beside the PC, on the same profiles. */
+export interface NasTrialView {
+  state: "none" | "booked" | "testing" | "waiting" | "done";
+  says: string;
+  night_from: string | null; // null: it can't be booked, and `cannot` says why
+  night_to: string | null;
+  cannot: string | null;
+  unfinished: number;
+  sides: TrialSide[];
+  matches: TrialMatch[];
+  same_target: number;
+}
+
 export interface TestDevice {
   kind: "server" | "pc";
   name: string | null;

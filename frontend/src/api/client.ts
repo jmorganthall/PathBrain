@@ -29,6 +29,7 @@ import type {
   AlldayView,
   FirstLookPlan,
   FirstLookView,
+  NasTrialView,
   TestingHours,
   BrowserClient,
   ConfigSnapshot,
@@ -744,6 +745,9 @@ export const api = {
   startFirstLook: (ask: { top: number; loads: number; untimed: boolean; tonight: boolean }) =>
     request<FirstLookView>("/first-look", { method: "POST", body: JSON.stringify(ask) }),
   stopFirstLook: () => request<FirstLookView>("/first-look/stop", { method: "POST" }),
+  nasTrial: () => request<NasTrialView>("/nas-trial"),
+  bookNasTrial: () => request<NasTrialView>("/nas-trial", { method: "POST" }),
+  stopNasTrial: () => request<NasTrialView>("/nas-trial/stop", { method: "POST" }),
   allday: () => request<AlldayView>("/allday"),
   alldayDetail: () => request<AlldayDetail>("/allday/detail"),
   setAllday: (change: { enabled?: boolean; profiles?: string[] }) =>

@@ -161,7 +161,7 @@ def _window(c: LabCheckIn, now: datetime, for_minutes: int = 0) -> TestingWindow
 def _may_measure(c: LabCheckIn, now: datetime, for_minutes: int = 0) -> bool:
     """Is this PC free for a test PathBrain starts? Its owner's Run now always counts; otherwise
     it must be idle, in its hours if it has any, unless those hours allow a PC in use. A device on
-    trial never is: it measures only in a forced test."""
+    trial never is: it measures only when it is asked for by name (``forced``)."""
     if c.trial:
         return False
     if c.idle == "run_now":
@@ -323,7 +323,7 @@ def taken_back(device: str) -> bool:
     with _lock:
         if _turn is None or _turn.started or device not in _checkins:
             return False
-        return not _may_measure(_checkins[device], now)
+        return not _checkins[device].trial and not _may_measure(_checkins[device], now)
 
 
 def ready(now: datetime | None = None, chosen: str | None = None) -> bool:

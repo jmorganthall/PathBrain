@@ -48,7 +48,7 @@ from .blind_ab import _settings_of
 from .config_store import get_config, save_config
 from .database import session_scope
 from .domain.allday import (AlldayConfig, AlldayDetail, AlldayProfile, AlldayResult, AlldaySet, AlldayView)
-from .domain.lab import HeadToHead, LabConfig, Matchups
+from .domain.lab import HeadToHead, LabCheckIn, LabConfig, Matchups
 from .firewall_write import apply_changes, reshape
 from .logging_config import get_logger
 from .models import AlldayPair, FirewallWrite, Run, RunStatus
@@ -488,8 +488,9 @@ _ENDED = {
 
 
 def _measure(provider, fp: str, device: str, cfg: LabConfig, lease: coordinator.Lease, *, label: str, notes: str,
-             kept_as: RunStatus = RunStatus.PC_ONLY) -> int:
-    """One turn of the PC on ``fp``, as a run of its own. Returns the run."""
+             kept_as: RunStatus = RunStatus.PC_ONLY, trial: LabCheckIn | None = None) -> int:
+    """One turn of the PC (or of ``trial``, the device being tried out) on ``fp``, as a run of its
+    own. Returns the run."""
     settings = normalize(provider.discover())
     with session_scope() as session:
         run = Run(label=label, status=RunStatus.RUNNING, iterations=1, started_at=_now(),
@@ -499,7 +500,7 @@ def _measure(provider, fp: str, device: str, cfg: LabConfig, lease: coordinator.
         run_id = run.id
     problem: str | None = "PathBrain hit an error during it."
     try:
-        outcome = desktop.give_turn(run_id, cfg, stopped=lambda: _stop is not None or lease.revoked or desktop.taken_back(device), beat=lease.beat)
+        outcome = desktop.give_turn(run_id, cfg, forced=trial, stopped=lambda: _stop is not None or lease.revoked or desktop.taken_back(device), beat=lease.beat)
         lease.check()
         if outcome == "abandoned":
             _wait(SHOOED_MINUTES)
