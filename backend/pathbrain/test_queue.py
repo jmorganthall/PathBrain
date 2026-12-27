@@ -61,6 +61,8 @@ RETRY_MINUTES = 5
 SHOOED_MINUTES = 60
 #: How long until settings that could not be put back are tried again.
 RETRY_S = 120.0
+#: How long a test a person started waits for the one before it to leave, once the pipeline is free.
+LEAVE_S = 10.0
 
 _lock = threading.Lock()
 _running: str | None = None  # the source that has the pipeline
@@ -281,8 +283,15 @@ def run(source: Source, device: str | None, cfg: LabConfig, *, abort: Callable[[
     """Serve a source a person started, on this thread, as soon as the pipeline is free. ``abort``:
     they changed their mind before that (raises `coordinator.CoordinatorAborted`)."""
     with coordinator.hold(OWNER, abort=abort) as lease:
+        give_up = time.monotonic() + LEAVE_S
         while not _claim(source):  # one that found the pipeline taken is just leaving
-            time.sleep(0.01)
+            if abort():
+                raise coordinator.CoordinatorAborted("stopped before it started")
+            if time.monotonic() > give_up:  # it lost the pipeline and hangs: don't hold it up as well
+                log.error("%s: %s still hasn't ended, so it didn't start", source.NAME, serving())
+                source.failed("The test before it hasn't ended yet. Try again in a few minutes.")
+                return
+            time.sleep(0.05)
         try:
             _serve(source, device, cfg, lease)
         except coordinator.LeaseRevoked as exc:

@@ -53,6 +53,7 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 | Testing hours a test needs left to start, in minutes | 8 | `test_queue.PAIR_MINUTES` | A pair takes about 4 |
 | Minutes kept clear before the night race | 10 | `test_queue.NIGHT_MARGIN_MINUTES` | |
 | Wait after a PC goes quiet mid-test, in minutes | 5 | `test_queue.RETRY_MINUTES` | For every kind of test |
+| Wait for the test before to leave, in seconds | 10 | `test_queue.LEAVE_S` | Only Force test now; then it says so and gives up |
 | Wait after somebody closes the test tab, in minutes | 60 | `test_queue.SHOOED_MINUTES` | Closing it means "not now" |
 | Clean watched writes before a setting may change by day | 3 | `known_good.PROOF_WRITES` | |
 | Break in the connection that counts as an outage, in ms | 1000 | `known_good.OUTAGE_MS` | |
