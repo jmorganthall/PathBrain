@@ -150,7 +150,7 @@ def test_a_profile_whose_loads_do_not_count_is_tried_again_but_not_forever(tonig
     assert set(tried.values()) == {first_look.TRIES} and set(tried) == {tonight.home, *tonight.fps, SQM_OFF_FINGERPRINT}
 
 
-def test_the_top_play_the_closest_rivals_first_and_nobody_twice_in_eight_hours(tonight):
+def test_number_one_plays_the_others_the_closest_first_and_nobody_twice_in_eight_hours(tonight):
     a, b, c = tonight.fps
     _raced(a, b, 60, 1, 900, light=True)
     _raced(b, c, 60, 1, 860, light=True)
@@ -160,40 +160,55 @@ def test_the_top_play_the_closest_rivals_first_and_nobody_twice_in_eight_hours(t
             group, match = _next(s, [a, b, c])
             seen.append((group, set(match)))
             matchmaking.begin(match)
-        assert seen == [("top", {a, b}), ("top", {b, c}), ("top", {a, c})]
+        assert seen == [("top", {a, b}), ("top", {a, c}), ("top", {b, c})], "number one against each, then number two"
         assert _next(s, [a, b, c]) is None
     matchmaking.reset()
     _raced(a, b, 60, 1, 7 * 60)
     with session_scope() as s:
-        assert set(_next(s, [a, b, c])[1]) == {b, c}, "a and b met seven hours ago"
+        assert set(_next(s, [a, b, c])[1]) == {a, c}, "a and b met seven hours ago"
+        matchmaking.begin((a, c))
+        assert set(_next(s, [a, b, c])[1]) == {b, c}
         save_config(s, {"testing_time": {"rest_hours": 6}})
         assert set(_next(s, [a, b, c])[1]) == {a, b}
 
 
-def test_the_winner_is_first_in_line_whatever_the_allowance_for_few_pairs_says(tonight, monkeypatch):
-    a, b, c = tonight.fps
-    _raced(a, b, 60, 1, 900, light=True)
-    _raced(b, c, 60, 1, 860, light=True)
-    monkeypatch.setattr(matchmaking.verdict, "crown_fingerprint", lambda session: c)
-    with session_scope() as s:
-        assert _next(s, [a, b, c]) == ("top", (c, a))
-
-
-def test_challengers_each_race_one_of_the_top_and_take_turns(tonight):
+def test_number_one_meets_everyone_before_any_other_two_meet(tonight):
+    """Josh, 2026-12-27: "Is there any value to racing #4 vs #5? Shouldn't it constantly be #1 vs the other 11?"""
     a, b, c = tonight.fps
     home, off = tonight.home, SQM_OFF_FINGERPRINT
     for i, two in enumerate(pairwise((a, b, c, home, off))):
         _raced(*two, 60, 1, 1500 - 40 * i, light=True)
     everyone = [a, b, c, home, off]
+    met = []
     with session_scope() as s:
-        save_config(s, {"testing_time": {"top": 2, "challengers": 2, "day": {"top": 0, "challengers": 100}}})
-        met = []
+        save_config(s, {"testing_time": {"top": 3}})
         while (turn := _next(s, everyone)) is not None:
-            assert turn[0] == "challengers"
-            met.append(turn[1])
+            met.append(turn)
             matchmaking.begin(turn[1])
-    assert met[:4] == [(a, c), (b, home), (b, c), (a, home)] and {x for x, _ in met} == {a, b}
-    assert {frozenset(m) for m in met[4:]} == {frozenset((a, off)), frozenset((b, off))}, "then those after them"
+    assert {group for group, _m in met[:4]} == {"top", "challengers"}
+    assert {frozenset(m) for _g, m in met[:4]} == {frozenset((a, x)) for x in everyone if x != a}
+    assert {frozenset(m) for _g, m in met[4:7]} == {frozenset((b, x)) for x in (c, home, off)}, "then number two does"
+    assert len(met) == 10
+
+
+def test_a_new_number_one_starts_its_own_run_at_once(tonight):
+    a, b, c = tonight.fps
+    _raced(a, b, 60, 1, 1500, light=True)
+    _raced(b, c, 60, 1, 1400, light=True)
+    with session_scope() as s:
+        assert _next(s, [a, b, c]) == ("top", (a, b))
+        assert _next(s, [b, c]) == ("top", (b, c)), "one that can't be used now is passed over"
+    _raced(c, a, 200, 3, 1300)
+    with session_scope() as s:
+        assert _next(s, [a, b, c])[1][0] == c
+
+
+def test_sqm_off_is_met_but_never_leads_the_field(tonight):
+    a, b, _c = tonight.fps
+    _raced(SQM_OFF_FINGERPRINT, b, 200, 3, 1500, light=True)
+    _raced(a, b, 60, 1, 1300, light=True)
+    with session_scope() as s:
+        assert _next(s, [a, b, SQM_OFF_FINGERPRINT]) == ("top", (a, SQM_OFF_FINGERPRINT))
 
 
 def test_the_time_is_shared_not_the_turns_and_a_group_with_nothing_left_gives_its_share_away(tonight):
@@ -217,7 +232,10 @@ def test_the_time_is_shared_not_the_turns_and_a_group_with_nothing_left_gives_it
 def test_the_shares_can_be_changed_and_a_wrong_one_is_refused(client, tonight):
     got = client.get("/api/testing-time").json()
     assert got["day"] == {"top": 40, "challengers": 60} and got["night"] == {"top": 30, "challengers": 30, "untested": 40}
-    assert (got["rest_hours"], got["top"], got["challengers"]) == (8, 12, 20)
+    assert (got["rest_hours"], got["top"]) == (8, 12)
+    with session_scope() as s:
+        save_config(s, {"testing_time": {"challengers": 20}})  # saved before number one raced everyone
+    assert client.get("/api/testing-time").json() == got
     new = {**got, "rest_hours": 4, "day": {"top": 80, "challengers": 20}}
     assert client.put("/api/testing-time", json=new).json() == new == client.get("/api/testing-time").json()
     assert client.put("/api/testing-time", json={**got, "day": {"top": 0, "challengers": 0}}).status_code == 422

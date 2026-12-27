@@ -30,7 +30,7 @@ def _rank(*measures, **kw):
 
 
 def _order(r):
-    return [x.fingerprint for x in r.rows if x.place is not None]
+    return [x.fingerprint for x in r.rows ]
 
 
 def _row(r, fp):
@@ -54,8 +54,10 @@ def test_a_product_is_the_product():
     _race("rk-a", "rk-b", 8, {"fcp": 200, "lcp": 1000}, {"fcp": 400, "lcp": 600})
     row = _row(_rank("first_paint", "largest_paint"), "rk-b")
     # 240,000 against 200,000: 1.2 times the product, so its root per measure. (Loads drift by a few ms.)
-    assert row.behind_pct == pytest.approx(100 * (1.2 ** 0.5 - 1), abs=0.6)
-    assert {b.measure: b.gap for b in row.behind} == {"first_paint": 200, "largest_paint": -400}
+    # Eight pairs of each, and 16 more that put each in the middle: half the gap counts so far.
+    assert row.behind_pct == pytest.approx(100 * (1.2 ** 0.25 - 1), abs=0.3)
+    gap = {b.measure: b.gap for b in row.behind}
+    assert gap["first_paint"] > 80 and gap["largest_paint"] < -150
     assert (row.against_best, row.against_best_pairs, row.lost_to) == ("loses", 8, [_row(_rank(), "rk-a").name])
 
 
@@ -64,9 +66,51 @@ def test_profiles_that_never_met_are_placed_through_one_both_met():
     _race("rk-mid", "rk-fast", 8, {"fcp": 200, "lcp": 500}, {"fcp": 200, "lcp": 400}, hours_ago=30)
     r = _rank("largest_paint")
     assert _order(r) == ["rk-fast", "rk-mid", "rk-slow"]
-    slow = _row(r, "rk-slow")
-    assert slow.behind_pct == pytest.approx(50, abs=1.5) and slow.behind[0].gap == 200
-    assert slow.against_best is None  # placed, but never said to have lost to it
+    assert _row(r, "rk-slow").against_best is None  # placed, but never said to have lost to it
+
+
+def test_the_more_pairs_the_more_its_own_results_decide():
+    seen = []
+    for n in (2, 40):
+        _race("rk-a", "rk-b", n, {"fcp": 500, "lcp": 1000}, {"fcp": 550, "lcp": 1100}, hours_ago=60)
+        with session_scope() as s:
+            _met, (first, second) = hr.scale(s)
+        assert first.fingerprint == "rk-a"
+        seen.append(second.behind_pct - first.behind_pct)
+    assert seen[0] < 0.25 * 9.5 and seen[1] > 0.75 * 9.5  # 10% is 9.5 on the log scale
+
+
+def test_the_places_solve_the_pairs_exactly():
+    """The quick solver against the equations it solves: every profile's pull, and every pair's gap."""
+    from random import Random
+
+    from pathbrain.domain.head_to_head_rank import MetPair
+
+    r = Random(1)
+    fps = [f"p{i:03}" for i in range(120)]
+    pairs = [(*r.sample(fps, 2), r.choice((0.5, 1.0)), MetPair(runs=(0, 0), slower={"x": r.gauss(0, 5)}, apart={}))
+             for _ in range(400)]
+    at = hr._System(pairs).places(lambda p: p.gap)
+    for fp in at:
+        left = hr.PULL * at[fp]
+        for a, b, w, p in pairs:
+            if fp in (a, b):
+                left += w * (at[b] - at[a] - p.gap) * (1 if fp == b else -1)
+        assert left == pytest.approx(0, abs=1e-6)
+
+
+def test_every_pair_alone_says_where_it_would_put_the_profile():
+    _race("rk-a", "rk-b", 6, {"fcp": 500, "lcp": 1000}, {"fcp": 550, "lcp": 1100})
+    with session_scope() as s:
+        placed = hr.scale(s)[1]
+        a, b = hr.each_pair(s)
+        assert hr.each_pair(s, first=1) == [a]
+    assert [x.profile for x in (a, b)] == placed and (a.place, b.place) == (1, 2)
+    assert len(b.pairs) == 6 and all(p.against == "rk-a" and not p.light for p in b.pairs)
+    for p in b.pairs:
+        assert p.behind_pct == pytest.approx(a.profile.behind_pct + 9.53, abs=0.3)
+        assert p.at["largest_paint"] == pytest.approx(1.1 * a.profile.at["largest_paint"], rel=0.01)
+    assert 0 < b.unsure_pct < 2
 
 
 def test_the_day_a_profile_ran_on_does_not_rank_it():
@@ -76,13 +120,13 @@ def test_the_day_a_profile_ran_on_does_not_rank_it():
     assert _order(_rank()) == ["rk-good", "rk-anchor", "rk-bad"]
 
 
-def test_two_pairs_rank_a_profile_and_one_with_no_link_is_said_not_ranked():
+def test_two_pairs_rank_a_profile_and_so_does_one_with_no_link_to_the_others():
     _race("rk-a", "rk-b", 8, {"fcp": 200, "lcp": 500}, {"fcp": 210, "lcp": 520}, hours_ago=80)
     _race("rk-a", "rk-new", 2, {"fcp": 200, "lcp": 500}, {"fcp": 100, "lcp": 200}, hours_ago=50)
     _race("rk-x", "rk-y", 7, {"fcp": 200, "lcp": 500}, {"fcp": 210, "lcp": 520}, hours_ago=30)
     r = _rank()
-    assert _order(r) == ["rk-new", "rk-a", "rk-b"]
-    assert _row(r, "rk-x").place is None and _row(r, "rk-x").pairs == 7
+    assert set(_order(r)) == {"rk-new", "rk-x", "rk-b", "rk-y", "rk-a"}
+    assert _order(r)[0] == "rk-new" and _row(r, "rk-x").pairs == 7
 
 
 def test_a_close_match_still_has_a_leader():

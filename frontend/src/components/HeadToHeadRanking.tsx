@@ -28,6 +28,8 @@ const FIRST: RankMeasure[] = ["first_paint", "largest_paint", "first_paint_slowe
 /** How far back pairs count, in days. 0: all of them. */
 const DAYS = [0, 30, 7];
 const REFRESH_MS = 60_000;
+/** Rows before "Show all". */
+const FIRST_ROWS = 12;
 
 const COLUMNS = {
   xs: "28px minmax(0, 1fr) auto",
@@ -74,26 +76,26 @@ function versusBest(row: RankRow, best: RankRow): string {
   if (row.against_best === "loses") return `Behind ${best.name} ${over}`;
   if (row.against_best === "wins") return `Ahead of ${best.name} directly ${over}`;
   if (row.against_best === "even") return `Level with ${best.name} ${over}`;
-  return `Hasn't met ${best.name}. Placed through profiles both met`;
+  return `Hasn't raced ${best.name} yet`;
 }
 
 function headline(data: Ranking, ranked: RankRow[]): { title: string; detail: string } {
   if (ranked.length === 0) {
     return {
       title: `Nothing to rank by ${data.label} yet`,
-      detail: `A profile needs a back-to-back pair on your PCs${data.days ? ` in the last ${data.days} days` : ""}.`,
+      detail: `A profile needs a back-to-back test on your PCs${data.days ? ` in the last ${data.days} days` : ""}.`,
     };
   }
   const [best, next] = ranked;
   return {
     title: `${best.name} is best on ${data.label}`,
-    detail: next ? `Ahead of ${ranked.length - 1} other profile${ranked.length === 2 ? "" : "s"}. Next is ${next.name}, ${next.behind_pct?.toFixed(1)}% behind.` : "The only profile ranked so far.",
+    detail: next ? `Ahead of ${ranked.length - 1} other profile${ranked.length === 2 ? "" : "s"}. Next is ${next.name}, ${next.behind_pct.toFixed(2)}% behind.` : "The only profile ranked so far.",
   };
 }
 
 function Row({ row, best, options }: { row: RankRow; best: RankRow; options: RankOption[] }) {
   const isBest = row === best;
-  const behind = isBest ? "Best" : (row.behind_pct ?? 0) < 0.05 ? "Even" : `${row.behind_pct?.toFixed(1)}% behind`;
+  const behind = isBest ? "Best" : `${row.behind_pct.toFixed(2)}% behind`;
   const detail = isBest ? (row.beat.length ? `Ahead of ${row.beat.join(", ")}` : "") : versusBest(row, best);
   const sizes = isBest ? "" : gaps(row, options);
   return (
@@ -137,6 +139,7 @@ export default function HeadToHeadRanking({ onRuleChanged }: { onRuleChanged: ()
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState<{ measures: RankMeasure[]; days: number } | null>(null); // the rule to confirm; no measures: the standard one
   const [version, setVersion] = useState(0);
+  const [all, setAll] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -176,8 +179,8 @@ export default function HeadToHeadRanking({ onRuleChanged }: { onRuleChanged: ()
     }
   };
 
-  const ranked = (data?.rows ?? []).filter((r) => r.place != null);
-  const waiting = (data?.rows ?? []).filter((r) => r.place == null);
+  const ranked = data?.rows ?? [];
+  const shown = all ? ranked : ranked.slice(0, FIRST_ROWS);
   const said = data ? headline(data, ranked) : null;
   const official = data != null && (data.decides_by.length ? data.decides_by : DEFAULT_RULE).join() === data.measures.join() && data.decides_days === data.days;
   const offered = options.filter((o) => more || FIRST.includes(o.measure));
@@ -225,24 +228,12 @@ export default function HeadToHeadRanking({ onRuleChanged }: { onRuleChanged: ()
               ))}
             </Box>
             <Box component="ol" sx={{ listStyle: "none", p: 0, m: 0 }}>
-              {ranked.map((r) => (
+              {shown.map((r) => (
                 <Row key={r.fingerprint} row={r} best={ranked[0]} options={options} />
               ))}
             </Box>
+            {ranked.length > FIRST_ROWS && <Button size="small" onClick={() => setAll(!all)} sx={{ mt: 1 }}>{all ? "Show fewer" : `Show all ${ranked.length}`}</Button>}
           </>
-        )}
-
-        {data && waiting.length > 0 && (
-          <Box sx={{ mt: 2 }}>
-            <Typography variant="subtitle2" component="h3">Not ranked yet</Typography>
-            {waiting.map((r) => (
-              <Typography key={r.fingerprint} variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                <Link component={RouterLink} to={`/profiles/${r.fingerprint}`}>{r.name}</Link>
-                {": "}
-                {`${count(r.pairs, "pair")}, but none that link it to the ranked profiles`}
-              </Typography>
-            ))}
-          </Box>
         )}
 
         <Typography variant="body2" color="text.secondary" sx={{ mt: 2, maxWidth: "75ch" }}>

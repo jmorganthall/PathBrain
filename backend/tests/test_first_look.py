@@ -194,7 +194,7 @@ def test_it_can_never_pass_for_a_head_to_head(client, looks):
             assert before is None or lab_pairs.record(s, before, run.id, "first_look")
             before = run.id
         assert not lab.crown_matchups(s).matchups
-        assert not any(p.duels for p in matchmaking.standings(s)), "so any profile that played one goes before it"
+        assert not any(p.duels for p in matchmaking.standings(s)), "a light test is no head-to-head"
         assert first_look.leaders(s) == [looks.fps[1]]  # it does say where to look
         # Its loads still count for the profile.
         assert {r.fingerprint for r in lab.summary(s).rows} >= {looks.fps[0], looks.fps[1]}

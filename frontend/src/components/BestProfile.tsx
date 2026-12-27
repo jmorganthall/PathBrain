@@ -74,7 +74,8 @@ export function answer(v: VerdictNow, name: string, nameFor: (fp: string) => str
   const words = leadWords(v.lead.behind);
   return {
     title,
-    why: `It leads ${count(others, "other profile")} on your PC's back-to-back tests. Next is ${nameFor(v.lead.runner_up)}${words ? `; against it, ${words}` : ""}.`,
+    why: `It leads ${nameFor(v.lead.runner_up)}, the next of ${count(others, "other profile")}${words ? `: ${words}` : ""}. That rests on ${count(v.lead.pairs, "comparison")}.${
+      v.lead.unmet ? ` It hasn't raced ${v.lead.unmet === others ? (others === 1 ? "it" : "any of them") : v.lead.unmet} head to head yet, and those races come first.` : ""}`,
   };
 }
 

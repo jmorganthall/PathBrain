@@ -39,7 +39,8 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 | Untried profiles in one turn of light tests | 10 | `night.CHAIN` | Then the shares are looked at again |
 | Seconds one matchup follows another by day before your settings go back for a moment | 3600 | `allday.SESSION_S` | So monitoring and Auto-apply get their turn |
 | Seconds after which the shares of testing time are counted afresh | 86400 | `matchmaking.COUNT_S` | |
-| Percent one pair can be off | 4.5 | `matchmaking.UNSURE_PCT` | Measured on 51 pairs: 4.6 on first paint, 4.3 on largest paint. A profile with few pairs is placed this much better, so one unlucky test doesn't bury it |
+| Pairs in the middle every profile starts with | 16 | `head_to_head_rank.PULL` | A profile with 4 pairs keeps about a fifth of the lead they show, one with 50 about three quarters. It keeps one lucky test from winning. Larger trusts results less. Tried from 0 to a million on 216 real pairs, 2026-12-27: none predicted a hidden pair better than another |
+| What a light test's pair weighs against a head-to-head's | 0.5 | `head_to_head_rank.LIGHT_WEIGHT` | Each light test sits in two pairs, so at a half every test counts once |
 | Firewall errors in a row that end a night | 3 | `night.ERRORS` | |
 | Nights between SQM off races | 3 | `config_store.DEFAULT_CONFIG.duel.sqm_off_every_nights` | |
 
@@ -91,8 +92,7 @@ It never picks the winner.
 | Page loads per site in a back-to-back, day and night | 2 | `config_store.DEFAULT_CONFIG.lab.loads_per_site` | "Do it", 2026-12-27, to two instead of three: about 15 matchups an hour instead of 11, each nearly as reliable. Before that at least 3, 2026-12-26 |
 | Page loads per site in a first look | 1 | `domain.first_look.FirstLookAsk().loads` | "1-2 iterations per profile", 2026-12-26 |
 | Hours before the same two profiles meet again | 8 | `domain.matchmaking.TestingTime().rest_hours` | "don't rerun the same back to back more than once in 8 hours", 2026-12-27 |
-| Profiles in the top group | 12 | `domain.matchmaking.TestingTime().top` | Our proposal; "Perfect! Carry on", 2026-12-27. So are the next six |
-| Challengers after them | 20 | `domain.matchmaking.TestingTime().challengers` | |
+| Profiles in the top group | 12 | `domain.matchmaking.TestingTime().top` | Our proposal; "Perfect! Carry on", 2026-12-27. So are the next five |
 | Percent of the day for the top | 40 | `domain.matchmaking.TestingTime().day.top` | |
 | Percent of the day for challengers | 60 | `domain.matchmaking.TestingTime().day.challengers` | |
 | Percent of the night for the top | 30 | `domain.matchmaking.TestingTime().night.top` | |

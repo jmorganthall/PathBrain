@@ -1,12 +1,13 @@
 """The shapes of a ranking read from stored head-to-head pairs (`pathbrain.head_to_head_rank`)."""
 from __future__ import annotations
 
-from collections import defaultdict
 from dataclasses import dataclass, field
-from statistics import median
+from statistics import mean, median
 from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from .night import Placed
 
 #: What profiles can be ranked by: every measure the lab reads from a page load, and each paint's
 #: slowest load (`head_to_head_rank.offered`). Any alone; several `MULTIPLIED` ones together.
@@ -17,16 +18,51 @@ MULTIPLIED: tuple[RankMeasure, ...] = ("first_paint", "largest_paint", "first_pa
                                        "largest_paint_slowest", "time_to_first_byte")
 
 
+@dataclass(frozen=True)
+class MetPair:
+    """One back-to-back pair of a and b. Both numbers are b minus a: above 0, a was better."""
+
+    runs: tuple[int, int]  # a's test and b's
+    slower: dict[RankMeasure, float]  # percent, by measure
+    apart: dict[RankMeasure, float]  # the same in the measure's own unit
+
+    @property
+    def gap(self) -> float:
+        return mean(self.slower.values())
+
+
 @dataclass
 class RuleMatch:
-    """Two profiles' pairs under one rule. Gaps are b minus a: positive means a was better."""
+    """Two profiles' pairs under one rule."""
 
-    gaps: list[float] = field(default_factory=list)  # percent, one per pair
-    apart: dict[RankMeasure, list[float]] = field(default_factory=lambda: defaultdict(list))  # own unit
+    met: list[MetPair] = field(default_factory=list)
+
+    @property
+    def gaps(self) -> list[float]:
+        return [p.gap for p in self.met]
 
     @property
     def gap(self) -> float:
         return median(self.gaps)
+
+
+class PairAlone(BaseModel):
+    """Where one pair by itself would put a profile."""
+
+    run_id: int  # this profile's own test in it
+    against: str
+    light: bool  # a light test's pair, not a head-to-head
+    behind_pct: float  # on the scale of `Placed.behind_pct`
+    at: dict[RankMeasure, float]  # as `Placed.at`
+
+
+class PlacedPairs(BaseModel):
+    """A profile's place and what it rests on (`head_to_head_rank.each_pair`)."""
+
+    place: int
+    profile: Placed
+    unsure_pct: float  # the standard error of its place, on the scale of `Placed.behind_pct`
+    pairs: list[PairAlone]
 
 
 class RankOption(BaseModel):
@@ -52,9 +88,10 @@ class RankRow(BaseModel):
     fingerprint: str
     name: str
     sqm_off: bool = False
-    place: Optional[int] = None  # None means no chain of pairs links it to the ranked ones
-    pairs: int  # back-to-back pairs that measured the whole rule
-    behind_pct: Optional[float] = None  # percent behind the best. None means not ranked yet
+    place: int
+    pairs: int  # every back-to-back pair that measured the whole rule, light tests too
+    duels: int = 0  # those of them that were head-to-heads
+    behind_pct: float  # percent behind the best
     behind: list[Behind] = Field(default_factory=list)
     #: Its own match against the best. None: they never met, or this is the best one.
     against_best: Optional[Literal["loses", "wins", "even"]] = None
@@ -102,7 +139,7 @@ class GradeChoice(BaseModel):
 
 
 class Ranking(BaseModel):
-    """Every profile with back-to-back pairs, ordered by one rule. Read from raw page loads each
+    """Every profile a PC compared, ordered by one rule. Read from raw page loads each
     time, so any rule covers all past testing. It never decides the crown."""
 
     measures: list[RankMeasure]
@@ -113,4 +150,4 @@ class Ranking(BaseModel):
     days: int  # how far back the pairs go. 0 means all of them
     condition: Optional[str] = None  # None means an ordinary (unloaded) link
     pairs: int
-    rows: list[RankRow] = Field(default_factory=list)  # ranked first, best first
+    rows: list[RankRow] = Field(default_factory=list)  # best first

@@ -36,7 +36,7 @@ export default function SiteBySite({ table, cast, nameOf }: { table: ResultsTabl
         <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", columnGap: 2, rowGap: 1.5 }}>
           <Box sx={{ minWidth: 0, flex: "1 1 240px" }}>
             <Typography variant="h6" component="h2">Site by site</Typography>
-            <Typography variant="body2" color="text.secondary">{label} on each test site, last {count(table.days, "day")}. A shorter bar is faster.</Typography>
+            <Typography variant="body2" color="text.secondary">{label} on each test site as measured, last {count(table.days, "day")}, slow hours and all. A shorter bar is faster.</Typography>
           </Box>
           <ToggleButtonGroup size="small" exclusive value={measure} aria-label="Measure" onChange={(_e, v: ResultsMeasure | null) => v && setMeasure(v)}>
             {measures.map((m) => <ToggleButton key={m.key} value={m.key} sx={{ px: 1.5, textTransform: "none" }}>{m.label}</ToggleButton>)}

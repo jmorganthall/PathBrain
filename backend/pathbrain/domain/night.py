@@ -23,14 +23,17 @@ class NightSet(BaseModel):
 
 
 class Placed(BaseModel):
-    """A tested profile's place on one scale."""
+    """A tested profile's place on the one scale (`head_to_head_rank.scale`)."""
 
     fingerprint: str
-    behind_pct: float  # slower than the middle one by this much; below 0: faster
+    behind_pct: float  # slower than the middle by this much, on the whole rule; below 0: faster
+    pct: dict[str, float] = Field(default_factory=dict)  # the same by measure; their mean is `behind_pct`
     pairs: int  # every pair it was in, light tests too
     duels: int = 0  # those of them that were head-to-heads
     #: The same distance in each measure's own unit (ms for the paints).
     behind: dict[str, float] = Field(default_factory=dict)
+    #: What a page load takes on it, corrected for the hour it was tested in: the usual value plus `behind`.
+    at: dict[str, float] = Field(default_factory=dict)
 
 
 class NightView(BaseModel):

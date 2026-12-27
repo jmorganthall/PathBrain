@@ -209,6 +209,14 @@ def _pick(session: Session, now: datetime) -> tuple[Source, Ask, str] | None:
     return None
 
 
+def goes_first(session: Session) -> bool:
+    """Does the NAS's own hourly check wait? While the PC's pairs decide the winner, a test that a PC
+    is free for comes before it: that check decides nothing, and takes minutes no PC can test in."""
+    if not lab.lab_config(get_config(session)).decides_crown:
+        return False
+    return _pick(session, datetime.now(timezone.utc)) is not None
+
+
 def _may_start() -> bool:
     return _running is None and _owes is False and time.monotonic() >= _not_before
 

@@ -174,3 +174,26 @@ def test_a_profile_only_the_pc_measured_is_named_here(client, _clean):
     assert rows["rt-pc"]["name"] and "1514" in rows["rt-pc"]["label"]
     assert not rows["rt-pc"]["is_sqm_off"] and rows["rt-off"]["is_sqm_off"]
     assert "rt-pc" not in {p["fingerprint"] for p in client.get("/api/settings/profiles").json()["profiles"]}
+
+
+def test_the_table_the_chart_and_the_winner_read_one_scale(client, _clean):
+    """Josh, 2026-12-27: the crown sat behind most dots on the chart. ``good`` was tested only in a slow hour,
+    so its plain median is the worst of the three, and it wins."""
+    from pathbrain.config_store import save_config
+    from tests.test_lab import _race
+
+    _race("one-mid", "one-good", 8, {"fcp": 900, "lcp": 2000}, {"fcp": 800, "lcp": 1700}, hours_ago=60)
+    _race("one-mid", "one-bad", 8, {"fcp": 200, "lcp": 500}, {"fcp": 230, "lcp": 600}, hours_ago=30)
+    with session_scope() as s:
+        save_config(s, {"lab": {"decides_crown": True}})
+    try:
+        rows = {r["fingerprint"]: r for r in client.get("/api/results-table?source=desktop").json()["rows"]}
+        winner = client.get("/api/verdict").json()["verdict"]["fingerprint"]
+    finally:
+        with session_scope() as s:
+            save_config(s, {"lab": {"decides_crown": False}})
+    by_place = sorted(rows, key=lambda fp: rows[fp]["on_scale"]["place"])
+    assert by_place == ["one-good", "one-mid", "one-bad"] and winner == by_place[0]
+    assert max(rows, key=lambda fp: rows[fp]["readings"]["largest_paint"]["value"]) == "one-good"
+    for m in ("first_paint", "largest_paint"):
+        assert min(rows, key=lambda fp: rows[fp]["on_scale"][m]) == winner

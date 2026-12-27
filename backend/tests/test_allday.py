@@ -224,7 +224,8 @@ def test_a_waiting_update_gets_in_after_the_pair_with_the_live_settings_on(rig, 
         update_gate._reset_for_tests()
 
 
-def test_monitoring_gets_its_turn_between_sets(rig, monkeypatch):
+def _one_tick(monkeypatch) -> list[str]:
+    """What one scheduler tick starts while the NAS's own hourly check is due."""
     stop, order = threading.Event(), []
     monkeypatch.setattr(scheduler, "_monitoring_config", lambda: (True, 60))
     monkeypatch.setitem(scheduler._state, "last_run_at", None)
@@ -239,7 +240,26 @@ def test_monitoring_gets_its_turn_between_sets(rig, monkeypatch):
 
     monkeypatch.setattr(test_queue, "step", step)
     scheduler._loop(stop)
-    assert order == ["monitoring", "all-day"]
+    return order
+
+
+def test_monitoring_gets_its_turn_between_sets(rig, monkeypatch):
+    assert _one_tick(monkeypatch) == ["monitoring", "all-day"]
+
+
+def test_while_the_pc_decides_monitoring_waits_for_its_tests(rig, monkeypatch):
+    """The NAS's scores decide nothing then, and its check kept the PC from testing for 4 minutes an hour."""
+    with session_scope() as s:
+        save_config(s, {"lab": {"enabled": True, "decides_crown": True}})
+    monkeypatch.setattr(test_queue, "_pick", lambda *_: (allday, None, "PC"))
+    try:
+        assert _one_tick(monkeypatch) == ["all-day"]
+        assert scheduler._state["last_run_at"] is None, "it stays due"
+        monkeypatch.setattr(test_queue, "_pick", lambda *_: None)  # no PC is free, or nothing is wanted
+        assert _one_tick(monkeypatch) == ["monitoring", "all-day"]
+    finally:
+        with session_scope() as s:
+            save_config(s, {"lab": {"decides_crown": False}})
 
 
 def test_a_set_cut_short_is_evened_out_by_the_next(rig, monkeypatch):
@@ -527,10 +547,10 @@ def picking(rig, monkeypatch):
             s.add(Run(label="seed", status=RunStatus.COMPLETE, settings=settings, settings_fingerprint=fp))
         save_config(s, {"allday": {"profiles": []}})
     rig.fast, rig.next, rig.slow = rig.fps.values()
-    _raced(rig.fast, rig.next, 10, 1, 900, light=True)
+    _raced(rig.fast, rig.next, 100, 1, 900, light=True)
     _raced(rig.next, rig.home, 100, 1, 800, light=True)
     _raced(rig.home, rig.slow, 100, 1, 700, light=True)
-    _raced(SQM_OFF_FINGERPRINT, rig.fast, 300, 1, 600, light=True)
+    _raced(SQM_OFF_FINGERPRINT, rig.fast, 30, 1, 600, light=True)
     return rig
 
 

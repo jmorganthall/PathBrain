@@ -1,17 +1,19 @@
 """What a PC tests next, by night (`night`) and by day (`allday`), from what it measured.
 
-`standings` puts every profile a PC tested on one scale, from all its pairs. Testing time is then
-shared between three groups (`TestingTime`, Josh's numbers, changeable in the settings):
+`standings` puts every profile a PC tested on one scale, from all its pairs. **Number one races the
+field**: every head-to-head has the profile in front in it for as long as it has anyone left to meet, and
+a new one in front starts its own run at once. Testing time is shared between three groups
+(`TestingTime`, Josh's numbers, changeable in the settings):
 
-- **the top** race each other, the closest rivals nearest the front first, so the runner-up meets the
-  winner as soon as they may;
-- **challengers**, the next in line, each race one of the top. The one with the fewest turns lately
-  goes first, against the top profile with the fewest;
+- **the top**: number one against each of the others, the closest first;
+- **challengers**: number one against everyone after the top, the closest first;
 - **untested** profiles get one light test, at night only. One that looks good moves up by itself.
 
+When number one has met them all, number two takes its place, then number three, and so on. By day, a
+profile that can't be used then is passed over.
+
 The same two meet at most once in ``rest_hours``. A group with nothing left to play gives its time to
-the others, and when every challenger has played, the profiles after them come in, so a free PC
-always has work while any two may still meet.
+the others, so a free PC always has work while any two may still meet.
 
 It only says where to look. Who wins is `lab.decide`'s.
 """
@@ -19,27 +21,23 @@ from __future__ import annotations
 
 import time
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Sequence
 from datetime import datetime, timedelta, timezone
-from itertools import islice
-from math import sqrt
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import grade_rule, head_to_head_rank, lab_pairs, verdict
+from . import grade_rule, head_to_head_rank, lab_pairs
 from .config_store import get_config, save_config
 from .domain.matchmaking import Group, Shares, TestingTime, Turn, When
 from .domain.night import Placed
 from .logging_config import get_logger
 from .models import LabPair, Run
 from .settings_overrides import effective_fingerprint
+from .settings_profile import is_sqm_off_profile
 
 log = get_logger("matchmaking")
 
-#: How far one pair can be off, in percent. A profile's place is read this much better than measured,
-#: less with every pair, so one unlucky test doesn't bury it. Measured on 51 pairs, 2026-12-27.
-UNSURE_PCT = 4.5
 #: After this long the shares are counted afresh.
 COUNT_S = 24 * 3600.0
 
@@ -71,10 +69,9 @@ def change(session: Session, new: TestingTime) -> None:
 
 
 def standings(session: Session) -> list[Placed]:
-    """Every profile the PC compared, the most promising first: the winner's own scale
+    """Every profile the PC compared, the one in front first: the winner's own scale
     (`head_to_head_rank.scale`), under the rule in force."""
-    _met, groups = head_to_head_rank.scale(session, grade_rule.current(session))
-    return sorted((p for g in groups for p in g), key=lambda p: (p.behind_pct - UNSURE_PCT / sqrt(p.pairs), p.fingerprint))
+    return head_to_head_rank.scale(session, grade_rule.current(session))[1]
 
 
 def met_lately(session: Session) -> Counter[frozenset[str]]:
@@ -96,46 +93,27 @@ def next_turn(session: Session, able: Callable[[str], bool], when: When, *, unte
     light test? None: every two that may meet have met lately, and nothing is untested."""
     cfg = settings(session)
     shares = cfg.day if when == "day" else cfg.night
-    order = [p.fingerprint for p in standings(session)]
-    winner = verdict.crown_fingerprint(session)
-    if winner in order:
-        order = [winner, *(fp for fp in order if fp != winner)]
-    ready = (fp for fp in order if able(fp))
-    top = list(islice(ready, cfg.top))
-    next_best = list(islice(ready, cfg.challengers))
+    ready = [p.fingerprint for p in standings(session) if able(p.fingerprint)]
+    if ready[1:] and is_sqm_off_profile(ready[0]):
+        ready[:2] = ready[1], ready[0]  # SQM off is a yardstick, so it never leads the field
+    top, rest = ready[:cfg.top], ready[cfg.top:]
     met = met_lately(session)
-    turns: Counter[str] = Counter()
-    for key in met:
-        turns.update(key)
     found: dict[Group, Turn] = {}
-    if (match := _among(top, met)) is not None:
-        found["top"] = Turn(group="top", match=match)
-    if (match := _against(sorted(next_best, key=lambda fp: turns[fp]), top, met, turns) or _against(ready, top, met, turns)) is not None:
-        found["challengers"] = Turn(group="challengers", match=match)
+    for group, ones, others in (("top", top, top), ("challengers", ready, rest)):
+        if (match := _next_match(ones, others, met)) is not None:
+            found[group] = Turn(group=group, match=match)
+    first = [g for g, turn in found.items() if turn.match is not None and ready[0] in turn.match and getattr(shares, g)]
+    if first:
+        found = {g: found[g] for g in first}
     if untested:
         found["untested"] = Turn(group="untested")
     group = _whose_turn(when, shares, found)
     return None if group is None else found[group]
 
 
-def _among(top: Sequence[str], met: Collection[frozenset[str]]) -> Match | None:
-    """The first two of the top that may meet: second against first, third against second, third
-    against first, and so on."""
-    for j, second in enumerate(top):
-        for first in reversed(top[:j]):
-            if frozenset((first, second)) not in met:
-                return first, second
-    return None
-
-
-def _against(challengers: Iterable[str], top: Sequence[str], met: Collection[frozenset[str]],
-             turns: Mapping[str, int]) -> Match | None:
-    """The first challenger with one of the top left to meet, against the one with the fewest turns."""
-    for fp in challengers:
-        left = [other for other in top if frozenset((fp, other)) not in met]
-        if left:
-            return min(left, key=lambda other: turns[other]), fp
-    return None
+def _next_match(ones: Sequence[str], others: Sequence[str], met: Collection[frozenset[str]]) -> Match | None:
+    """The first of ``ones`` with someone left to meet, and the first of ``others`` it may meet."""
+    return next(((one, fp) for one in ones for fp in others if fp != one and frozenset((one, fp)) not in met), None)
 
 
 # ── Whose turn ──────────────────────────────────────────────────────────────────────────
@@ -173,4 +151,4 @@ def spend(when: When, group: Group, seconds: float) -> None:
         _spent[when][2][group] += seconds
 
 
-__all__ = ["UNSURE_PCT", "begin", "change", "met_lately", "next_turn", "reset", "settings", "spend", "standings"]
+__all__ = ["begin", "change", "met_lately", "next_turn", "reset", "settings", "spend", "standings"]
