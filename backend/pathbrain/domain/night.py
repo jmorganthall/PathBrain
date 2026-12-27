@@ -12,8 +12,14 @@ from .allday import AlldayProfile
 class NightConfig(BaseModel):
     """The ``night`` config section. Its hours are the nightly race's (``duel``)."""
 
+    #: Light tests first, then the fastest against each other. False: the old race has the night.
+    light_first: bool = True
     #: A person ended a night early: nothing before this. None: nobody did.
     stopped_until: Optional[datetime] = None
+
+
+class NightSet(BaseModel):
+    light_first: bool
 
 
 class Placed(BaseModel):
@@ -25,8 +31,9 @@ class Placed(BaseModel):
 
 
 class NightView(BaseModel):
-    state: Literal["off", "booked", "waiting", "testing", "restoring", "stopped"]
+    state: Literal["off", "race", "booked", "waiting", "testing", "restoring", "stopped"]
     says: str
+    light_first: bool = True
     starts_at: Optional[datetime] = None  # None means no night is scheduled
     ends_at: Optional[datetime] = None  # None means no night is scheduled
     tested: int = 0  # profiles with at least one test. 0 with ``untried`` 0: not looked up yet tonight

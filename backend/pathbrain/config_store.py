@@ -321,8 +321,9 @@ DEFAULT_CONFIG: dict = {
     "background_load": {
         "enabled": False,
     },
-    # The night's tests on a PC (`night`), in the ``duel`` section's hours. Set by its Stop button.
-    "night": {"stopped_until": None},
+    # The night's tests on a PC (`night`), in the ``duel`` section's hours. `light_first` False gives the
+    # night back to the old race. `stopped_until` is set by the Stop button.
+    "night": {"light_first": True, "stopped_until": None},
     # All-day testing (`allday`): the live settings against good profiles, a pair at a time, in the
     # testing hours set on a PC. It switches the live firewall profile, so it ships off.
     "allday": {

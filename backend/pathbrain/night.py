@@ -77,8 +77,17 @@ def _now() -> datetime:
 # ── When ────────────────────────────────────────────────────────────────────────────────
 
 
+def _config(session: Session) -> NightConfig:
+    return NightConfig.model_validate(get_config(session)["night"])
+
+
 def takes_over(session: Session) -> bool:
-    """Does the night belong here, and not to the old race? Yes when the PC's pairs decide."""
+    """Does the night belong here, and not to the old race?"""
+    return _could(session) and _config(session).light_first
+
+
+def _could(session: Session) -> bool:
+    """Only when a night is scheduled and the PC's pairs decide."""
     config = get_config(session)
     race = config["duel"]
     return (race["enabled"] and not race["continuous"] and lab.lab_config(config).enabled
@@ -88,7 +97,7 @@ def takes_over(session: Session) -> bool:
 def _hours(session: Session, now: datetime) -> tuple[datetime, datetime] | None:
     """Tonight's hours, also while they are on. None: no night is scheduled."""
     race = get_config(session)["duel"]
-    start = next_daily(race["hour"], race["minute"], race) if takes_over(session) else None
+    start = next_daily(race["hour"], race["minute"], race) if _could(session) else None
     if start is None:
         return None
     start, lasts = start.astimezone(timezone.utc), timedelta(minutes=race["duration_minutes"])
@@ -97,8 +106,16 @@ def _hours(session: Session, now: datetime) -> tuple[datetime, datetime] | None:
 
 
 def _stopped(session: Session, now: datetime) -> bool:
-    until = NightConfig.model_validate(get_config(session)["night"]).stopped_until
+    until = _config(session).stopped_until
     return until is not None and now < lab.as_utc(until)
+
+
+def switch(session: Session, light_first: bool) -> None:
+    """Test this way at night, or (False) leave the night to the old race, from its next start on."""
+    save_config(session, {"night": {"light_first": light_first}})
+    log.info("The night %s", "tests lightly first" if light_first else "is the old race's")
+    if not light_first:
+        test_queue.halt(NAME, "The night was switched back to the old race.")
 
 
 def stop(session: Session, why: str = "It was stopped.") -> None:
@@ -117,7 +134,7 @@ def stop(session: Session, why: str = "It was stopped.") -> None:
 
 def due(session: Session, now: datetime) -> Ask | None:
     hours = _hours(session, now)
-    if hours is None or not hours[0] <= now < hours[1] or _stopped(session, now):
+    if hours is None or not hours[0] <= now < hours[1] or _stopped(session, now) or not takes_over(session):
         return None
     if in_blackout_now(get_config(session)["duel"], now):
         return None
@@ -295,6 +312,9 @@ def view(session: Session) -> NightView:
     hours = _hours(session, now)
     if hours is None:
         return NightView(state="off", says="No night is scheduled.")
+    if not _config(session).light_first and test_queue.serving() != NAME:
+        busy = "Running now." if duel.active() else "Starts by itself."
+        return NightView(state="race", says=busy, light_first=False, starts_at=hours[0], ends_at=hours[1])
     left = tested = 0
     if _able is not None and _able[0] == hours[0]:
         tried = _tried(session)
@@ -304,7 +324,7 @@ def view(session: Session) -> NightView:
         session, _playing).items()]
 
     def say(state, says: str) -> NightView:
-        return NightView(state=state, says=says, starts_at=hours[0], ends_at=hours[1], tested=tested, untried=left,
+        return NightView(state=state, says=says, light_first=_config(session).light_first, starts_at=hours[0], ends_at=hours[1], tested=tested, untried=left,
                          playing=playing)
 
     if now < hours[0]:
@@ -323,4 +343,4 @@ def view(session: Session) -> NightView:
     return say("waiting", why or "The next test starts within a few minutes.")
 
 
-__all__ = ["due", "failed", "next_match", "standings", "stop", "takes_over", "tests", "view"]
+__all__ = ["due", "failed", "next_match", "standings", "stop", "switch", "takes_over", "tests", "view"]

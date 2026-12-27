@@ -158,6 +158,26 @@ def test_it_only_runs_in_its_hours_and_only_when_the_pcs_pairs_decide(client, to
     assert not _tick() and client.get("/api/night").json()["state"] == "off"
 
 
+def test_the_old_race_is_one_switch_away(client, tonight, monkeypatch):
+    raced = []
+    monkeypatch.setattr(duel, "start", lambda *a, **k: raced.append(1))
+    monkeypatch.setattr(scheduler, "_schedule_due", lambda *a: True)
+    monkeypatch.setitem(scheduler._state, "duel_last_date", None)
+    tonight.on_leg = lambda n: "wait" if n == 2 else "measured"
+    test_queue._not_before = 0.0
+    assert test_queue.step()
+    _until(lambda: len(tonight.legs) == 2)
+    try:
+        client.put("/api/night", json={"light_first": False})
+        _until(lambda: not test_queue.active())
+        assert _is_home(tonight) and _owed() == 0 and not _tick()
+        got = client.get("/api/night").json()
+        assert got["state"] == "race" and got["light_first"] is False and got["starts_at"]
+        assert scheduler._maybe_run_duel() and raced
+    finally:
+        assert client.put("/api/night", json={"light_first": True}).json()["state"] != "race"
+
+
 @pytest.mark.parametrize("decides", [True, False])
 def test_the_old_race_starts_only_when_the_night_is_not_the_queues(tonight, monkeypatch, decides):
     raced = []

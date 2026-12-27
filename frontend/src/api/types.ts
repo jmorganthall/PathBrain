@@ -5196,8 +5196,9 @@ export interface AlldayDetail {
 
 /** GET /night: a light test of every untried profile, then head-to-heads among the fastest. */
 export interface NightView {
-  state: "off" | "booked" | "waiting" | "testing" | "restoring" | "stopped";
+  state: "off" | "race" | "booked" | "waiting" | "testing" | "restoring" | "stopped";
   says: string;
+  light_first: boolean; // false: the old race has the night
   starts_at: string | null; // null: no night is scheduled
   ends_at: string | null;
   tested: number;

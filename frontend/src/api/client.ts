@@ -728,6 +728,7 @@ export const api = {
     request<FirstLookView>("/first-look", { method: "POST", body: JSON.stringify(ask) }),
   stopFirstLook: () => request<FirstLookView>("/first-look/stop", { method: "POST" }),
   night: () => request<NightView>("/night"),
+  setNight: (light_first: boolean) => request<NightView>("/night", { method: "PUT", body: JSON.stringify({ light_first }) }),
   stopNight: () => request<NightView>("/night/stop", { method: "POST" }),
   allday: () => request<AlldayView>("/allday"),
   alldayDetail: () => request<AlldayDetail>("/allday/detail"),

@@ -51,7 +51,7 @@ one lands, move it into the rules above in the same PR.
   (`edge_container.py`, `docs/edge-container.md`), on trial: only Force test now uses it and its loads
   count toward nothing (`LabSample.trial`). If it proves itself, the headless browser goes.
 - After those: stamp each load with browser version, extension version and site list; one look-back
-  instead of several; retiring `duel.py`, which only runs the night when the PC doesn't decide.
+  instead of several; retiring `duel.py`, which only runs the night when `night.takes_over` says no.
 
 ## Layout
 
@@ -69,7 +69,7 @@ The head-to-head engine (`backend/pathbrain/`):
 - `test_queue.py` — the one queue of tests on a PC: whose turn it is, switching, measuring, stopping,
   and putting Josh's settings back. All-day pairs (`allday.py`), the first look (`first_look.py`),
   the night (`night.py`) and Force test now (`forced_test.py`) are its sources: they only say which
-  profile they want next. A new kind of test is one more source. With the PC not deciding, the old
+  profile they want next. A new kind of test is one more source. With the PC not deciding, or `night.light_first` off, the old
   night race (`duel.py`, through `runner.py` or `pc_leg.py`) runs instead and hands out its own
   turns; nothing else may (`test_test_queue.py`).
 - `night.py` — a light test of every untried profile, then head-to-heads among the fastest. No
