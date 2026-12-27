@@ -50,6 +50,8 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 | --- | --- | --- | --- |
 | Pause after a switch at night, in seconds | 3 | `config_store.DEFAULT_CONFIG.duel.settle_seconds` | Before pages are loaded |
 | Pause after a switch by day, in seconds | 10 | `allday.SETTLE_S` | Before pages are loaded |
+| How often the PC whose turn is next asks for work during a session, in ms | 1000 | `desktop.ASK_SOON_MS` | So it starts within a second of the firewall being ready. The extension allows no less |
+| How often a PC asks for work otherwise, in ms | 5000 | `config_store.DEFAULT_CONFIG.lab.pages.ask_every_ms` | |
 | Clean watched writes before a setting may change by day | 3 | `known_good.PROOF_WRITES` | |
 | Break in the connection that counts as an outage, in ms | 1000 | `known_good.OUTAGE_MS` | |
 

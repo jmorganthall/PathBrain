@@ -46,7 +46,6 @@ one lands, move it into the rules above in the same PR.
 - **Running scores** of undecided matches, under the rule in force (#439).
 - **Smoothness from the page fill** the extension records, in ms (#432). Today layout shift stands in
   (`lab.smoothness_metric`).
-- **Quicker PC turns** (#436).
 - **The NAS as one more device.** Edge with the same extension already runs in its own container
   (`edge_container.py`, `docs/edge-container.md`), on trial: only Force test now uses it and its loads
   count toward nothing (`LabSample.trial`). If it proves itself, the headless browser goes.
@@ -63,7 +62,8 @@ one lands, move it into the rules above in the same PR.
 The head-to-head engine (`backend/pathbrain/`):
 
 - `lab.py`, `domain/lab.py` — store loads, say which count, pair them, judge, decide.
-- `desktop.py` — which PC is there and whose turn it is; `devices.py`, `testing_hours.py`,
+- `desktop.py` — which PC is there and whose turn it is (while a session runs, the next PC asks for
+  work every second, else every 5); `devices.py`, `testing_hours.py`,
   `pc_rank.py`, `pc_links.py`, `pc_keys.py` — the PCs, their hours, speed, connection and keys.
 - Four things hand a PC a test, all through `desktop.give_turn`: the night race (`duel.py`, through
   `runner.py` or `pc_leg.py`), all-day pairs (`allday.py`), the first look (`first_look.py`, through
