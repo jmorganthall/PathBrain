@@ -86,9 +86,9 @@ async def lifespan(app: FastAPI):
     # work the previous process had queued start again. Three layers, one window: the
     # ticket queue, the pending profile tests, the pending manual runs.
     from .api.routes_run import resume_pending_runs
-    from .allday import keep_promises
+    from .test_queue import keep_promises
 
-    keep_promises()  # put the settings back if a pair of all-day testing was interrupted
+    keep_promises()  # put the settings back if tests on a PC were interrupted
     from .job_queue import note_restored, restore as restore_queue
     from .profile_test import resume_queued
 

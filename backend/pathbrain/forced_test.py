@@ -2,9 +2,9 @@
 
 A PC normally measures only when nobody has touched it for 5 minutes. This skips that wait,
 because a person pressed the button and confirmed the warning. It measures the settings the
-firewall has now and never writes them: the run holds the pipeline, reads the fingerprint,
-gives that PC a turn (`desktop.give_turn`) and reads the fingerprint again. The server itself
-measures nothing, so the PC starts within seconds.
+firewall has now and never writes them. It is a source of tests like the others (`test_queue`),
+which gives the PC its turn and checks that the settings held. The server itself measures nothing,
+so the PC starts within seconds.
 
 **Its loads count for the profile they ran on** (`lab.FINISHED`): the page-load medians, spread
 and counts. Its run ends as ``RunStatus.FORCED`` so that no head-to-head and no score reads it:
@@ -31,28 +31,22 @@ from statistics import median
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import coordinator, desktop, device_times, job_queue
+from . import coordinator, desktop, device_times, job_queue, test_queue
 from .config_store import get_config
 from .database import session_scope
 from .domain.devices import ForceAnswer, ForcedResult, ForcedSite, ForcedTest, PaintTiming, ShortMinutes
 from .domain.lab import FLAG_WORDS, PAINTS, LabConfig
+from .domain.test_queue import Ask, Home, Tests, Want
 from .logging_config import get_logger
 from .models import LabSample, Run, RunStatus
-from .providers import get_provider
-from .session_runtime import describe_failure
-from .settings_profile import fingerprint, normalize
 
 log = get_logger("forced_test")
 
 MAX_WAIT_S = 600
 OFFLINE = "It isn't connected."
 
-_ENDED = {
-    "not_started": "The PC didn't start. Check that its test browser is open, then try again.",
-    "timed_out": "The PC took too long, so the test was dropped.",
-    "abandoned": "The PC gave up on the test.",
-    "off": "Testing on PCs was switched off.",
-}
+#: As the test queue knows it.
+NAME = "A forced test"
 
 _lock = threading.Lock()
 _test: ForcedTest | None = None
@@ -214,6 +208,7 @@ def stop(reason: str) -> ForcedTest | None:
     if not _running and ticket is not None and job_queue.cancel(ticket):
         _set("stopped", "Stopped before it started.")
     elif _running:
+        test_queue.halt(NAME, reason)
         _set("stopped", reason)
     return current()
 
@@ -226,74 +221,52 @@ def _config(session: Session) -> LabConfig:
 
 def _drive(device: str | None, cfg: LabConfig, minutes: ShortMinutes | None) -> None:
     global _running
-    run_id: int | None = None
-    cfg = round_of(minutes, cfg)
-    done: list[int] = []
-    began = 0.0
     try:
-        with coordinator.hold("forced-test", abort=lambda: _stop is not None):
-            while True:
-                run_id = _open_run(device, minutes)
-                seen = desktop.seen(device)
-                outcome = "not_started" if seen is None else desktop.give_turn(
-                    run_id, cfg, forced=seen, stopped=lambda: _stop is not None, beat=coordinator.beat)
-                if not _close_run(run_id, outcome):
-                    break
-                done.append(run_id)
-                run_id = None
-                now, this_round = time.monotonic(), desktop.round_began() or 0.0
-                began = began or this_round
-                if _stop is not None or not another(minutes, now - began, now - this_round):
-                    _set("done", _note(done, cfg))
-                    break
-                with _lock:
-                    if _test is not None:
-                        _test.round += 1
+        test_queue.run(_Forced(cfg, minutes), device, round_of(minutes, cfg), abort=lambda: _stop is not None)
     except coordinator.CoordinatorAborted:
         log.info("Forced test on %s stopped before it started", device)
-    except Exception as exc:  # noqa: BLE001 — recorded, never crash the thread
-        log.exception("Forced test on %s failed", device)
-        why = describe_failure(exc)
-        if run_id is not None:
-            _finish(run_id, RunStatus.FAILED, error=why)
-        _set("failed", why)
     finally:
-        if done:
-            _join(done, _note(done, cfg))
         _running = False
 
 
-def _open_run(device: str | None, minutes: ShortMinutes | None) -> int:
-    settings = normalize(get_provider().discover())
-    with session_scope() as session:
-        run = Run(label=f"{title(minutes)} · {device or 'unnamed PC'}", status=RunStatus.RUNNING, iterations=1,
-                  started_at=datetime.now(timezone.utc), settings=settings,
-                  settings_fingerprint=fingerprint(settings))
-        session.add(run)
-        session.flush()
-        return run.id
+class _Forced:
+    """One forced test, as a source of tests: rounds on the settings the firewall has."""
 
+    NAME = NAME
 
-def _close_run(run_id: int, outcome: str) -> bool:
-    """End one round. False when it failed or was stopped, and so was the test."""
-    if outcome == "stopped":
-        _finish(run_id, RunStatus.FAILED, error=f"Cancelled: {_stop}")
-        _set("stopped", _stop or "Stopped.")
-        return False
-    if outcome != "measured":
-        _finish(run_id, RunStatus.FAILED, error=_ENDED[outcome])
-        _set("failed", _ENDED[outcome])
-        return False
-    after = fingerprint(normalize(get_provider().discover()))
-    with session_scope() as session:
-        before = session.get_one(Run, run_id).settings_fingerprint
-    if before != after:
-        why = "The firewall settings changed during the test, so it was dropped."
-        _finish(run_id, RunStatus.FAILED, error=why)
+    def __init__(self, cfg: LabConfig, minutes: ShortMinutes | None) -> None:
+        self.cfg, self.minutes = round_of(minutes, cfg), minutes
+
+    def due(self, _session: Session, _now: datetime) -> Ask | None:
+        return Ask()
+
+    def tests(self, home: Home, device: str | None) -> Tests:
+        done: list[int] = []
+        began = 0.0
+        want = Want(fingerprint=home.fingerprint, settings=home.baseline, forced=True, kept_as=RunStatus.FORCED,
+                    label=f"{title(self.minutes)} · {device or 'unnamed PC'}", notes="")
+        try:
+            while True:
+                got = yield want
+                if got.run_id is None:
+                    _set("failed", got.why)
+                    return
+                done.append(got.run_id)
+                now, this_round = time.monotonic(), desktop.round_began() or 0.0
+                began = began or this_round
+                if _stop is not None or not another(self.minutes, now - began, now - this_round):
+                    _set("done", _note(done, self.cfg))
+                    return
+                with _lock:
+                    if _test is not None:
+                        _test.round += 1
+                want = want.model_copy(update={"completes": True})  # one test, however many rounds
+        finally:
+            if done:
+                _join(done, _note(done, self.cfg))
+
+    def failed(self, why: str) -> None:
         _set("failed", why)
-        return False
-    _finish(run_id, RunStatus.FORCED)
-    return True
 
 
 def _note(run_ids: list[int], cfg: LabConfig) -> str:
@@ -315,13 +288,6 @@ def _join(run_ids: list[int], note: str) -> None:
     with session_scope() as session:
         for run in session.scalars(select(Run).where(Run.id.in_(run_ids))):
             run.job_group, run.notes = f"forced_test-{run_ids[0]}", note
-
-
-def _finish(run_id: int, status: RunStatus, *, error: str | None = None) -> None:
-    with session_scope() as session:
-        run = session.get_one(Run, run_id)
-        run.status, run.error = status, error
-        run.finished_at = datetime.now(timezone.utc)
 
 
 def latest_result(session: Session, device: str | None, cfg: LabConfig) -> ForcedResult | None:

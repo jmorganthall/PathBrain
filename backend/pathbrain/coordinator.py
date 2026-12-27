@@ -183,10 +183,9 @@ def owner() -> str | None:
 _OWNER_NAMES: tuple[tuple[str, str], ...] = (
     ("profile-test", "another profile test"),
     ("test-current", "a “test current profile” session"),
-    ("forced-test", "a forced test on a PC"),
     ("baseline-test", "a baseline (SQM off) test"),
     ("challenger", "a challenger race"),
-    ("allday", "all-day testing"),
+    ("test-queue", "a test on a PC"),
     ("experiment", "an experiment"),
     ("crown-follow", "the crown follower"),
     ("refresh", "a profile re-run"),
