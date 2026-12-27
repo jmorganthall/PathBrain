@@ -3,13 +3,15 @@
  * the keeper of the content-script registration: the recorder runs only on allow-listed
  * hosts the user has granted.
  */
-importScripts("lib/record.js", "lib/upload.js", "lib/lab.js", "lib/machine.js", "lib/testtab.js", "lib/update.js", "lib/connect.js");
+importScripts("lib/record.js", "lib/upload.js", "lib/lab.js", "lib/machine.js", "lib/testtab.js", "lib/connect.js");
+// A virus scanner may take this one away, because it writes program files. Everything else goes on without it.
+try { importScripts("lib/update.js"); } catch (_e) { /* no updates by itself on this computer */ }
 const R = globalThis.PathBrainRecord;
 const U = globalThis.PathBrainUpload;
 const L = globalThis.PathBrainLab;
 const M = globalThis.PathBrainMachine;
 const T = globalThis.PathBrainTestTab;
-const V = globalThis.PathBrainUpdate;
+const V = globalThis.PathBrainUpdate || null;
 const C = globalThis.PathBrainConnect;
 const SCRIPT_ID = "pathbrain-recorder";
 
@@ -644,6 +646,10 @@ async function updateSelf(origin, token, offered, asked) {
     if (asked) await setUpdateStatus(offered, "This computer is testing. Try again when it is done.", "failed");
     return false;
   }
+  if (!V) {
+    if (asked) await setUpdateStatus(offered, "This copy can't update itself: its updater file is missing.", "failed");
+    return false;
+  }
   const access = await V.access();
   if (access !== "on") {
     if (!last || last.version !== offered || last.state !== "waiting") {
@@ -696,7 +702,7 @@ async function afterReload() {
     await (now === last.version ? setUpdateStatus(now, `Updated to ${now}.`, "ok")
       : setUpdateStatus(last.version, `Not updated: the browser still runs ${now}.`, "failed"));
   }
-  if (last && last.version && (last.state === "waiting" || last.state === "failed") && !V.newer(last.version, chrome.runtime.getManifest().version)) {
+  if (last && last.version && (last.state === "waiting" || last.state === "failed") && !(V && V.newer(last.version, chrome.runtime.getManifest().version))) {
     await chrome.storage.local.remove("update_status"); // installed by hand since
   }
   if (update_setup) { await chrome.storage.local.set({ update_setup: false }); await chrome.tabs.create({ url: "options.html#updates" }); }
@@ -732,7 +738,7 @@ async function askAndMeasure() {
   await sendRound(origin, upload.token);
   const idle = running ? "run_now" : await chrome.idle.queryState(S.idle_seconds);
   const { lab_locked } = await chrome.storage.local.get({ lab_locked: null });
-  const info = { device: lab && lab.device, idle, updates: await V.access() };
+  const info = { device: lab && lab.device, idle, updates: V ? await V.access() : "none" };
   // Found out by an earlier version, it may no longer hold.
   if (lab_locked && lab_locked.version === chrome.runtime.getManifest().version) info.locked_ok = lab_locked.drew;
   let window;

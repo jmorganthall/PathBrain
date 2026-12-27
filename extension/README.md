@@ -110,6 +110,9 @@ answer from GitHub, and it keeps the version it has. A PathBrain not built by Gi
 updates. What remains is trust in the GitHub repository itself: whoever can change its main branch can
 change the extension.
 
+Microsoft Defender has taken `lib/update.js` for a trojan, probably because it writes program files. The
+extension works without that file; new versions then go in by hand.
+
 ### By hand
 
 To update, unzip the new download over the old folder, then click **Reload** on the extension's card
