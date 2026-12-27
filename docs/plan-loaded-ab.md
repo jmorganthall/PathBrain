@@ -50,8 +50,12 @@ PathBrain switches settings and keeps the books. A wired desktop does the measur
    background load are judged separately (`condition=load:<id>`) and never move the crown.
    So turn `background_load` off for the nights that should decide it.
 9. **Smoothness is a stand-in.** `lab.smoothness_metric` is `layout_shift` for now: of what the
-   recorder measures, it is the one about how the page visibly fills in. Nobody has shown it
-   matches what a person feels. Changing it re-judges all past pairs; `null` leaves it out.
+   recorder measures, it is the one about how the page visibly fills in. Two measures of the page filling in are
+   judged beside it and never reach the crown unless chosen here, both in ms after first paint
+   and up to 90% filled: `wait_after_first_paint` (how long the average part of the view waits)
+   and `longest_freeze` (the longest stretch in which nothing more appeared). They need the
+   extension's page fill, which very heavy pages don't have. Changing the setting re-judges all
+   past pairs; `null` leaves smoothness out.
 
 ## The self-test: is a gap bigger than the noise?
 

@@ -44,16 +44,17 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from . import coordinator, desktop, duel, job_queue, known_good, lab, profile_names, run_now, testing_hours, update_gate
-from .blind_ab import _settings_of
 from .config_store import get_config, save_config
 from .database import session_scope
 from .domain.allday import (AlldayConfig, AlldayDetail, AlldayProfile, AlldayResult, AlldaySet, AlldayView)
 from .domain.lab import HeadToHead, LabConfig, Matchups
+from .domain.pipes import Pipes
 from .firewall_write import apply_changes, reshape
 from .logging_config import get_logger
 from .models import AlldayPair, FirewallWrite, Run, RunStatus
 from .providers import get_provider
 from .session_runtime import describe_failure
+from .settings_overrides import effective_fingerprint, effective_settings
 from .settings_profile import fingerprint, is_sqm_off_profile, normalize, plan_apply, unreachable_fields
 from .timezones import schedule_zone
 
@@ -109,6 +110,16 @@ class _NotTaken(RuntimeError):
 
 class _ChangedByHand(Exception):
     """The firewall is on neither of the pair's profiles: somebody else set it."""
+
+
+def _settings_of(fingerprint: str) -> Pipes | None:
+    """The profile's stored settings, from the latest run that captured them."""
+    with session_scope() as session:
+        return session.scalars(
+            select(effective_settings())
+            .where(effective_fingerprint() == fingerprint, effective_settings().is_not(None))
+            .order_by(Run.created_at.desc()).limit(1)
+        ).first()
 
 
 def reset() -> None:

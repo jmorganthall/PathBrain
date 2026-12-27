@@ -3,7 +3,7 @@ load the extension measured there, and the per-profile summary."""
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Literal, NamedTuple, Optional
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 from sqlalchemy.types import JSON, TypeDecorator
@@ -12,7 +12,8 @@ from sqlalchemy.types import JSON, TypeDecorator
 #: What can stand in for smoothness today. None of them is settled as THE smoothness measure,
 #: so the choice is one setting (``lab.smoothness_metric``). A better one is one more reader
 #: in `lab._FROM_RECORD`, one name in ``LAB_METRICS`` and one name here.
-SmoothnessMetric = Literal["layout_shift", "blocking_time", "long_task_time", "long_task_count"]
+SmoothnessMetric = Literal["layout_shift", "blocking_time", "long_task_time", "long_task_count",
+                           "wait_after_first_paint", "longest_freeze"]
 
 
 #: How a matchup is won (`lab._judge`). "typical": clearly better on a typical load of
@@ -102,10 +103,6 @@ class LongTasks(BaseModel):
     window_ms: float = 0
 
 
-#: What one page load says on each measure, by measure name. One it can't say is absent.
-Readings = dict[str, float]
-
-
 class ResourceEnds(BaseModel):
     """When each resource finished and its size: ``[end_ms, bytes]``, in time order. Bytes are
     0 where the other site doesn't share them. ``dropped`` counts ends past the record's cap."""
@@ -130,6 +127,15 @@ class VisualFill(BaseModel):
     end_ms: float
     ended_by: Literal["window", "input", "left"]
     cost_ms: float = 0
+
+
+class Fill(NamedTuple):
+    """How one page's view filled in, in ms (`interpret.visual_fill`). ``wait``: how long after
+    first paint the average part of the view waits (the area above the fill curve).
+    ``freeze``: the longest stretch in which nothing more fell into place."""
+
+    wait: float
+    freeze: float
 
 
 class LabRecord(BaseModel):
@@ -371,7 +377,8 @@ class LabSummary(BaseModel):
 #: Every metric the lab measures, each judged separately (lower is better for all). Adding one
 #: here re-judges every past pair with it, because pairs are read from raw.
 LAB_METRICS = ("largest_paint", "first_paint", "latency_under_load", "time_to_first_byte",
-               "layout_shift", "blocking_time", "long_task_time", "long_task_count")
+               "layout_shift", "blocking_time", "long_task_time", "long_task_count",
+               "wait_after_first_paint", "longest_freeze")
 PAINTS = ("first_paint", "largest_paint")
 #: Two rounds further apart than this are not a pair.
 PAIR_GAP_MINUTES = 30

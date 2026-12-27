@@ -281,6 +281,10 @@ parallel with C once S4 is done.
 
 ## Phase E: ground truth from a person (rec 2)
 
+**S27 to S30 were built (#404), then removed.** Josh decided no person should have to judge: smoothness
+is read from an instrument, the page fill the extension records (`interpret/visual_fill.py`). Ratings
+already stored stay in the database file; nothing reads them.
+
 - [x] **S27. Ratings store.** Append-only `perception_ratings` table (time, profile
   fingerprint, A/B slot, rating, free note) and a POST/GET API. Never updated in place.
   Built: one row per rated pair, with both fingerprints in the order they were live and the start and
