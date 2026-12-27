@@ -68,6 +68,7 @@ import type {
   DuelWeatherDistance,
   DuelStandings,
   CrownsOut,
+  OnFirewall,
   ResultsRunning,
   ResultsSource,
   ResultsTable,
@@ -711,6 +712,7 @@ export const api = {
   // The Profiles table's page-load columns: one row per profile, opening to its sites
   resultsTable: (source: ResultsSource | null) =>
     request<ResultsTable>(`/results-table${source ? `?source=${source}` : ""}`),
+  onFirewall: () => request<OnFirewall>("/settings/on-firewall"),
   resultsRunning: () => request<ResultsRunning | null>("/results-table/running"),
 
   // The test desktop (the lab extension)

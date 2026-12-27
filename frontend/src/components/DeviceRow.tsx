@@ -50,8 +50,8 @@ function TimeLeft({ seconds, starts = false }: { seconds: number; /** It begins 
   return <>{starts ? `${sentence(text)}.` : text}</>;
 }
 
-type Tone = "success" | "info" | "warning" | "off";
-const TONES: Record<Tone, string> = { success: "success.main", info: "info.main", warning: "warning.main", off: "text.disabled" };
+export type Tone = "success" | "info" | "warning" | "off";
+export const TONES: Record<Tone, string> = { success: "success.main", info: "info.main", warning: "warning.main", off: "text.disabled" };
 
 /** "today at 5:00 PM", or the day it is. */
 function opens(at: string | null): string {
@@ -62,7 +62,7 @@ function opens(at: string | null): string {
 }
 
 /** The one line under the name: can it test, and if not, when. */
-function statusOf(device: TestDevice, view: DevicesView): { tone: Tone; text: string } {
+export function statusOf(device: TestDevice, view: DevicesView): { tone: Tone; text: string } {
   if (device.state === "measuring") return { tone: "info", text: "Measuring now" };
   if (device.state === "waiting") return { tone: "info", text: "Waiting while a PC measures" };
   if (device.state === "gone") return { tone: "off", text: device.last_seen ? `Offline, last seen ${fmtAgo(device.last_seen)}` : "Offline" };
