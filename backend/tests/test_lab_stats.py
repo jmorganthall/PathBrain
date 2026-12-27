@@ -1,6 +1,7 @@
 """`lab_stats`: the limits the lab judges pairs by, on their own feet."""
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -36,4 +37,4 @@ def test_the_race_still_gets_the_same_answers():
 def test_the_lab_judges_without_the_old_race():
     # A fresh interpreter: here other tests have loaded the race already.
     code = "import sys, pathbrain.lab; sys.exit('pathbrain.duel' in sys.modules)"
-    assert subprocess.run([sys.executable, "-c", code]).returncode == 0
+    assert subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parents[1]).returncode == 0
