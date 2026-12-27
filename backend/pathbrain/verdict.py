@@ -59,10 +59,10 @@ def _lab(session, grade=None, days: int | None = None, duel_champion=None) -> Ve
     from .settings_profile import SQM_OFF_FINGERPRINT
 
     rule = tuple(grade_rule.current(session) if grade is None else grade) or head_to_head_rank.DEFAULT_RULE
-    _met, groups = head_to_head_rank.scale(session, rule, days=days)
+    met, placed = head_to_head_rank.scale(session, rule, days=days)
     barred = () if current_judgement(session).allow_unshaped_crown else (SQM_OFF_FINGERPRINT,)
-    seen = {p.fingerprint for g in groups for p in g}
-    said = lab.decide(groups, rule, profile_names.names_for(session, seen) if seen else {}, barred)
+    seen = {p.fingerprint for p in placed}
+    said = lab.decide(placed, met, rule, profile_names.names_for(session, seen) if seen else {}, barred)
     return Verdict(fingerprint=said.fingerprint, source="lab" if said.fingerprint else "lab_hold", policy=LAB_POLICY,
                    detail=said.detail, duel_champion=duel_champion, lead=said.lead)
 

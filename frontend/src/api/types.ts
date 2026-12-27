@@ -2057,6 +2057,8 @@ export interface Lead {
   /** The next one minus the winner, by measure, in its own unit (ms for FCP and LCP). */
   behind: Record<string, number>;
   profiles: number;
+  pairs: number; // comparisons the winner rests on, light tests too
+  unmet: number; // others it has not played a head-to-head with
 }
 
 export interface VerdictNow {
@@ -5000,9 +5002,10 @@ export interface RankRow {
   fingerprint: string;
   name: string;
   sqm_off: boolean;
-  place: number | null; // null: no pairs link it to the ranked ones
-  pairs: number;
-  behind_pct: number | null; // null: not ranked yet
+  place: number;
+  pairs: number; // light tests too
+  duels: number; // those of them that were head-to-heads
+  behind_pct: number;
   behind: { measure: RankMeasure; gap: number | null }[];
   against_best: "loses" | "wins" | "even" | null; // null: they never met, or this is the best
   against_best_pairs: number;
@@ -5380,6 +5383,8 @@ export interface ResultsProfile {
   readings: Record<ResultsMeasure, ResultsReading>;
   spread: number | null;
   record: { won: number; lost: number; unsettled: number };
+  /** Its place on the scale that picks the winner, and FCP and LCP on it, corrected for the hour. null: never compared on a PC. */
+  on_scale: { place: number; pairs: number; first_paint: number; largest_paint: number } | null;
   sites: ResultsSite[];
 }
 
@@ -5442,8 +5447,7 @@ export interface StaggerTrialView {
 /** GET/PUT /testing-time — how testing time on a PC is shared out. Shares are parts of the time. */
 export interface TestingTime {
   rest_hours: number; // the same two profiles meet at most once in this many hours
-  top: number; // profiles in the top group
-  challengers: number; // profiles after them
+  top: number; // profiles in the top group; the others are challengers
   day: { top: number; challengers: number };
   night: { top: number; challengers: number; untested: number };
 }

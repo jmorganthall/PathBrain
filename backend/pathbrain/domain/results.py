@@ -88,6 +88,16 @@ class Record(BaseModel):
     unsettled: int = 0
 
 
+class OnScale(BaseModel):
+    """Where the winner's own scale puts a profile (`head_to_head_rank.scale`)."""
+
+    place: int  # 1 is in front, by the rule in force
+    pairs: int  # back-to-back comparisons it rests on, light tests too
+    #: First and largest paint, corrected for the hour they were measured in.
+    first_paint: float
+    largest_paint: float
+
+
 class ProfileRow(BaseModel):
     fingerprint: str
     name: str = ""
@@ -100,6 +110,7 @@ class ProfileRow(BaseModel):
     #: Width of the middle half of largest-paint loads on one site, averaged over the sites.
     spread: Optional[float] = None  # None means too few loads
     record: Record = Field(default_factory=Record)
+    on_scale: Optional[OnScale] = None  # None means no PC has compared it back to back, or the NAS's table
     sites: list[SiteRow] = Field(default_factory=list)
 
 

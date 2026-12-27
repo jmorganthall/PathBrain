@@ -204,7 +204,7 @@ def test_every_pair_counts_however_old_until_the_rule_says_otherwise():
         [h] = lab.crown_matchups(s).matchups
         assert (h.days, h.pairs, h.outcome) == (30, 4, "too_few_pairs")
         assert lab.head_to_head(s, "o-b", "o-a").pairs == 4  # every view of it reads the same pairs
-        assert head_to_head_rank.scale(s)[1][0][0].duels == 4, "and so does the winner"
+        assert head_to_head_rank.scale(s)[1][0].duels == 4, "and so does the winner"
 
 
 def test_choosing_a_look_back_is_shown_first_and_then_pressed(client):

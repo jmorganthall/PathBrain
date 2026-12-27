@@ -1,6 +1,6 @@
 // Every profile a PC has measured, as one dot each: first paint across, largest paint up, so the
 // fastest sit at the bottom left. The lines are SQM off. Press a dot (or pick a name) for its numbers.
-// It is a picture of plain medians and settles nothing: matches pick the winner.
+// The paints are read off the scale that picks the winner, so the chart and the winner can't disagree.
 import { useEffect, useMemo, useRef, useState } from "react";
 import Box from "@mui/material/Box";
 import Card from "@mui/material/Card";
@@ -13,6 +13,7 @@ import { Link as RouterLink } from "react-router-dom";
 
 import type { ResultsProfile, ResultsTable } from "../../api/types";
 import { COLORS, SURFACE, TEXT } from "../../theme";
+import { measured } from "../PageLoads";
 import { SqmOffChip } from "../SqmOff";
 import { count, MEASURES, ROLE_COLOR, roleOf, say, unitOf, type Cast, type Role } from "./shared";
 
@@ -84,9 +85,13 @@ function Detail({ row, role, table, cast }: { row: ResultsProfile; role: Role | 
         {measures.map((m) => (
           <Box key={m.key}>
             <Typography component="dt" variant="body2" color="text.secondary">{m.key === "smoothness" ? table.smoothness_label : m.label}</Typography>
-            <Typography component="dd" sx={{ m: 0, fontWeight: 600 }}>{say(row.readings[m.key].value, unitOf(m.key, table))}</Typography>
+            <Typography component="dd" sx={{ m: 0, fontWeight: 600 }}>{say(measured(row, m.key, table), unitOf(m.key, table))}</Typography>
           </Box>
         ))}
+        <Box>
+          <Typography component="dt" variant="body2" color="text.secondary">Place</Typography>
+          <Typography component="dd" sx={{ m: 0 }}>{row.on_scale ? `${row.on_scale.place}, from ${count(row.on_scale.pairs, "comparison")}` : "None yet"}</Typography>
+        </Box>
         <Box>
           <Typography component="dt" variant="body2" color="text.secondary">Measured</Typography>
           <Typography component="dd" sx={{ m: 0 }}>{count(row.loads, "page load")} in {count(row.tests, "test")}</Typography>
@@ -107,14 +112,14 @@ export default function ProfileMap({ table, cast }: { table: ResultsTable; cast:
   const [picked, setPicked] = useState<string | null>(null);
   const [hover, setHover] = useState<string | null>(null);
 
-  const rows = useMemo(() => table.rows.filter((r) => r.readings.first_paint.value != null && r.readings.largest_paint.value != null), [table]);
+  const rows = useMemo(() => table.rows.flatMap((r) => (r.on_scale ? [{ ...r, on_scale: r.on_scale }] : [])), [table]);
   const chosen = rows.find((r) => r.fingerprint === picked) ?? rows.find((r) => r.fingerprint === cast.best) ?? rows.find((r) => r.fingerprint === cast.firewall) ?? rows[0] ?? null;
 
   const height = Math.round(Math.min(440, Math.max(280, width * 0.56)));
   const plot = { w: Math.max(0, width - MARGIN.left - MARGIN.right), h: height - MARGIN.top - MARGIN.bottom };
   const scale = useMemo(() => {
-    const xs = rows.map((r) => r.readings.first_paint.value!);
-    const ys = rows.map((r) => r.readings.largest_paint.value!);
+    const xs = rows.map((r) => r.on_scale.first_paint);
+    const ys = rows.map((r) => r.on_scale.largest_paint);
     const span = (v: number[]) => {
       const lo = Math.min(...v), hi = Math.max(...v);
       const pad = Math.max((hi - lo) * 0.08, hi * 0.01, 1);
@@ -126,7 +131,7 @@ export default function ProfileMap({ table, cast }: { table: ResultsTable; cast:
 
   const px = (v: number) => MARGIN.left + ((v - scale.x[0]) / (scale.x[1] - scale.x[0])) * plot.w;
   const py = (v: number) => MARGIN.top + plot.h - ((v - scale.y[0]) / (scale.y[1] - scale.y[0])) * plot.h;
-  const dots: Dot[] = rows.map((row) => ({ row, x: px(row.readings.first_paint.value!), y: py(row.readings.largest_paint.value!), role: roleOf(row.fingerprint, cast) }));
+  const dots: Dot[] = rows.map((row) => ({ row, x: px(row.on_scale.first_paint), y: py(row.on_scale.largest_paint), role: roleOf(row.fingerprint, cast) }));
   // The three the page points at are drawn last, so no other dot covers them.
   const drawn = [...dots].sort((a, b) => Number(!!a.role) - Number(!!b.role));
   const off = dots.find((d) => d.role === "off");
@@ -218,7 +223,7 @@ export default function ProfileMap({ table, cast }: { table: ResultsTable; cast:
         <Legend cast={cast} />
         {chosen && <Detail row={chosen} role={roleOf(chosen.fingerprint, cast)} table={table} cast={cast} />}
         <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
-          Each dot is a plain median over every site, so a profile tested mostly on slow days sits too high. Matches decide the winner, not this chart.{" "}
+          Corrected for the hour each profile was tested in, from the same back-to-back tests that pick the winner.{" "}
           <Link component={RouterLink} to="/settings">Open the table</Link>
         </Typography>
       </CardContent>

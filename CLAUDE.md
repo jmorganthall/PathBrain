@@ -25,8 +25,8 @@ connection. Performance on an overloaded line is not the goal.
 5. **There is always a winner.** Whoever is in front has it, by any margin, and it moves when the lead
    moves (Josh, 2026-12-27: "If a pair is 0.001% better, crown it. If that changes later, move it
    back"). Switching costs nothing. Never add a minimum lead, a minimum number of pairs or a wait for
-   certainty, and never write "no winner", "not settled" or "too close". A profile that played a
-   head-to-head goes before one with only a light test.
+   certainty, and never write "no winner", "not settled" or "too close". Every
+   back-to-back pair counts, light tests too, so any profile can win.
 
 **Smoothness** is read in ms from the page fill the extension records: the wait after first paint and
 the longest freeze (`interpret/visual_fill.py`). Both are shown and can be ranked by. The
@@ -78,10 +78,11 @@ The head-to-head engine (`backend/pathbrain/`):
   `runner.py` or `pc_leg.py`) runs instead and hands out its own turns; nothing else may
   (`test_test_queue.py`).
 - `night.py` — head-to-heads on the PC, and light tests for profiles it never tried.
-- `matchmaking.py` — what is tested next, by night and by day, from what the PC measured: the top, its
+- `matchmaking.py` — what is tested next, by night and by day, from what the PC measured: number one
+  races the field, the closest first, and the next one only when it has met everyone. The top, the
   challengers and untested profiles share the time (`testing_time` config), and the same two rest 8
   hours before they meet again (`test_night.py`).
-- `head_to_head_rank.py` — rank profiles by any measure, for looking; `grade_rule.py` — the rule in force.
+- `head_to_head_rank.py` — the one scale: the winner, the table, both charts and the matchmaking read it; `grade_rule.py` — the rule in force.
 - `pc_order.py`, `known_good.py` — the old race's line-up, and which settings may be switched by day.
 - `results_table.py`, `lab_loads.py`, `lab_arrivals.py` — what the pages show.
 - `verdict.py` — the one read of "who wins now"; `crown_follower.py` — Auto-apply, which follows it.

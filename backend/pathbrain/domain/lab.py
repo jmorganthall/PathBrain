@@ -644,6 +644,8 @@ class Lead(BaseModel):
     #: next one is better on this measure, although not on the whole rule.
     behind: dict[str, float] = Field(default_factory=dict)
     profiles: int  # how many were in the running, the winner included
+    pairs: int  # back-to-back comparisons the winner's place rests on, light tests too
+    unmet: int  # how many of the others it hasn't played a head-to-head with yet
 
 
 class LabDecision(BaseModel):
