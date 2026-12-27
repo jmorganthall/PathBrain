@@ -716,8 +716,8 @@ export default function Settings() {
       live = false;
     };
   }, [byLab, verdict]); // a landed test brings a new verdict, so the matches are read again
-  // Kept from earlier: the PC has not tested it enough to say so itself.
-  const unproven = verdict?.source === "lab_hold";
+  // While nobody has won: the profiles that look best so far, marked as that and nothing more.
+  const early = useMemo(() => (verdict?.looks_best ?? []).map((p) => p.fingerprint), [verdict]);
   // Profiles statistically tied with the crown (within run-to-run noise). Flagged "tied"
   // so a co-leader isn't mistaken for decisively behind the crown.
   const [pooledTies, setCoLeaders] = useState<Set<string>>(new Set());
@@ -2184,11 +2184,16 @@ export default function Settings() {
                           )}
                           {p.fingerprint === bestFingerprint && (
                             <Tooltip
-                              title={`The crown: the profile the Verdict names and Auto-apply follows.${
+                              title={`The winner: the profile Auto-apply follows.${
                                 crownWhy ? ` ${crownWhy}` : ""
                               }`}
                             >
-                              {unproven ? <Chip size="small" variant="outlined" label="top spot, not proven" /> : <Chip size="small" color="success" label="crown" />}
+                              <Chip size="small" color="success" label="winner" />
+                            </Tooltip>
+                          )}
+                          {early.includes(p.fingerprint) && (
+                            <Tooltip title="Looks fast in early tests on your PC. It has won no match yet.">
+                              <Chip size="small" variant="outlined" label="looks best so far" />
                             </Tooltip>
                           )}
                           {p.fingerprint !== bestFingerprint && coLeaders.has(p.fingerprint) && (
@@ -2544,7 +2549,9 @@ export default function Settings() {
               xField={fieldByKey(xShown) ?? plotFields[0]}
               yField={fieldByKey(yShown) ?? plotFields[0]}
               shadeField={fieldByKey(shadeShown) ?? null}
-              bestFingerprint={unproven ? null : bestFingerprint}
+              bestFingerprint={bestFingerprint}
+              early={early}
+              testing={!!runningNow || testRunning || raceRunning || refreshRunning}
               currentFingerprint={currentFingerprint}
               coLeaders={[...coLeaders]}
               thresholds={metricThresholds}

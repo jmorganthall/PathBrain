@@ -22,7 +22,7 @@ design below) it will
    ``environment_signature`` guard the challenger race uses).
 
 **Only a proven winner is applied.** When the PC's pairs decide, a profile that sits on top without
-having won a match (`Verdict.proven`) is no reason to change the settings a person has in use.
+having won a match is no reason to change the settings a person has in use.
 
 The apply is deliberately **mirror, no hysteresis**: the crown itself has none (the
 profile that wins, wins — see ``settings_profile``), and the follower just keeps the
@@ -415,6 +415,18 @@ def _regrade_in_progress() -> str | None:
     return None if job is None else f"job #{job.id} ({job.label})"
 
 
+def _record_lab_verdict(version: str, result: dict) -> None:
+    """Keep the PC's answer up to date while the old scores name nobody, so no older one lingers."""
+    from . import verdict
+
+    with session_scope() as session:
+        said = verdict.current(session, None)
+        if said.policy == verdict.LAB_POLICY:
+            verdict.record(session, said, version)
+            result["policy"], result["governing_fingerprint"] = said.policy, said.fingerprint
+            result["governing_source"], result["governing_detail"] = said.source, said.detail
+
+
 def _do_check() -> dict:  # noqa: PLR0912, PLR0915 — one linear decision ladder
     now = datetime.now(timezone.utc)
     result: dict = {
@@ -451,6 +463,7 @@ def _do_check() -> dict:  # noqa: PLR0912, PLR0915 — one linear decision ladde
         (p for p in field.get("profiles", []) if p.get("fingerprint") == best_fp), None
     )
     if best_fp is None or best is None:
+        _record_lab_verdict(meth_version, result)
         # No confident crown right now (bootstrap, or a methodology change quarantined
         # history). Nothing to record — a vacancy isn't a crown change — and nothing to
         # follow. The last applied profile simply stays on the firewall.
@@ -470,11 +483,13 @@ def _do_check() -> dict:  # noqa: PLR0912, PLR0915 — one linear decision ladde
 
     with session_scope() as session:
         governing = verdict.current(session, best_fp)
-    target_fp = governing.fingerprint or best_fp
+    lab_decides = governing.policy == verdict.LAB_POLICY
+    # With the PC deciding, no winner means nothing to follow: the pooled crown never stands in.
+    target_fp = governing.fingerprint if lab_decides else governing.fingerprint or best_fp
     target_profile = next(
         (p for p in field.get("profiles", []) if p.get("fingerprint") == target_fp), None
     )
-    if target_profile is None:
+    if target_profile is None and not lab_decides:
         # The governing verdict names a profile the measured field has no row for — thin,
         # or quarantined by a methodology change — so there are no stored settings to
         # apply. Fall back to the pooled crown, and **say pooled**: reporting a duel
@@ -488,7 +503,7 @@ def _do_check() -> dict:  # noqa: PLR0912, PLR0915 — one linear decision ladde
         target_fp, target_profile = best_fp, best
     result["policy"] = governing.policy
     result["governing_fingerprint"] = target_fp
-    result["governing_label"] = target_profile.get("label")
+    result["governing_label"] = target_profile.get("label") if target_profile else None
     result["governing_source"] = governing.source
     result["governing_detail"] = governing.detail
     result["duel_champion"] = dict(governing.duel_champion) if governing.duel_champion else None
@@ -515,14 +530,16 @@ def _do_check() -> dict:  # noqa: PLR0912, PLR0915 — one linear decision ladde
         log.warning("Crown follower: discovery failed: %s", exc)
         result["error"] = f"discovery failed: {type(exc).__name__}: {exc}"
 
-    target = target_profile.get("settings") or []
+    target = (target_profile.get("settings") if target_profile else None) or []
     pending: list[dict] = []
     applied = False
     apply_error: str | None = None
     skip: str | None = None
     on_crown: bool | None = None
 
-    if live_norm is not None:
+    if target_fp is None:
+        skip = "no profile has won on the PC yet, so the settings in use stay"
+    elif live_norm is not None:
         # "On the crown" is judged *semantically* — no remaining writable diffs and the
         # same non-writable environment — not by fingerprint hash, which is
         # format-sensitive ("5ms" vs "5") and would read a matching firewall as off-crown.
@@ -541,9 +558,7 @@ def _do_check() -> dict:  # noqa: PLR0912, PLR0915 — one linear decision ladde
         result["on_crown"] = on_crown
 
         if not on_crown and result["enabled"]:
-            if not governing.proven:
-                skip = "no profile has won on the PC yet, so the settings in use stay"
-            elif target_sqm_off:
+            if target_sqm_off:
                 skip = "crown is the 'SQM off' profile — the follower never disables shaping"
             elif live_sqm_off:
                 skip = "SQM is currently off on a pipe — the follower never toggles shaping on/off"
@@ -633,7 +648,7 @@ def _do_check() -> dict:  # noqa: PLR0912, PLR0915 — one linear decision ladde
                         # policy-governing target (== the pooled crown under "pooled").
                         fingerprint=target_fp,
                         previous_fingerprint=result["live_fingerprint"] if not applied else None,
-                        label=(target_profile.get("label") or "")[:255] or None,
+                        label=((target_profile.get("label") if target_profile else None) or "")[:255] or None,
                         overall=float(overall) if overall is not None else None,
                         applied=applied,
                         error=apply_error,
@@ -786,7 +801,7 @@ def _churn(rows: list[ChurnEntry], now: datetime, basis: Literal["verdict", "poo
             per_day = round(changes_30d / window_days, 2)
 
     cutoff_30d = now - timedelta(days=30)
-    distinct_30d = len({r.fingerprint for r in changes if r.at >= cutoff_30d})
+    distinct_30d = len({r.fingerprint for r in changes if r.at >= cutoff_30d and r.fingerprint})
 
     def _round(x: float | None) -> float | None:
         return round(x, 1) if x is not None else None

@@ -20,9 +20,10 @@ from statistics import median
 
 from sqlalchemy.orm import Session
 
-from . import grade_rule, head_to_head_rank, lab, lab_pairs, pc_order, verdict
+from . import grade_rule, head_to_head_rank, lab, lab_pairs, pc_order, profile_names, verdict
 from .domain.lab import HeadToHead
 from .domain.night import Placed
+from .domain.verdict import LooksBest
 
 #: Days of tests that place a profile.
 DAYS = 30
@@ -96,4 +97,15 @@ def next_match(session: Session, able: Callable[[str], bool]) -> tuple[Match | N
     return match, field
 
 
-__all__ = ["DAYS", "FIELD", "UNSURE_PCT", "next_match", "standings"]
+def looks_best(session: Session) -> list[LooksBest]:
+    """The early favorites, best first: who `next_match` has play each other. A guess from few tests,
+    for showing while nobody has won."""
+    placed = {p.fingerprint: p for p in standings(session)}
+    playing = set(next_match(session, lambda _fp: True)[1])
+    field = [fp for fp in placed if fp in playing][:FIELD]
+    names = profile_names.names_for(session, field) if field else {}
+    return [LooksBest(fingerprint=fp, name=names[fp] if fp in names else fp[:8], pairs=placed[fp].pairs)
+            for fp in field]
+
+
+__all__ = ["DAYS", "FIELD", "UNSURE_PCT", "looks_best", "next_match", "standings"]

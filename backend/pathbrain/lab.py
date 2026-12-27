@@ -630,19 +630,19 @@ def in_the_last(days: int) -> str:
 
 def decide(found: Matchups, sitting: str | None, names: Mapping[str, str],
            barred: Collection[str] = ()) -> LabDecision:
-    """Who holds the crown, from paired matches alone.
+    """Who the winner is, from paired matches alone: nobody, until a profile has won a match.
 
-    The sitting crown defends: a profile takes the crown by beating it, then has to survive
-    anyone who beat *it*. A crown nobody met in the period cannot defend, so the one profile
-    that won and never lost takes over. A tie, a trade-off or a circle (a beat b, b beat c,
-    c beat a) moves nothing. ``barred`` profiles are left out (SQM off, when the methodology
-    keeps it off the crown)."""
+    ``sitting``, the winner so far, defends if it has won a match itself: a profile takes its place by
+    beating it, then has to survive anyone who beat *it*. A tie, a trade-off or a circle (a beat b, b
+    beat c, c beat a) moves nothing. With no such winner, the one profile that won and never lost is
+    it. ``barred`` profiles are left out (SQM off, when the methodology keeps it from winning)."""
     met = [h for h in found.matchups if h.a not in barred and h.b not in barred]
     beaten_by: dict[str, dict[str, HeadToHead]] = defaultdict(dict)
     for h in met:
         if h.winner:
             win, lose = (h.a, h.b) if h.winner == "a" else (h.b, h.a)
             beaten_by[lose][win] = h
+    winners = {w for wins in beaten_by.values() for w in wins}
 
     def name(fp: str) -> str:
         return names[fp] if fp in names else fp[:8]
@@ -651,14 +651,13 @@ def decide(found: Matchups, sitting: str | None, names: Mapping[str, str],
         lead = next(m.gap_pct for m in h.metrics if m.metric in h.judged_on) if h.grade else h.paint_distance_pct
         return (lead or 0.0) * (1 if fp == h.a else -1)
 
-    if not any(sitting in (h.a, h.b) for h in met):
-        unbeaten = {w for wins in beaten_by.values() for w in wins} - set(beaten_by)
+    if sitting not in winners:
+        unbeaten = winners - set(beaten_by)
         if len(unbeaten) != 1:
-            why = ("no two profiles have a settled match" if not unbeaten else
-                   f"{len(unbeaten)} profiles are unbeaten and have not settled it between them")
-            return LabDecision(outcome="hold", fingerprint=sitting, detail=(
-                f"the crown has no ordinary-load desktop match{in_the_last(found.days)} and {why}, "
-                "so it stays where it is"))
+            why = ("no two profiles have a settled match" if not winners else
+                   "every profile that won a match also lost one" if not unbeaten else
+                   f"{len(unbeaten)} profiles won and never lost, and have not settled it between them")
+            return LabDecision(outcome="hold", detail=f"no winner yet: {why}{in_the_last(found.days)}")
         champion = unbeaten.pop()
     else:
         champion, seen = sitting, {sitting}
@@ -669,20 +668,16 @@ def decide(found: Matchups, sitting: str | None, names: Mapping[str, str],
                                                    edge(rivals[fp], fp), fp))
             if champion in seen:
                 return LabDecision(outcome="tie", fingerprint=sitting, tied_with=sorted(seen - {sitting}), detail=(
-                    "the profiles beat each other in a circle on the desktop lab, so the crown stays where it is"))
+                    "the profiles beat each other in a circle on the desktop lab, so the winner stays who it was"))
             seen.add(champion)
 
     mine = [h for h in met if champion in (h.a, h.b)]
     against = {h.b if h.a == champion else h.a: h for h in mine}
     tied = sorted(fp for fp, h in against.items() if h.outcome in ("unclear", "trade_off"))
-    # The profile it took the crown from leads the sentence, then its longest match.
+    # The winner it replaced leads the sentence, then its longest match.
     won = sorted((fp for fp, h in against.items() if h.winner), key=lambda fp: (fp != sitting, -against[fp].pairs, fp))
     said = [f"beat {name(fp)} back to back: {describe(against[fp], champion)}" for fp in won[:1]]
     said += [f"{'trades off with' if against[fp].outcome == 'trade_off' else 'not settled against'} "
              f"{name(fp)}: {describe(against[fp], champion)}" for fp in tied]
-    if not said:
-        return LabDecision(outcome="hold", fingerprint=champion, detail=(
-            f"the crown has at most {max(h.pairs for h in mine)} back-to-back desktop pairs against anyone, "
-            "too few to judge, so it stays where it is"))
-    return LabDecision(outcome="tie" if tied else "won", fingerprint=champion, tied_with=tied, beat=won,
+    return LabDecision(outcome="tie" if tied else "won", fingerprint=champion, tied_with=tied,
                        detail="; ".join(said))

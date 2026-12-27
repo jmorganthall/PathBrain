@@ -9,12 +9,12 @@ import Typography from "@mui/material/Typography";
 import EmojiEventsIcon from "@mui/icons-material/EmojiEvents";
 
 import type { VerdictNow } from "../../api/types";
+import { listed } from "../../utils/matchScore";
 import { HelpTip } from "../Explain";
 
 const WHY: Record<string, string> = {
-  lab: "holds the crown. It won its back-to-back matches on the test PC.",
-  lab_tie: "keeps the crown. Its matches on the test PC are too close to call.",
-  lab_hold: "keeps the crown for now. The test PC hasn't run enough back-to-back matches to name a winner.",
+  lab: "is the winner. It won its back-to-back matches on the test PC.",
+  lab_tie: "is the winner so far. It won a match on the test PC; another is too close to call.",
   ring: "holds the crown. It won the overnight head-to-head matches.",
   pooled: "holds the crown until the first head-to-head matches are in.",
 };
@@ -27,7 +27,7 @@ export default function CrownLine({ verdict, name }: { verdict: VerdictNow | nul
       <CardContent>
         <Stack direction={{ xs: "column", sm: "row" }} spacing={2} alignItems={{ sm: "center" }}>
           <Stack direction="row" spacing={2} alignItems="flex-start" sx={{ flex: 1 }}>
-            <EmojiEventsIcon sx={{ color: "warning.main" }} />
+            <EmojiEventsIcon sx={{ color: fp ? "warning.main" : "text.disabled" }} />
             <Typography variant="body1">
               {fp ? (
                 <>
@@ -37,7 +37,7 @@ export default function CrownLine({ verdict, name }: { verdict: VerdictNow | nul
                   {verdict.source in WHY ? WHY[verdict.source] : "holds the crown."}
                 </>
               ) : (
-                "No profile holds the crown yet."
+                `No winner yet.${verdict.looks_best.length ? ` Looks best so far, from early tests: ${listed(verdict.looks_best.map((p) => p.name))}.` : ""}`
               )}
               <HelpTip title={verdict.detail} />
             </Typography>

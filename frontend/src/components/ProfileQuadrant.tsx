@@ -42,6 +42,7 @@ interface Point {
   confident: boolean;
   isBest: boolean;
   isCoLeader: boolean; // statistically tied with the crown → dashed ring
+  isEarly: boolean; // looks best so far, while nobody has won → dashed ring
   isActive: boolean; // currently live on the firewall → drawn as a triangle
   isBaseline: boolean; // the SQM-off baseline → drawn in fuchsia
 }
@@ -84,7 +85,8 @@ function QuadrantTooltip({
     >
       <Typography variant="caption" sx={{ display: "block", fontWeight: 700, overflowWrap: "anywhere" }}>
         {p.name || p.label}
-        {p.isBest ? " · crown" : ""}
+        {p.isBest ? " · winner" : ""}
+        {p.isEarly ? " · looks best so far" : ""}
         {p.isCoLeader && !p.isBest ? " · tied with pooled #1" : ""}
         {p.isActive ? " · active" : ""}
         {p.isBaseline ? " · SQM off" : ""}
@@ -136,6 +138,8 @@ export default function ProfileQuadrant({
   bestFingerprint,
   currentFingerprint,
   coLeaders,
+  early,
+  testing,
   thresholds,
   counted = "iteration",
   onSelect,
@@ -150,6 +154,10 @@ export default function ProfileQuadrant({
   // dashed ring so the tie reads as a GROUP — one anointed dot over a field the noise
   // can't actually separate misleads about how settled the verdict is.
   coLeaders?: string[];
+  /** Profiles that look best so far, while nobody has won. */
+  early?: string[];
+  /** A test has the firewall on another profile for now. */
+  testing?: boolean;
   // Per-metric effective scoring thresholds (keyed by metric key), for the saturated-axis
   // warning. Omitted → no warning shown.
   thresholds?: Record<string, MetricThreshold>;
@@ -180,6 +188,7 @@ export default function ProfileQuadrant({
       confident: p.confident,
       isBest: p.fingerprint === bestFingerprint,
       isCoLeader: coLeaderSet.has(p.fingerprint),
+      isEarly: !!early?.includes(p.fingerprint),
       isActive: currentFingerprint != null && p.fingerprint === currentFingerprint,
       isBaseline: !!p.is_sqm_off,
     }));
@@ -346,12 +355,12 @@ export default function ProfileQuadrant({
                       ? theme.palette.warning.light
                       : p.isBaseline
                         ? baselineColor
-                        : p.isCoLeader
+                        : p.isCoLeader || p.isEarly
                           ? theme.palette.warning.light
                           : undefined
                   }
-                  strokeWidth={p.isBest || p.isBaseline ? 3 : p.isCoLeader ? 2 : 0}
-                  strokeDasharray={p.isCoLeader && !p.isBest && !p.isBaseline ? "3 3" : undefined}
+                  strokeWidth={p.isBest || p.isBaseline ? 3 : p.isCoLeader || p.isEarly ? 2 : 0}
+                  strokeDasharray={(p.isCoLeader || p.isEarly) && !p.isBest && !p.isBaseline ? "3 3" : undefined}
                 />
               ))}
             </Scatter>
@@ -404,11 +413,11 @@ export default function ProfileQuadrant({
       <Typography variant="caption" color="text.secondary">
         {bothHigher ? (
           <>
-            Top-right is best: <b>high {xField.label} and high {yField.label}</b>. {crowned && <>The <b style={{ color: bestColor }}>ringed</b> dot is the crowned profile{thin ? "; grey dots don’t yet have enough iterations to trust" : ""}.</>}
+            Top-right is best: <b>high {xField.label} and high {yField.label}</b>. {crowned && <>The <b style={{ color: bestColor }}>ringed</b> dot is the winner{thin ? "; grey dots don’t yet have enough iterations to trust" : ""}.</>}
           </>
         ) : (
           <>
-            Each axis is labelled with its “better” direction. {crowned && <>The <b style={{ color: bestColor }}>ringed</b> dot is the crowned profile{thin ? "; grey dots are limited-data profiles" : ""}.</>}
+            Each axis is labelled with its “better” direction. {crowned && <>The <b style={{ color: bestColor }}>ringed</b> dot is the winner{thin ? "; grey dots are limited-data profiles" : ""}.</>}
           </>
         )}
         {points.some((p) => p.isCoLeader && !p.isBest) ? (
@@ -417,8 +426,9 @@ export default function ProfileQuadrant({
             tied with the crown — the lead is inside run-to-run noise.
           </>
         ) : null}
+        {points.some((p) => p.isEarly) ? <> No winner yet: a <b style={{ color: bestColor }}>dashed ring</b> marks the profiles that look best so far.</> : null}
         {shadeOn ? <> Opacity = <b>{shadeField!.label}</b> (brighter = better; faded = worse).</> : null}
-        {active.length > 0 ? <> The <b>▲ triangle</b> is the profile live on the firewall now.</> : null}
+        {active.length > 0 ? <> The <b>▲ triangle</b> is the profile on the firewall now{testing ? ", there for a test" : ""}.</> : null}
         {points.some((p) => p.isBaseline) ? (
           <> The <b style={{ color: baselineColor }}>pink ◆ diamond</b> is SQM off.</>
         ) : null}

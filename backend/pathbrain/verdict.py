@@ -40,27 +40,21 @@ def current(session, pooled_best_fp: str | None) -> Verdict:
 
     ring = Verdict.from_resolution(crowning.resolve(session, pooled_best_fp))
     cfg = lab_config(get_config(session))
-    if not cfg.decides_crown:
-        return ring
-    return _lab(session, cfg, ring)
+    return _lab(session, duel_champion=ring.duel_champion) if cfg.decides_crown else ring
 
 
 def under_grade(session, measures, days: int) -> Verdict:
     """What the lab would answer if ``measures`` over the last ``days`` (0: every pair) were the grading rule (`grade_rule`), for a
     person to read before choosing it. Nothing is recorded or followed."""
-    from .config_store import get_config
-    from .lab import lab_config
-
-    sitting = Verdict(fingerprint=crown_fingerprint(session), source="lab_hold", policy=LAB_POLICY, detail="")
-    return _lab(session, lab_config(get_config(session)), sitting, measures, days)
+    return _lab(session, measures, days)
 
 
-def _lab(session, cfg, ring: Verdict, grade=None, days: int | None = None) -> Verdict:
-    """The lab's answer (`lab.decide`): the sitting crown defends, and only a profile that
-    clearly beat it back to back, on ordinary page loads, takes it. ``source`` says which:
-    ``lab`` (won), ``lab_tie`` (met often enough, neither side won) or ``lab_hold`` (too
-    little to judge). The lab never falls back to the ring's pick. ``grade`` and
-    ``days`` try a grading rule; None takes the one in force."""
+def _lab(session, grade=None, days: int | None = None, duel_champion=None) -> Verdict:
+    """The lab's answer (`lab.decide`): only a profile that clearly beat another back to back, on
+    ordinary page loads, is named. ``source`` says how: ``lab`` (won), ``lab_tie`` (won, but another
+    match is too close or a trade-off) or ``lab_hold`` (no winner yet, and no fingerprint). The lab
+    never falls back to the ring's pick or to an older crown. ``grade`` and ``days`` try a grading
+    rule; None takes the one in force."""
     from . import lab, profile_names
     from .methodology import current_judgement
     from .settings_profile import SQM_OFF_FINGERPRINT
@@ -68,11 +62,10 @@ def _lab(session, cfg, ring: Verdict, grade=None, days: int | None = None) -> Ve
     found = lab.matchups(session, days=days, grade=grade)
     met = {fp for h in found.matchups for fp in (h.a, h.b)}
     barred = () if current_judgement(session).allow_unshaped_crown else (SQM_OFF_FINGERPRINT,)
-    said = lab.decide(found, crown_fingerprint(session) or ring.fingerprint,
-                      profile_names.names_for(session, met) if met else {}, barred)
+    said = lab.decide(found, crown_fingerprint(session), profile_names.names_for(session, met) if met else {}, barred)
     source = {"won": "lab", "tie": "lab_tie", "hold": "lab_hold"}[said.outcome]
     return Verdict(fingerprint=said.fingerprint, source=source, policy=LAB_POLICY,
-                   detail=said.detail, duel_champion=ring.duel_champion, proven=bool(said.beat))
+                   detail=said.detail, duel_champion=duel_champion)
 
 
 def now(session) -> Verdict:
@@ -104,13 +97,18 @@ def crown(session) -> CrownRead | None:
 
     Reads the newest row of the Verdict's history. Until that history has a row (a fresh
     install, or before the first crown check after this table arrived) the pooled crown
-    ledger stands in, and ``basis`` says so. ``None`` only when neither has an answer."""
+    ledger stands in, and ``basis`` says so. ``None`` only when neither has an answer. With the
+    PC deciding, only what its pairs named counts, never an older crown."""
     from sqlalchemy import select
 
     from . import crown_follower
+    from .config_store import get_config
+    from .lab import lab_config
     from .models import CrownEvent, VerdictRecord
 
     row = session.scalars(select(VerdictRecord).order_by(VerdictRecord.id.desc()).limit(1)).first()
+    if lab_config(get_config(session)).decides_crown and (row is None or row.policy != LAB_POLICY):
+        return None
     if row is None:
         pooled = crown_follower.current_crown(session)
         if not pooled:

@@ -1,6 +1,6 @@
 """The lab deciding the crown (`verdict._lab`): off by default; when on, a profile takes the
-crown only by beating it back to back, a tie is reported as a tie, and with too little desktop
-data the sitting crown is held, never the ring's pick."""
+crown only by beating another back to back. Until one has, nobody holds it: not the ring's pick, and
+not a crown from before."""
 from __future__ import annotations
 
 from datetime import timedelta
@@ -41,9 +41,9 @@ def _isolate():
         s.commit()
 
 
-def _sitting(fp: str):
+def _sitting(fp: str, policy: str = "lab"):
     with session_scope() as s:
-        verdict.record(s, Verdict(fingerprint=fp, source="ring", policy="ring", detail="x"))
+        verdict.record(s, Verdict(fingerprint=fp, source=policy, policy=policy, detail="x"))
         s.commit()
 
 
@@ -58,12 +58,13 @@ def _verdict():
         return verdict.current(s, None)
 
 
-def test_with_too_little_lab_data_the_sitting_crown_is_held():
-    _sitting("sitting-crown")
+@pytest.mark.parametrize("policy", ["ring", "lab"])
+def test_with_too_little_lab_data_nobody_wins_whoever_sat_there_before(policy):
+    _sitting("sitting-crown", policy)
     _race("better", "sitting-crown", 3, {"fcp": 200, "lcp": 400}, {"fcp": 300, "lcp": 600})
     v = _verdict()
-    assert (v.fingerprint, v.source, v.policy) == ("sitting-crown", "lab_hold", "lab")
-    assert "3 back-to-back desktop pairs" in v.detail
+    assert (v.fingerprint, v.source, v.policy) == (None, "lab_hold", "lab")
+    assert v.detail.startswith("no winner yet")
 
 
 def test_a_profile_that_wins_its_paired_matches_wins_the_crown():
@@ -83,6 +84,7 @@ def test_a_profile_that_wins_its_paired_matches_wins_the_crown():
 
 def test_a_tie_is_reported_as_a_tie_with_its_size():
     _sitting("sitting-crown")
+    _race("sitting-crown", "beaten", 10, {"fcp": 500, "lcp": 800}, {"fcp": 600, "lcp": 960}, hours_ago=30)
     t0 = NOW - timedelta(hours=20)
     for i in range(12):  # 20% apart every time, but it goes both ways
         fast, slow = {"fcp": 500 + i, "lcp": 800 + i}, {"fcp": 610 + i, "lcp": 980 + i}
@@ -96,6 +98,7 @@ def test_a_tie_is_reported_as_a_tie_with_its_size():
 
 def test_a_trade_off_moves_nothing_and_says_what_each_side_gives_up():
     _sitting("sitting-crown")
+    _race("sitting-crown", "beaten", 10, {"fcp": 500, "lcp": 800}, {"fcp": 600, "lcp": 960}, hours_ago=30)
     _race("rival", "sitting-crown", 10, {"fcp": 500, "lcp": 800, "cls": 0.2}, {"fcp": 600, "lcp": 800, "cls": 0.1})
     v = _verdict()
     assert (v.fingerprint, v.source) == ("sitting-crown", "lab_tie")
@@ -107,7 +110,7 @@ def test_loaded_windows_never_move_the_crown():
     _sitting("sitting-crown")
     _race("rival", "sitting-crown", 10, {"fcp": 500, "lcp": 800, "probe": 20}, {"fcp": 600, "lcp": 960, "probe": 60})
     v = _verdict()
-    assert (v.fingerprint, v.source) == ("sitting-crown", "lab_hold")
+    assert (v.fingerprint, v.source) == (None, "lab_hold")
 
 
 def test_the_crown_passes_along_a_chain_and_stays_put_in_a_circle():
@@ -119,15 +122,18 @@ def test_the_crown_passes_along_a_chain_and_stays_put_in_a_circle():
     _race("c", "a", 10, fast, mid, hours_ago=14)
     v = _verdict()
     assert (v.fingerprint, v.source) == ("c", "lab_tie") and "circle" in v.detail
+    _sitting("never-met")  # with no winner before it, a circle names nobody
+    v = _verdict()
+    assert (v.fingerprint, v.source) == (None, "lab_hold") and "also lost one" in v.detail
 
 
-def test_a_crown_nobody_raced_passes_only_to_a_lone_unbeaten_winner():
+def test_a_first_win_names_the_winner_but_only_to_a_lone_unbeaten_winner():
     _sitting("sitting-crown")
     _race("x", "y", 10, {"fcp": 400, "lcp": 800}, {"fcp": 500, "lcp": 1000})
     assert _verdict().fingerprint == "x"
     _race("p", "q", 10, {"fcp": 400, "lcp": 800}, {"fcp": 500, "lcp": 1000}, hours_ago=15)
     v = _verdict()  # x and p are both unbeaten and never met
-    assert (v.fingerprint, v.source) == ("sitting-crown", "lab_hold")
+    assert (v.fingerprint, v.source) == (None, "lab_hold") and "2 profiles won" in v.detail
 
 
 def test_sqm_off_cannot_take_the_crown_unless_the_methodology_allows_it():
@@ -138,7 +144,7 @@ def test_sqm_off_cannot_take_the_crown_unless_the_methodology_allows_it():
     _race(SQM_OFF_FINGERPRINT, "sitting-crown", 10, {"fcp": 400, "lcp": 800}, {"fcp": 500, "lcp": 1000})
     with session_scope() as s:
         allowed = current_judgement(s).allow_unshaped_crown
-    assert _verdict().fingerprint == (SQM_OFF_FINGERPRINT if allowed else "sitting-crown")
+    assert _verdict().fingerprint == (SQM_OFF_FINGERPRINT if allowed else None)
 
 
 def test_the_crown_defends_in_the_ring_while_the_lab_decides():
@@ -150,6 +156,32 @@ def test_the_crown_defends_in_the_ring_while_the_lab_decides():
     with session_scope() as s:
         save_config(s, {"lab": {"decides_crown": True}})
         assert duel.select_incumbent(s, field, None, {}, fused=False)[0] == "sitting-crown"
+
+
+def test_with_no_winner_the_settings_in_use_defend_in_the_ring_not_an_old_pick():
+    from pathbrain import duel
+    from pathbrain.settings_profile import fingerprint
+
+    _sitting("old-pick", "ring")
+    in_use = [{"name": "Download", "quantum": 1514}]
+    field = {"best_fingerprint": "old-pick", "profiles": [
+        {"fingerprint": fp, "settings": [], "overall": 50.0} for fp in ("old-pick", fingerprint(in_use))]}
+    with session_scope() as s:
+        save_config(s, {"lab": {"decides_crown": True}})
+        assert duel.select_incumbent(s, field, in_use, {}, fused=False)[0] == fingerprint(in_use)
+
+
+def test_with_no_winner_the_read_names_the_early_favorites_and_nobody_as_winner(client):
+    _sitting("sitting-crown", "ring")
+    _race("early", "sitting-crown", 2, {"fcp": 400, "lcp": 800}, {"fcp": 500, "lcp": 1000})
+    with session_scope() as s:
+        save_config(s, {"lab": {"decides_crown": True}})
+    now = client.get("/api/verdict").json()["verdict"]
+    assert now["fingerprint"] is None and now["looks_best"][0]["fingerprint"] == "early"
+    assert now["looks_best"][0]["pairs"] == 2
+    _race("early", "sitting-crown", 10, {"fcp": 400, "lcp": 800}, {"fcp": 500, "lcp": 1000}, hours_ago=14)
+    now = client.get("/api/verdict").json()["verdict"]
+    assert (now["fingerprint"], now["looks_best"]) == ("early", [])
 
 
 def test_the_matchups_read_covers_the_crowns_days_and_names_who_met(client):
