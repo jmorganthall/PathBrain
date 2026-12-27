@@ -1,7 +1,7 @@
 # What goes when Playwright goes
 
 Nothing here is deleted yet. It waits for the NAS's Edge to do well beside the PC on trial nights
-(`docs/edge-container.md`). Line counts are from main at 1f28a59.
+(`docs/edge-container.md`). Line counts are from main on 2026-12-27.
 
 ## Decide first
 

@@ -5301,7 +5301,13 @@ export interface TrialSide {
 
 export type TrialCall = "same" | "opposite" | "unclear";
 
-/** A matchup the PC had settled, run again on both. Gaps: how much faster the winner was, in ms. */
+/** How the PC's winner did on one measure, over one device's pairs. */
+export interface TrialGap {
+  ms: number | null; // above 0: it was faster. null: not measured
+  wins: number;
+}
+
+/** A matchup the PC had settled, run again on both. */
 export interface TrialMatch {
   winner: AlldayProfile;
   loser: AlldayProfile;
@@ -5309,10 +5315,10 @@ export interface TrialMatch {
   enough: boolean;
   nas_says: TrialCall;
   pc_says: TrialCall;
-  nas_first_paint_ms: number | null; // null: not measured
-  nas_largest_paint_ms: number | null;
-  pc_first_paint_ms: number | null;
-  pc_largest_paint_ms: number | null;
+  nas_first_paint: TrialGap;
+  nas_largest_paint: TrialGap;
+  pc_first_paint: TrialGap;
+  pc_largest_paint: TrialGap;
 }
 
 /** GET /nas-trial: the NAS's Edge beside the PC, on the same profiles. */

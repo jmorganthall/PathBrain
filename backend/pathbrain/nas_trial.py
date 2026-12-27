@@ -34,7 +34,7 @@ from .config_store import get_config
 from .database import session_scope
 from .domain.allday import AlldayProfile
 from .domain.lab import HeadToHead, LabCheckIn, LabConfig, LeftOut, WindowReading
-from .domain.nas_trial import NasTrialView, TrialMatch, TrialSide
+from .domain.nas_trial import NasTrialView, TrialGap, TrialMatch, TrialSide
 from .logging_config import get_logger
 from .models import LabSample, NasTrialNight, NasTrialPair, Run, RunStatus
 from .providers import get_provider
@@ -347,16 +347,17 @@ def _match(session: Session, a: str, b: str, winner: str, by_side: dict[Side, li
         won = judged[side].winner
         return "unclear" if won is None else "same" if (a if won == "a" else b) == winner else "opposite"
 
-    def gap(side: Side, metric: str) -> float | None:
-        found = next(m.gap for m in judged[side].metrics if m.metric == metric)
-        return None if found is None else round(found if winner == a else -found, 1)
+    def gap(side: Side, metric: str) -> TrialGap:
+        m = next(m for m in judged[side].metrics if m.metric == metric)
+        return TrialGap(ms=None if m.gap is None else round(m.gap if winner == a else -m.gap, 1),
+                        wins=m.a_wins if winner == a else m.b_wins)
 
-    fewest = lab._enough_pairs(len(judged["nas"].judged_on))
+    fewest = judged["nas"].enough_pairs
     return TrialMatch(
         winner=AlldayProfile(fingerprint=winner, name=names[winner]), loser=AlldayProfile(fingerprint=loser, name=names[loser]),
         pairs=len(by_side["nas"]), enough=len(by_side["nas"]) >= fewest, nas_says=says("nas"), pc_says=says("pc"),
-        nas_first_paint_ms=gap("nas", "first_paint"), nas_largest_paint_ms=gap("nas", "largest_paint"),
-        pc_first_paint_ms=gap("pc", "first_paint"), pc_largest_paint_ms=gap("pc", "largest_paint"))
+        nas_first_paint=gap("nas", "first_paint"), nas_largest_paint=gap("nas", "largest_paint"),
+        pc_first_paint=gap("pc", "first_paint"), pc_largest_paint=gap("pc", "largest_paint"))
 
 
 def _results(session: Session, pairs: list[NasTrialPair]) -> tuple[list[TrialSide], list[TrialMatch]]:

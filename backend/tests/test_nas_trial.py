@@ -77,7 +77,7 @@ def nas(rig, monkeypatch):  # noqa: F811
 def _settled(monkeypatch, rig):  # noqa: F811
     a, b = sorted((rig.home, rig.rival))
     monkeypatch.setattr(nas_trial, "_settled", lambda session: [HeadToHead(
-        a=a, b=b, days=7, metrics=[], judged_on=["first_paint"], pairs=9, outcome="won", winner="a" if a == rig.rival else "b")])
+        a=a, b=b, days=7, metrics=[], judged_on=["first_paint"], pairs=9, enough_pairs=8, outcome="won", winner="a" if a == rig.rival else "b")])
 
 
 def _tonight(client):
@@ -138,8 +138,8 @@ def test_then_the_settled_matchups_and_whether_the_nas_names_the_same_winner(cli
     [match] = client.get("/api/nas-trial").json()["matches"]
     assert match["winner"]["fingerprint"] == nas.rival
     assert (match["pairs"], match["enough"], match["pc_says"], match["nas_says"]) == (12, True, "same", says)
-    assert match["pc_first_paint_ms"] == pytest.approx(40, abs=8)
-    assert match["nas_first_paint_ms"] == pytest.approx(gap, abs=8)
+    assert match["pc_first_paint"]["ms"] == pytest.approx(40, abs=8) and match["pc_first_paint"]["wins"] == 12
+    assert match["nas_first_paint"]["ms"] == pytest.approx(gap, abs=8)
 
 
 def test_nothing_from_a_trial_night_reaches_a_head_to_head(client, nas, monkeypatch):

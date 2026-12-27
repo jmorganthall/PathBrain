@@ -23,8 +23,15 @@ class TrialSide(BaseModel):
     largest_paint_ms: Optional[float] = None  # as above. None means no such pair measured it
 
 
+class TrialGap(BaseModel):
+    """How the PC's winner did on one measure, over one device's pairs."""
+
+    ms: Optional[float] = None  # above 0: it was faster. None means no pair measured it
+    wins: int  # pairs it won
+
+
 class TrialMatch(BaseModel):
-    """A matchup the PC had settled, run again on both. Gaps are how much faster ``winner`` was in ms."""
+    """A matchup the PC had settled, run again on both."""
 
     winner: AlldayProfile  # the one the PC had already found better
     loser: AlldayProfile
@@ -32,10 +39,10 @@ class TrialMatch(BaseModel):
     enough: bool  # could this many pairs settle it at all?
     nas_says: Literal["same", "opposite", "unclear"]
     pc_says: Literal["same", "opposite", "unclear"]  # the PC's own pairs from the trial nights
-    nas_first_paint_ms: Optional[float] = None  # None means not measured
-    nas_largest_paint_ms: Optional[float] = None  # None means not measured
-    pc_first_paint_ms: Optional[float] = None  # None means not measured
-    pc_largest_paint_ms: Optional[float] = None  # None means not measured
+    nas_first_paint: TrialGap
+    nas_largest_paint: TrialGap
+    pc_first_paint: TrialGap
+    pc_largest_paint: TrialGap
 
 
 class NasTrialView(BaseModel):

@@ -12,16 +12,18 @@ import DialogTitle from "@mui/material/DialogTitle";
 import Typography from "@mui/material/Typography";
 
 import { api } from "../api/client";
-import type { NasTrialView, TrialCall, TrialMatch, TrialSide } from "../api/types";
+import type { NasTrialView, TrialCall, TrialGap, TrialMatch, TrialSide } from "../api/types";
 import { fmtDateTime } from "../utils/format";
 
 const POLL_MS = 15_000;
 
 const ms = (v: number | null | undefined) => (v === null || v === undefined ? "none yet" : `${Math.round(v)} ms`);
 const share = (s: TrialSide | undefined) => (s && s.loads ? `${Math.round((100 * s.usable) / s.loads)}% of ${s.loads.toLocaleString()}` : "none yet");
-const faster = (v: number | null) => (v === null ? "not measured" : Math.round(v) === 0 ? "even" : `${Math.abs(Math.round(v))} ms ${v > 0 ? "faster" : "slower"}`);
+const size = (v: number) => (Math.round(v) === 0 ? "even" : `${Math.abs(Math.round(v))} ms ${v > 0 ? "faster" : "slower"}`);
+/** "12 ms faster, won 15 of 20". */
+const faster = (g: TrialGap, pairs: number) => (g.ms === null ? "not measured" : `${size(g.ms)}, won ${g.wins} of ${pairs}`);
 
-const SAYS: Record<TrialCall, string> = { same: "Same winner", opposite: "Names the other one", unclear: "Not clear" };
+const SAYS: Record<TrialCall, string> = { same: "Same winner", opposite: "Names the other one", unclear: "Not settled" };
 const cell = { py: 0.75, pl: 1.5, borderTop: 1, borderColor: "divider", textAlign: "right", verticalAlign: "top" } as const;
 const head = { py: 0.5, pl: 1.5, textAlign: "right", fontWeight: 400, color: "text.secondary" } as const;
 
@@ -50,15 +52,15 @@ function Beside({ label, rows }: { label: string; rows: [string, ReactNode, Reac
 }
 
 function Match({ match }: { match: TrialMatch }) {
-  const says = (c: TrialCall) => (match.enough ? SAYS[c] : "Too few pairs yet");
+  const says = (c: TrialCall) => (match.enough ? SAYS[c] : "Too few pairs to settle");
   return (
     <Box sx={{ mt: 2 }}>
       <Typography variant="body2">
         The PC had found <strong>{match.winner.name}</strong> better than <strong>{match.loser.name}</strong>. {match.pairs} pair{match.pairs === 1 ? "" : "s"} on each since.
       </Typography>
       <Beside label={match.winner.name} rows={[
-        ["First paint", faster(match.nas_first_paint_ms), faster(match.pc_first_paint_ms)],
-        ["Largest paint", faster(match.nas_largest_paint_ms), faster(match.pc_largest_paint_ms)],
+        ["First paint", faster(match.nas_first_paint, match.pairs), faster(match.pc_first_paint, match.pairs)],
+        ["Largest paint", faster(match.nas_largest_paint, match.pairs), faster(match.pc_largest_paint, match.pairs)],
         ["Answer", says(match.nas_says), says(match.pc_says)],
       ]} />
     </Box>
