@@ -161,7 +161,7 @@ export default function BestProfile({ verdict, nameOf, isOff, running }: Props) 
   const name = best ? nameFor(best) : "";
   const said = !verdict ? null
     : lab ? answer(verdict, name, rows, nameFor)
-    : { title: best ? `${name} is your best profile` : "No best profile yet", why: "Decided by the NAS's overnight tests." };
+    : { title: best ? `${name} is your best profile` : "No best profile yet", why: "Decided by the NAS's own head-to-heads." };
   const known = !!running && (isOff(running) || !!met?.names[running] || nameOf(running) !== null);
   const lostToOff = rows.some((m) => isOff(m.other) && m.result === "lost");
 
