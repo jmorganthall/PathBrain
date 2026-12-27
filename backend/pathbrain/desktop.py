@@ -101,7 +101,7 @@ def forget(device: str) -> None:
 def check_in(*, device: str | None, idle: str | None, measuring: int | None,
              version: str | None, clock: datetime | None, can_force: bool = False,
              locked_ok: bool | None = None, page: int = 0, pages: int = 0, updates: SelfUpdate | None = None,
-             now: datetime | None = None) -> None:
+             trial: bool = False, now: datetime | None = None) -> None:
     """Record one ask from the desktop. ``measuring`` names the run it is measuring for;
     ``page`` of ``pages`` is how far a forced round has got."""
     global _began
@@ -112,7 +112,7 @@ def check_in(*, device: str | None, idle: str | None, measuring: int | None,
     with _lock:
         _checkins[device] = LabCheckIn(at=now, device=device, idle=idle, version=version,
                                        clock_skew_s=skew, can_force=can_force,
-                                       locked_ok=locked_ok, updates=updates)
+                                       locked_ok=locked_ok, updates=updates, trial=trial)
         if (measuring is not None and _turn is not None and _turn.run_id == measuring
                 and _turn.device == device):
             if not _turn.started:
@@ -156,7 +156,10 @@ def _window(c: LabCheckIn, now: datetime, for_minutes: int = 0) -> TestingWindow
 
 def _may_measure(c: LabCheckIn, now: datetime, for_minutes: int = 0) -> bool:
     """Is this PC free for a test PathBrain starts? Its owner's Run now always counts; otherwise
-    it must be idle, in its hours if it has any, unless those hours allow a PC in use."""
+    it must be idle, in its hours if it has any, unless those hours allow a PC in use. A device on
+    trial never is: it measures only in a forced test."""
+    if c.trial:
+        return False
     if c.idle == "run_now":
         return True
     if c.device not in _hours:
@@ -381,7 +384,7 @@ def _pc_state(seen: LabCheckIn, now: datetime) -> PcState:
         return "measuring"
     if not _present(seen, now):
         return "gone"
-    if _may_measure(seen, now):
+    if seen.trial or _may_measure(seen, now):
         return "ready"
     return "off_hours" if seen.device in _hours and _window(seen, now) is None else "in_use"
 
@@ -406,7 +409,7 @@ def status(cfg: LabConfig, *, token_set: bool, now: datetime | None = None) -> L
     with _lock:
         seen = (_checkins[_turn.device] if _turn is not None and _turn.started and not _turn.done
                 else _pick(cfg.device, now)
-                or max(_checkins.values(), key=lambda c: (c.device == cfg.device, c.at), default=None))
+                or max((c for c in _checkins.values() if not c.trial), key=lambda c: (c.device == cfg.device, c.at), default=None))
         if not token_set:
             state = "no_token"
         elif not cfg.enabled:

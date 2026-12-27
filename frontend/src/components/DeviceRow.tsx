@@ -67,6 +67,7 @@ function statusOf(device: TestDevice, view: DevicesView): { tone: Tone; text: st
   if (device.state === "gone") return { tone: "off", text: device.last_seen ? `Offline, last seen ${fmtAgo(device.last_seen)}` : "Offline" };
   if (device.kind === "pc" && !view.pc_testing_on) return { tone: "off", text: "Online, but testing on PCs is off" };
   if (device.kind === "pc" && view.chosen !== null && view.chosen !== device.name) return { tone: "off", text: `Online, but only ${view.chosen} is used` };
+  if (device.trial) return { tone: "success", text: "On trial. Tests only when you press Force test now" };
   if (device.state === "off_hours") return { tone: "off", text: `Online. Testing hours start ${opens(device.opens_at)}` };
   if (device.state === "in_use") return { tone: "warning", text: "In use. Tests after 5 idle minutes" };
   return { tone: "success", text: device.kind === "pc" && device.joins_next_test ? "Ready, tests next" : "Ready" };
@@ -130,7 +131,7 @@ function Progress({ test, onStop }: { test: ForcedTest; onStop: () => void }) {
 }
 
 /** The last forced test as a table: a row per site, a column per paint. */
-function Result({ result }: { result: ForcedResult }) {
+function Result({ result, trial }: { result: ForcedResult; trial: boolean }) {
   const paints = [...new Set(result.sites.flatMap((s) => s.timings.map((t) => t.label)))];
   const cell = { py: 0.75, borderTop: 1, borderColor: "divider" };
   return (
@@ -159,7 +160,7 @@ function Result({ result }: { result: ForcedResult }) {
           </tbody>
         </Box>
       )}
-      <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{sentence(result.note)} They count for the profile it ran on, but not in head-to-heads, because someone may have been using the PC.</Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{sentence(result.note)} {trial ? "They are shown here only, because this device is on trial." : "They count for the profile it ran on, but not in head-to-heads, because someone may have been using the PC."}</Typography>
     </Box>
   );
 }
@@ -169,7 +170,9 @@ function Actions({ device, view, onForce }: Props) {
   if (device.state === "gone") {
     return (
       <Typography variant="body2">
-        Wake that PC and open its browser. If it stays offline, the PathBrain button in the browser&apos;s toolbar says what is missing.
+        {device.trial
+          ? "Check that the pathbrain-edge container is running on the NAS. Its log says what is missing."
+          : "Wake that PC and open its browser. If it stays offline, the PathBrain button in the browser\u2019s toolbar says what is missing."}
       </Typography>
     );
   }
@@ -221,15 +224,15 @@ function Facts(props: Props) {
     <Box component="dl" sx={{ m: 0 }}>
       <Fact label="Last test">{device.last_measured ? fmtAgo(device.last_measured) : "None yet"}</Fact>
       {device.tests > 0 && <Fact label="So far">{count(device.tests, "test")}{device.pages ? `, ${count(device.pages, "page")}` : ""}</Fact>}
-      {pc && <Fact label="Rank">{rankText(device, view)}</Fact>}
+      {pc && !device.trial && <Fact label="Rank">{rankText(device, view)}</Fact>}
       {device.round && (
         <Fact label="One round takes">
           {sentence(aboutTime(device.round.seconds))}
           {device.round.basis === "own" ? `, from its last ${device.round.rounds}` : device.round.basis === "others" ? ", going by other PCs too" : ", a guess for now"}
         </Fact>
       )}
-      {pc && <Connection {...props} />}
-      {pc && (
+      {pc && !device.trial && <Connection {...props} />}
+      {pc && !device.trial && (
         <Fact label="Testing hours" note={device.hours && (
           <Box component="ul" sx={{ m: 0, p: 0, listStyle: "none" }}>{hoursText(device.hours).map((t) => <li key={t}>{t}</li>)}</Box>
         )}>
@@ -328,7 +331,7 @@ export default function DeviceRow(props: Props) {
           )}
           {pc && !running && <Actions {...props} />}
           <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", md: pc ? "minmax(0, 1fr) minmax(0, 1fr)" : "minmax(0, 28rem)" }, columnGap: 5, rowGap: 2.5, alignItems: "start" }}>
-            {pc && device.last_forced && <Result result={device.last_forced} />}
+            {pc && device.last_forced && <Result result={device.last_forced} trial={device.trial} />}
             <Stack spacing={1}>
               <Facts {...props} />
               <More {...props} />

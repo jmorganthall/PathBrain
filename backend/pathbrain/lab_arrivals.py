@@ -21,6 +21,10 @@ from .settings_overrides import effective_fingerprint
 from .settings_profile import is_sqm_off_profile
 
 
+#: Why a trial device's loads aren't counted, in words.
+ON_TRIAL = "its device is on trial"
+
+
 def latest(session: Session, *, token_set: bool, limit: int = 45) -> LabArrivals:
     cfg = lab.lab_config(get_config(session))
     smooth = cfg.smoothness_metric
@@ -34,7 +38,7 @@ def latest(session: Session, *, token_set: bool, limit: int = 45) -> LabArrivals
     for sample, run, fp in rows:
         rec = sample.record
         waiting = run.status == RunStatus.RUNNING
-        reason = None if waiting else lab.why_not_counted(rec, run, fp)
+        reason = None if waiting else ON_TRIAL if sample.trial else lab.why_not_counted(rec, run, fp)
         out.append(LabArrival(
             id=sample.id, at=lab._parse(rec.recorded_at) or lab.as_utc(sample.received_at),
             device=sample.device, run_id=run.id, site=lab._site_of(rec.host, cfg.sites),
@@ -52,7 +56,7 @@ def latest(session: Session, *, token_set: bool, limit: int = 45) -> LabArrivals
         status=desktop.status(cfg, token_set=token_set),
         testing=now_testing is not None, testing_profile=now_testing.name if now_testing else None,
         round_loads=going.expected if going is not None else len(cfg.sites) * cfg.loads_per_site,
-        loads_today=session.scalar(select(func.count(LabSample.id)).where(LabSample.received_at >= since)) or 0,
+        loads_today=session.scalar(select(func.count(LabSample.id)).where(LabSample.received_at >= since, LabSample.trial.is_(False))) or 0,
         smoothness_metric=smooth, smoothness_unit=results_table.lab_unit(smooth), arrivals=out)
 
 

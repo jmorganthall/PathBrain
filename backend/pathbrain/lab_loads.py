@@ -77,7 +77,7 @@ def every_load(session: Session, metric: str, *, days: int = 7, condition: str |
     rows = session.execute(
         select(LabSample, Run, effective_fingerprint().label("fp"))
         .join(Run, LabSample.run_id == Run.id)
-        .where(LabSample.received_at >= since)
+        .where(LabSample.received_at >= since, LabSample.trial.is_(False))
         .order_by(LabSample.id)
     ).all()
     loads: dict[tuple[str, str], list[LabLoad]] = defaultdict(list)

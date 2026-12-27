@@ -197,6 +197,9 @@ class ConnectAsk(BaseModel):
     was: Optional[str] = Field(default=None, max_length=64)
     #: The person said the name belongs to this very PC, whose extension was installed anew.
     same_pc: bool = False
+    #: A device being tried out: it measures only when a person asks, and its loads never count for a
+    #: profile. An older PathBrain refuses the field, so a trial can never join its tests by mistake.
+    trial: bool = False
 
 
 class Connected(BaseModel):
@@ -235,6 +238,7 @@ class LabCheckIn(BaseModel):
     locked_ok: Optional[bool] = None
     can_force: bool = False  # does its extension know forced tests (0.7.1 and later)?
     updates: Optional[SelfUpdate] = None  # None: an extension from before 0.7.3
+    trial: bool = False  # `ConnectAsk.trial`: only a forced test may use it
 
 
 class LabRunNow(BaseModel):

@@ -5250,6 +5250,7 @@ export interface TestDevice {
   cannot_force: string | null;
   last_forced: ForcedResult | null;
   has_key: boolean; // connected with "Connect this browser", so it can be disconnected
+  trial: boolean; // being tried out: only Force test now uses it, and its loads count for no profile
   link: PcLink | null; // as set by a person; null: the server, or not set
   hours: TestingHours | null; // null: the server, or any time it is idle
   opens_at: string | null; // when its next hours begin; null: they are on, or it has none

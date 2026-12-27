@@ -364,6 +364,10 @@ def _migrate(eng=None) -> None:
         "lab_samples": {
             "link": "VARCHAR(8)",
             "any_time": "BOOLEAN NOT NULL DEFAULT 0",
+            "trial": "BOOLEAN NOT NULL DEFAULT 0",
+        },
+        "pc_keys": {
+            "trial": "BOOLEAN NOT NULL DEFAULT 0",
         },
         "portable_runs": {
             "home_detection": "VARCHAR(16)",
