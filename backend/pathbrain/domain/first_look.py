@@ -9,11 +9,17 @@ from pydantic import BaseModel, ConfigDict, Field
 from .allday import AlldayProfile
 
 
+#: The most profiles one first look takes.
+MOST = 1000
+
+
 class FirstLookAsk(BaseModel):
     """What a person pressed."""
 
     model_config = ConfigDict(extra="forbid")
-    top: int = Field(default=20, ge=2, le=60)
+    top: int = Field(default=20, ge=2, le=MOST)
+    #: Page loads per site in each test. One, because this is for breadth.
+    loads: int = Field(default=1, ge=1, le=2)
     #: Also the profiles that switch settings never timed on this line.
     untimed: bool = False
     #: In the nightly race's hours, instead of the race, over and over, with SQM off in the list.
@@ -25,7 +31,8 @@ class FirstLookChoice(BaseModel):
 
     profile: AlldayProfile
     why: str  # its place in an old ranking
-    can: Literal["any_time", "untimed", "never"]
+    can: Literal["any_time", "untimed"]
+    settings: list[str]  # the settings it changes that were never timed on this line, in words
 
 
 class FirstLookPlan(BaseModel):
@@ -33,8 +40,8 @@ class FirstLookPlan(BaseModel):
 
     choices: list[FirstLookChoice]  # the top profiles, best of the old rankings first
     already: int  # profiles left out because the PC has raced them
-    settings: list[str]  # the settings behind "untimed", in words
-    turn_seconds: float  # one test, from past tests on that PC
+    never: int  # profiles left out because this firewall can't be put on them
+    turn_seconds: list[float]  # one test with 1 load per site, and with 2, from past tests on that PC
     night_from: Optional[datetime] = None  # the race's hours. None means no race is scheduled
     night_to: Optional[datetime] = None  # None means no race is scheduled
 
@@ -50,6 +57,7 @@ class FirstLookNeighbor(BaseModel):
 class FirstLookRow(BaseModel):
     profile: AlldayProfile
     tests: int
+    loads: int  # the page loads behind them
     first_paint_ms: Optional[float] = None  # the typical site's. None means no page gave one
     largest_paint_ms: Optional[float] = None  # as above. None means no page gave one
     #: Percent faster than its neighbors, both paints together. None means no neighbor yet.

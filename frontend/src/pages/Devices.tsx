@@ -1,5 +1,5 @@
 // Devices: every machine that can run tests, what each is doing now, and a way to start one.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -55,13 +55,22 @@ export default function Devices() {
       setError(e instanceof Error ? e.message : "Couldn't read the devices");
     }
   }, []);
+  // The timer skips a turn while its last look is still on its way, so a slow server isn't asked
+  // again and again.
+  const asked = useRef(false);
+  const poll = useCallback(async () => {
+    if (asked.current || document.visibilityState !== "visible") return;
+    asked.current = true;
+    await refresh();
+    asked.current = false;
+  }, [refresh]);
 
   const busy = forcing(view?.forced);
   useEffect(() => {
     void refresh();
-    const t = window.setInterval(() => void refresh(), busy ? FAST_POLL_MS : POLL_MS);
+    const t = window.setInterval(() => void poll(), busy ? FAST_POLL_MS : POLL_MS);
     return () => window.clearInterval(t);
-  }, [refresh, busy]);
+  }, [refresh, poll, busy]);
 
   const save = async (lab: { enabled?: boolean; device?: string | null }) => {
     setSaving(true);

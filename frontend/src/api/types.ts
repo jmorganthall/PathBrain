@@ -5196,10 +5196,10 @@ export interface AlldayDetail {
 
 /** GET /first-look/plan: what a press would test. */
 export interface FirstLookPlan {
-  choices: { profile: AlldayProfile; why: string; can: "any_time" | "untimed" | "never" }[];
+  choices: { profile: AlldayProfile; why: string; can: "any_time" | "untimed"; settings: string[] }[];
   already: number;
-  settings: string[]; // the settings behind "untimed"
-  turn_seconds: number;
+  never: number;
+  turn_seconds: [number, number]; // with 1 load per site, and with 2
   night_from: string | null; // null: no race is scheduled
   night_to: string | null;
 }
@@ -5213,6 +5213,7 @@ export interface FirstLookNeighbor {
 export interface FirstLookRow {
   profile: AlldayProfile;
   tests: number;
+  loads: number;
   first_paint_ms: number | null;
   largest_paint_ms: number | null;
   ahead_pct: number | null; // null: no neighbor yet

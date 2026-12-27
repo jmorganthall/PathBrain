@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from .. import first_look
 from ..database import get_session
-from ..domain.first_look import FirstLookAsk, FirstLookPlan, FirstLookView
+from ..domain.first_look import MOST, FirstLookAsk, FirstLookPlan, FirstLookView
 
 router = APIRouter()
 
@@ -18,7 +18,7 @@ def read(session: Session = Depends(get_session)) -> FirstLookView:
 
 
 @router.api_route("/first-look/plan", methods=["GET"], response_model=FirstLookPlan)
-def plan(top: int = Query(default=20, ge=2, le=60), session: Session = Depends(get_session)) -> FirstLookPlan:
+def plan(top: int = Query(default=20, ge=2, le=MOST), session: Session = Depends(get_session)) -> FirstLookPlan:
     """Which profiles a press would test, and which of them can be switched to in the daytime."""
     return first_look.plan(session, top)
 

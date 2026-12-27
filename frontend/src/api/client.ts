@@ -738,7 +738,7 @@ export const api = {
     request<void>("/devices/hours", { method: "PUT", body: JSON.stringify({ device, hours }) }),
   firstLook: () => request<FirstLookView>("/first-look"),
   firstLookPlan: (top: number) => request<FirstLookPlan>(`/first-look/plan?top=${top}`),
-  startFirstLook: (ask: { top: number; untimed: boolean; tonight: boolean }) =>
+  startFirstLook: (ask: { top: number; loads: number; untimed: boolean; tonight: boolean }) =>
     request<FirstLookView>("/first-look", { method: "POST", body: JSON.stringify(ask) }),
   stopFirstLook: () => request<FirstLookView>("/first-look/stop", { method: "POST" }),
   allday: () => request<AlldayView>("/allday"),
