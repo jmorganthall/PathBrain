@@ -137,9 +137,9 @@ def test_two_machines_are_never_paired():
         return WindowReading(window_id=i, fingerprint=fp, started_at=now + timedelta(minutes=i), device=device, link=link,
                              sites={"s": {"first_paint": 1.0}}, passes={"s": {"first_paint": {0: 1.0}}})
 
-    assert lab._pair_up([window(1, "a", "A"), window(2, "b", "B")], "a", "b") == []
-    assert len(lab._pair_up([window(1, "a", "A"), window(2, "b", "A")], "a", "b")) == 1
-    assert lab._pair_up([window(1, "a", "A", "wired"), window(2, "b", "A", "wifi")], "a", "b") == [], "nor two connections"
+    assert lab.comparable(window(1, "a", "A"), window(2, "b", "B")) is None
+    assert lab.comparable(window(1, "a", "A"), window(2, "b", "A")) is not None
+    assert lab.comparable(window(1, "a", "A", "wired"), window(2, "b", "A", "wifi")) is None, "nor two connections"
 
 
 def test_a_browser_that_cannot_measure_while_locked_says_so(client):

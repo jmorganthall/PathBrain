@@ -47,7 +47,7 @@ from . import decidability
 from . import desktop
 from . import host_adjust
 from . import host_pressure
-from . import lab
+from . import lab, lab_pairs
 from . import pc_leg, pc_order
 from .config_store import get_config
 from .database import session_scope
@@ -4165,6 +4165,7 @@ def _run_ring(
         counters["legs"] += 1
         with session_scope() as session:
             session.get_one(Duel, duel_id).run_ids = list(run_ids)
+            lab_pairs.record_race(session, run_ids)
         measured = ended == "measured"
         who = _leg_in_flight(fp, profile, role, None)
         leg = _Leg(fp, role, run_id, None, None, None if measured else "the PC's test failed",
@@ -4273,6 +4274,7 @@ def _run_ring(
             if d is not None:
                 d.run_ids = list(run_ids)
                 d.iterations_run = counters["iterations"]
+            lab_pairs.record_race(session, run_ids)
             host = host_adjust.leg_vector(session, run_id) if host_model is not None and host_model.active else None
         leg = _Leg(fp, role, run_id, value, severity, why_missing, counters["legs"], position, crown, host)
         legs_tape.append({

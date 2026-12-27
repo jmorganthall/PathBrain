@@ -331,6 +331,23 @@ def _migrate_field_records(eng) -> bool:
     return _append_only(eng, "field_records")
 
 
+def _protect_lab(eng) -> bool:
+    """Make the PC's page loads and the pairs they were run in append-only, and refuse a load that
+    is already stored: the same one, sent again after an answer that got lost. Idempotent, and it
+    changes no row. Returns whether the tables were there."""
+    from sqlalchemy import text
+
+    there = [_append_only(eng, table) for table in ("lab_samples", "lab_pairs")]
+    if there[0]:
+        with eng.begin() as conn:
+            conn.execute(text(
+                "CREATE TRIGGER IF NOT EXISTS trg_lab_samples_no_twice BEFORE INSERT ON lab_samples "
+                "WHEN EXISTS (SELECT 1 FROM lab_samples WHERE run_id = NEW.run_id AND device IS NEW.device "
+                "AND seq = NEW.seq AND record = NEW.record) "
+                "BEGIN SELECT RAISE(ABORT, 'this page load is already stored'); END"))
+    return all(there)
+
+
 def _migrate(eng=None) -> None:
     """Lightweight migrations for SQLite (additive, plus S21b's one ``scores`` rebuild).
 
@@ -368,6 +385,9 @@ def _migrate(eng=None) -> None:
             "link": "VARCHAR(8)",
             "any_time": "BOOLEAN NOT NULL DEFAULT 0",
             "trial": "BOOLEAN NOT NULL DEFAULT 0",
+            "extension_version": "VARCHAR(32)",
+            "browser": "VARCHAR(64)",
+            "sites": "JSON",
         },
         "pc_keys": {
             "trial": "BOOLEAN NOT NULL DEFAULT 0",
@@ -452,6 +472,7 @@ def _migrate(eng=None) -> None:
     _migrate_instrument_health(eng)
     _migrate_field_records(eng)
     _migrate_perception_ratings(eng)
+    _protect_lab(eng)
     with eng.begin() as conn:
         for table, columns in new_columns.items():
             existing = {row[1] for row in conn.execute(text(f"PRAGMA table_info({table})"))}

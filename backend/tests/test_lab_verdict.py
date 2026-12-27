@@ -7,11 +7,11 @@ from datetime import timedelta
 
 import pytest
 
-from pathbrain import crowning, verdict
+from pathbrain import crowning, grade_rule, verdict
 from pathbrain.config_store import save_config
 from pathbrain.database import session_scope
 from pathbrain.domain.verdict import Verdict
-from pathbrain.models import Run, RunStatus, VerdictRecord
+from pathbrain.models import AppConfig, Run, RunStatus, VerdictRecord
 
 from tests.test_lab import NOW, _race, _window
 
@@ -154,13 +154,17 @@ def test_the_crown_defends_in_the_ring_while_the_lab_decides():
 
 def test_the_matchups_read_covers_the_crowns_days_and_names_who_met(client):
     """The standings page shows these beside the crown, so they must be the ones that decided it."""
+    _race("named-a", "named-b", 1, {"fcp": 500, "lcp": 800}, {"fcp": 600, "lcp": 960}, hours_ago=24 * 9)
     _race("named-a", "named-b", 3, {"fcp": 500, "lcp": 800}, {"fcp": 600, "lcp": 960})
+    found = client.get("/api/lab/matchups").json()
+    assert (found["days"], [h["pairs"] for h in found["matchups"]]) == (0, [4])  # every pair, however old
     with session_scope() as s:
-        save_config(s, {"lab": {"verdict_days": 3}})
+        s.add(AppConfig(key=grade_rule.KEY, value={"measures": [], "days": 3}))
+        s.commit()
     try:
         found = client.get("/api/lab/matchups").json()
     finally:
         with session_scope() as s:
-            save_config(s, {"lab": {"verdict_days": 7}})
-    assert found["days"] == 3 and len(found["matchups"]) == 1
+            s.query(AppConfig).filter_by(key=grade_rule.KEY).delete()
+    assert (found["days"], [h["pairs"] for h in found["matchups"]]) == (3, [3])
     assert set(found["names"]) == {"named-a", "named-b"} and all(found["names"].values())

@@ -232,8 +232,8 @@ def test_the_connection_is_saved_with_each_load(client):
         s.add(run)
         s.commit()
         rid = run.id
-    rec = {"v": 1, "host": "wikipedia.org", "recorded_at": "2026-12-26T00:00:00Z", "fcp_ms": 100}
-    for link in (None, "wired", "wifi"):
+    for i, link in enumerate((None, "wired", "wifi")):
+        rec = {"v": 1, "host": "wikipedia.org", "recorded_at": f"2026-12-26T00:00:0{i}Z", "fcp_ms": 100}
         _set(client, "A", link)
         client.post("/api/lab/samples", headers=AUTH, json={"window_id": rid, "device": "A", "records": [rec]})
     with session_scope() as s:

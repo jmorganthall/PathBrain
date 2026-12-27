@@ -43,7 +43,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from . import coordinator, desktop, duel, job_queue, known_good, lab, profile_names, run_now, testing_hours, update_gate
+from . import coordinator, desktop, duel, job_queue, known_good, lab, lab_pairs, profile_names, run_now, testing_hours, update_gate
 from .blind_ab import _settings_of
 from .config_store import get_config, save_config
 from .database import session_scope
@@ -415,6 +415,7 @@ def _pair(provider, device: str, lab_cfg: LabConfig, lease: coordinator.Lease,
     pair_id = _open_pair(device, home, rival, baseline)
     note: str | None = None
     failed: Exception | None = None
+    tests: list[int] = []
     try:
         for fp, settings in (here, there) if home_first else (there, here):
             _check(lease)
@@ -424,8 +425,10 @@ def _pair(provider, device: str, lab_cfg: LabConfig, lease: coordinator.Lease,
             if reads != fp:
                 _switch(provider, pair_id, settings, fp)
                 _settle(lease)
-            _measure(provider, fp, device, lab_cfg, lease, label=f"All-day · {names[fp]}",
-                     notes=f"All-day pair {pair_id}, on {device}")
+            tests.append(_measure(provider, fp, device, lab_cfg, lease, label=f"All-day · {names[fp]}",
+                                  notes=f"All-day pair {pair_id}, on {device}"))
+        with session_scope() as session:
+            lab_pairs.record(session, tests[0], tests[1], "all_day")
         _edit(pair_id, measured=True)
     except coordinator.LeaseRevoked:
         raise  # someone else has the firewall now: `keep_promises` puts it right once it is free

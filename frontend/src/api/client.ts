@@ -758,12 +758,13 @@ export const api = {
   labArrivals: () => request<LabArrivals>("/lab/arrivals"),
   labLoads: (days: number, metric: string | null) =>
     request<LabLoads>(`/lab/loads?days=${days}${metric ? `&metric=${encodeURIComponent(metric)}` : ""}`),
-  labRanking: (measures: RankMeasure[], days: number) =>
-    request<Ranking>(`/lab/ranking?days=${days}${measures.map((m) => `&measure=${m}`).join("")}`),
-  gradePreview: (measures: RankMeasure[]) =>
-    request<GradePreview>(`/lab/grade-rule?${measures.map((m) => `measure=${m}`).join("&")}`),
-  useGradeRule: (measures: RankMeasure[], winner: string | null) =>
-    request<GradePreview>("/lab/grade-rule", { method: "POST", body: JSON.stringify({ measures, winner }) }),
+  /** `days`: how far back pairs count (0: all). null: as far as the rule that picks the winner. */
+  labRanking: (measures: RankMeasure[], days: number | null) =>
+    request<Ranking>(`/lab/ranking?${measures.map((m) => `measure=${m}`).join("&")}${days == null ? "" : `&days=${days}`}`),
+  gradePreview: (measures: RankMeasure[], days: number) =>
+    request<GradePreview>(`/lab/grade-rule?days=${days}${measures.map((m) => `&measure=${m}`).join("")}`),
+  useGradeRule: (measures: RankMeasure[], days: number, winner: string | null) =>
+    request<GradePreview>("/lab/grade-rule", { method: "POST", body: JSON.stringify({ measures, days, winner }) }),
   labExtensionUrl: () => `${BASE}/lab/extension.zip`,
 
   // Config

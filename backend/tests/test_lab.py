@@ -6,8 +6,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from pydantic import SecretStr
+from sqlalchemy import select
 
-from pathbrain import desktop, lab
+from pathbrain import desktop, lab, lab_pairs
 from pathbrain.config import get_settings
 from pathbrain.config_store import save_config
 from pathbrain.database import session_scope
@@ -156,6 +157,10 @@ def _window(fp, start, lcp=400, fcp=200, cls=0.0, probe=None, sites=None) -> int
         lab.store_batch(s, LabBatch(window_id=rid, records=[
             {**_rec(host=host, fcp=f, lcp=lc, at=start + timedelta(minutes=1)), "cls": shift}
             for host, (f, lc, shift) in loads.items()]))
+        ran = s.scalars(select(Run.id).where(Run.status == RunStatus.COMPLETE, Run.started_at <= start)
+                        .order_by(Run.started_at, Run.id)).all()
+        lab_pairs.record_race(s, ran)  # as if one race ran them all
+        s.commit()
     return rid
 
 

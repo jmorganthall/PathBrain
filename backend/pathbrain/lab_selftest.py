@@ -40,6 +40,7 @@ from sqlalchemy.orm import Session, load_only
 
 from . import lab
 from .config_store import get_config
+from .domain.lab import PAIR_GAP_MINUTES
 from .domain.lab_selftest import (
     DroppedLoads,
     Match,
@@ -168,7 +169,7 @@ def _loaded_runs(session: Session, since: datetime) -> set[int]:
 
 
 def _close(x: _Reading, y: _Reading) -> bool:
-    return y.at - x.at <= timedelta(minutes=lab.PAIR_GAP_MINUTES)
+    return y.at - x.at <= timedelta(minutes=PAIR_GAP_MINUTES)
 
 
 def _same_profile_gaps(readings: list[_Reading], metric: str) -> list[float]:

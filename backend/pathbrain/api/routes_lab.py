@@ -166,12 +166,14 @@ def lab_load(batch: LabBatch) -> Response:
 
 
 @router.post("/lab/samples", dependencies=[Depends(_token_ok)], response_model=LabStored)
-def lab_samples(batch: LabBatch, session: Session = Depends(get_session)) -> LabStored:
+def lab_samples(batch: LabBatch, user_agent: str | None = Header(default=None), session: Session = Depends(get_session)) -> LabStored:
     """Append one round of page loads for the window it measured."""
     try:
-        stored = lab.store_batch(session, batch)
+        stored = lab.store_batch(session, batch, browser=lab.browser_of(user_agent))
     except lab.BatchRefused as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if batch.records and not stored.stored:
+        return stored  # sent again: this round is stored and its turn is over
     cfg = lab.lab_config(get_config(session))
     turn = desktop.turn()
     each = turn.loads_per_site if turn is not None and turn.loads_per_site else cfg.loads_per_site
@@ -214,7 +216,7 @@ def lab_every_load(metric: str = "largest_paint", days: int = 7, condition: str 
 
 
 @router.api_route("/lab/head-to-head", methods=["GET"], response_model=HeadToHead)
-def lab_head_to_head(a: str, b: str, days: int = 7, condition: str = "ordinary",
+def lab_head_to_head(a: str, b: str, days: int | None = Query(default=None, ge=0), condition: str = "ordinary",
                      smoothness: str | None = None, rule: LabRule | None = None,
                      session: Session = Depends(get_session)) -> HeadToHead:
     """Profile a against profile b over their back-to-back windows: who is clearly better on
@@ -223,40 +225,39 @@ def lab_head_to_head(a: str, b: str, days: int = 7, condition: str = "ordinary",
     out); ``rule`` tries another way of winning (`domain.lab.LabRule`). Judged from raw each
     time, so any of them re-judges all past testing."""
     try:
-        return lab.head_to_head(session, a, b, days=max(1, min(days, 90)),
+        return lab.head_to_head(session, a, b, days=days,
                                 condition=_condition(condition), smoothness=smoothness, rule=rule)
     except lab.SmoothnessRefused as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.api_route("/lab/matchups", methods=["GET"], response_model=Matchups)
-def lab_matchups(days: int | None = None, condition: str = "ordinary", rule: LabRule | None = None,
+def lab_matchups(days: int | None = Query(default=None, ge=0), condition: str = "ordinary", rule: LabRule | None = None,
                  session: Session = Depends(get_session)) -> Matchups:
-    """Every two profiles that met back to back, each judged as in head-to-head, over the days
-    the crown is decided from unless ``days`` says otherwise."""
-    if days is None:
-        days = lab.lab_config(get_config(session)).verdict_days
-    found = lab.matchups(session, days=max(1, min(days, 90)), condition=_condition(condition), rule=rule)
+    """Every two profiles that met back to back, each judged as in head-to-head, over the pairs
+    the crown is decided from unless ``days`` says otherwise (0: every pair)."""
+    found = lab.matchups(session, days=days, condition=_condition(condition), rule=rule)
     found.names = profile_names.names_for(session, {fp for h in found.matchups for fp in (h.a, h.b)})
     return found
 
 
 @router.api_route("/lab/ranking", methods=["GET"], response_model=Ranking)
-def lab_ranking(measure: list[RankMeasure] = Query(default=list(head_to_head_rank.DEFAULT_RULE)), days: int = 30,
+def lab_ranking(measure: list[RankMeasure] = Query(default=list(head_to_head_rank.DEFAULT_RULE)), days: int | None = Query(default=None, ge=0),
                 condition: str = "ordinary", session: Session = Depends(get_session)) -> Ranking:
     """Every profile ranked by ``measure`` (repeat it to multiply several) from the stored
     back-to-back pairs. For looking only: it never moves the crown."""
     try:
-        return head_to_head_rank.ranking(session, measure, days=max(1, min(days, 90)), condition=_condition(condition))
+        return head_to_head_rank.ranking(session, measure, days=days, condition=_condition(condition))
     except head_to_head_rank.RuleRefused as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.api_route("/lab/grade-rule", methods=["GET"], response_model=GradePreview)
-def lab_grade_rule(measure: list[RankMeasure] = Query(default=[]), session: Session = Depends(get_session)) -> GradePreview:
-    """What would win if ``measure`` (repeatable; none is the standard rule) decided the winner."""
+def lab_grade_rule(measure: list[RankMeasure] = Query(default=[]), days: int = Query(default=0, ge=0), session: Session = Depends(get_session)) -> GradePreview:
+    """What would win if ``measure`` (repeatable; none is the standard rule) decided the winner,
+    from the last ``days`` of pairs (0: all)."""
     try:
-        return grade_rule.preview(session, measure)
+        return grade_rule.preview(session, measure, days)
     except head_to_head_rank.RuleRefused as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

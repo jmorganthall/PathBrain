@@ -19,13 +19,14 @@ Off by default (``config["lab"]["enabled"]``). Nothing here touches the firewall
 from __future__ import annotations
 
 import functools
+import re
+import threading
 from collections import Counter, defaultdict
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
-from itertools import combinations
 from statistics import median
 
-from sqlalchemy import select
+from sqlalchemy import Row, func, select
 from sqlalchemy.orm import Session
 
 from . import desktop, pc_keys, pc_links
@@ -33,7 +34,6 @@ from .background_load import condition_of
 from .domain.head_to_head_rank import RankMeasure
 from .domain.lab import (
     FLAG_WORDS,
-    PAIR_GAP_MINUTES,
     LAB_METRICS,
     PAINTS,
     SLOW_PAINTS,
@@ -47,14 +47,16 @@ from .domain.lab import (
     LabSummary,
     LabSummaryRow,
     LabWindow,
+    LoadStamp,
     Matchups,
     MetricMatch,
     PairResult,
     SiteCall,
+    SiteList,
     WindowReading,
 )
 from .logging_config import get_logger
-from .models import LabSample, Run, RunStatus
+from .models import AppConfig, LabSample, Run, RunStatus
 from .settings_overrides import effective_fingerprint
 
 log = get_logger("lab")
@@ -106,8 +108,21 @@ def current_window(session: Session, config: dict, *, device: str | None = None,
                      reason="run_in_progress", forced=turn.forced or turn.any_time, settings=cfg.pages)
 
 
-def store_batch(session: Session, batch: LabBatch) -> LabStored:
-    """Append the round's page loads, unchanged, against the run they measured."""
+#: One round is stored at a time, so the same one sent twice at once can't slip past the check.
+_storing = threading.Lock()
+
+
+def store_batch(session: Session, batch: LabBatch, *, browser: str | None = None) -> LabStored:
+    """Append the round's page loads, unchanged, against the run they measured, each stamped with
+    what measured it. The PC sends a round again when the answer got lost: what is already stored
+    stays as it is and is not stored twice."""
+    with _storing:
+        return _store(session, batch, browser)
+
+
+def _store(session: Session, batch: LabBatch, browser: str | None) -> LabStored:
+    from .config_store import get_config
+
     known = session.execute(select(Run.id).where(Run.id == batch.window_id)).scalar_one_or_none()
     if known is None:
         raise BatchRefused(f"no run {batch.window_id}")
@@ -115,13 +130,32 @@ def store_batch(session: Session, batch: LabBatch) -> LabStored:
     links = pc_links.current(session)
     link = links[batch.device] if batch.device in links else None
     any_time, trial = desktop.was_any_time(batch.window_id), batch.device in pc_keys.trials(session)
-    for seq, rec in enumerate(batch.records):
+    version, sites = desktop.measured_by(batch.window_id, batch.device)
+    if sites is None:
+        sites = lab_config(get_config(session)).sites
+    have = session.execute(select(LabSample.seq, LabSample.record).where(
+        LabSample.run_id == batch.window_id, LabSample.device.is_not_distinct_from(batch.device))).all()
+    new = [(seq, rec) for seq, rec in enumerate(batch.records) if (seq, rec) not in have]
+    for seq, rec in new:
         session.add(LabSample(received_at=now, run_id=batch.window_id, device=batch.device,
-                              link=link, any_time=any_time, trial=trial, seq=seq, record=rec))
+                              link=link, any_time=any_time, trial=trial, seq=seq, extension_version=version,
+                              browser=browser, sites=sites, record=rec))
     session.commit()
-    log.info("Lab: stored %d load(s) for run %s from %s", len(batch.records), batch.window_id,
-             batch.device or "an unnamed device")
-    return LabStored(stored=len(batch.records), window_id=batch.window_id)
+    log.info("Lab: stored %d load(s) for run %s from %s%s", len(new), batch.window_id, batch.device or "an unnamed device",
+             f"; {len(batch.records) - len(new)} were stored already" if len(new) < len(batch.records) else "")
+    return LabStored(stored=len(new), window_id=batch.window_id)
+
+
+_BROWSERS = (("Edge", re.compile(r"Edg/(\d+)")), ("Chrome", re.compile(r"Chrome/(\d+)")))
+
+
+def browser_of(user_agent: str | None) -> str | None:
+    """The browser and its main version, from what it sends with every request. None: neither Edge
+    nor Chrome, so it isn't known."""
+    for name, pattern in _BROWSERS:
+        if found := pattern.search(user_agent or ""):
+            return f"{name} {found[1]}"
+    return None
 
 
 def _parse(ts: str) -> datetime | None:
@@ -186,7 +220,7 @@ def summary(session: Session, *, days: int = 7, now: datetime | None = None) -> 
         .where(Run.status.in_(FINISHED), LabSample.received_at >= since, LabSample.trial.is_(False))
     ).all()
     groups: dict[tuple[str, str | None], dict] = {}
-    for sample, run, fp in rows:
+    for sample, run, fp in once(rows):
         rec = sample.record
         if why_not_counted(rec, run, fp):
             continue
@@ -227,6 +261,19 @@ _FROM_RECORD = {
 }
 
 
+#: Where the site list for loads from before stamps is kept (`lab_pairs.fill_from_past`).
+SITES_BEFORE_STAMPS = "lab_sites_before_stamps"
+
+
+def sites_before_stamps(session: Session) -> list[str]:
+    """The site list for loads that carry none: the one in force when stamps began, so editing the
+    list since then never regroups them."""
+    from .config_store import get_config
+
+    row = session.scalar(select(AppConfig).where(AppConfig.key == SITES_BEFORE_STAMPS))
+    return lab_config(get_config(session)).sites if row is None else SiteList.model_validate(row.value).sites
+
+
 def _site_of(host: str, sites: list[str]) -> str:
     """The lab site a page belongs to (www.wikipedia.org and en.wikipedia.org are both
     wikipedia.org), or the host itself when it is on no configured site."""
@@ -256,33 +303,63 @@ def _matched(x: WindowReading, y: WindowReading) -> tuple[WindowReading, WindowR
     return cut(x, y), cut(y, x)
 
 
-def window_readings(session: Session, fingerprints: set[str] | None, *, days: int = 7,
-                    now: datetime | None = None,
-                    statuses: Collection[RunStatus] = JUDGED) -> list[WindowReading]:
+#: Each finished test's reading, as JSON, with what it was read from. Page loads are append-only,
+#: so it holds until another load arrives for that test or its run is changed.
+_read: dict[int, tuple[tuple, str]] = {}
+
+
+def once(rows: Iterable[Row]) -> Iterator[Row]:
+    """``(sample, …)`` rows without a load that was stored twice, which `store_batch` did before it
+    checked."""
+    seen: set[tuple] = set()
+    for row in rows:
+        s = row[0]
+        key = (s.run_id, s.device, s.seq, s.record.host, s.record.recorded_at)
+        if key not in seen:
+            seen.add(key)
+            yield row
+
+
+def window_readings(session: Session, fingerprints: set[str] | None, *, days: int = 0,
+                    now: datetime | None = None, statuses: Collection[RunStatus] = JUDGED,
+                    run_ids: Collection[int] | None = None) -> list[WindowReading]:
     """Each completed run's per-site medians, oldest first, for the head-to-heads: a forced
     test's loads count for its profile but never reach this. Only loads that count
-    (`summary`'s rules) go into a median. Read from raw every time, so nothing derived is
-    stored that a later change could make stale."""
-    from .config_store import get_config
+    (`summary`'s rules) go into a median. ``days`` 0 reads all of them. Read from raw; nothing
+    derived is stored that a later change could make stale."""
+    fp = effective_fingerprint().label("fp")
+    tests = (select(Run.id, Run.status, Run.finished_at, fp, func.count(LabSample.id), func.max(LabSample.id))
+             .join(LabSample, LabSample.run_id == Run.id).where(Run.status.in_(statuses), LabSample.trial.is_(False)).group_by(Run.id))
+    if days:
+        tests = tests.where(Run.started_at >= (now or datetime.now(timezone.utc)) - timedelta(days=days))
+    if run_ids is not None:
+        tests = tests.where(Run.id.in_(run_ids))
+    unstamped = sites_before_stamps(session)
+    keys = {row[0]: (*row[1:], *unstamped) for row in session.execute(tests)
+            if row.fp and (fingerprints is None or row.fp in fingerprints)}
+    new = [rid for rid, key in keys.items() if rid not in _read or _read[rid][0] != key]
+    for i in range(0, len(new), 200):
+        batch = new[i:i + 200]
+        fresh = {w.window_id: w for w in _read_tests(session, batch, unstamped)}
+        for rid in batch:
+            _read[rid] = (keys[rid], fresh[rid].model_dump_json() if rid in fresh else "")
+    out = [WindowReading.model_validate_json(_read[rid][1]) for rid in keys if _read[rid][1]]
+    return sorted(out, key=lambda w: (w.started_at, w.window_id))
 
-    now = now or datetime.now(timezone.utc)
-    since = now - timedelta(days=days)
-    sites = lab_config(get_config(session)).sites
+
+def _read_tests(session: Session, run_ids: Collection[int], unstamped: list[str]) -> list[WindowReading]:
+    """These runs' readings from their raw loads. A run with no load that counts has none."""
     rows = session.execute(
         select(LabSample, Run, effective_fingerprint().label("fp"))
-        .join(Run, LabSample.run_id == Run.id)
-        .where(Run.status.in_(statuses), LabSample.received_at >= since, LabSample.trial.is_(False))
-        .order_by(LabSample.id)
+        .join(Run, LabSample.run_id == Run.id).where(Run.id.in_(run_ids), LabSample.trial.is_(False)).order_by(LabSample.id)
     ).all()
     runs: dict[int, tuple[Run, str, LabSample]] = {}
     values: dict[int, dict[str, dict[str, dict[int, float]]]] = defaultdict(
         lambda: defaultdict(lambda: defaultdict(dict)))
     place: Counter[tuple[int, str]] = Counter()
-    for sample, run, fp in rows:
-        if not fp or (fingerprints is not None and fp not in fingerprints):
-            continue
+    for sample, run, fp in once(rows):
         rec = sample.record
-        site = _site_of(rec.host, sites)
+        site = _site_of(rec.host, sample.sites or unstamped)
         nth = place[(run.id, site)]
         place[(run.id, site)] += 1  # a load that doesn't count still takes its place
         if why_not_counted(rec, run, fp):
@@ -298,8 +375,20 @@ def window_readings(session: Session, fingerprints: set[str] | None, *, days: in
         out.append(_with_loads(WindowReading(
             window_id=run_id, fingerprint=fp, condition=load_condition(run, sample),
             started_at=as_utc(run.started_at), device=sample.device, link=sample.link, way=sample.record.way,
+            stamp=LoadStamp(extension_version=sample.extension_version, browser=sample.browser, sites=sample.sites),
             latency_under_load=median(probe) if probe else None), values[run_id]))
-    return sorted(out, key=lambda w: w.started_at)
+    return out
+
+
+def comparable(x: WindowReading, y: WindowReading) -> tuple[WindowReading, WindowReading] | None:
+    """Two tests cut to the loads both have, or None when their gap would not be the profiles'.
+    Both must come from the same PC, connected the same way, under one condition, measured by the
+    same extension, browser and site list. A version nobody recorded is no known difference, so
+    pairs from before the stamps count like any other."""
+    if (x.device, x.link, x.way, x.condition) != (y.device, y.link, y.way, y.condition) or x.stamp.differs(y.stamp):
+        return None
+    x, y = _matched(x, y)
+    return (x, y) if set(x.sites) & set(y.sites) else None
 
 
 # ── Judging one matchup ───────────────────────────────────────────────────────────────
@@ -351,24 +440,6 @@ def _clear(gaps: list[float], questions: int) -> str:
 def _enough_pairs(questions: int) -> int:
     """The fewest pairs that could settle anything: a clean sweep of this many is clear."""
     return next(n for n in range(1, 100) if _clear([float(i + 1) for i in range(n)], questions) == "a")
-
-
-def _pair_up(readings: list[WindowReading], a: str, b: str) -> list[tuple[WindowReading, WindowReading]]:
-    """Back-to-back windows of a and b, each window used once, as (a's, b's). ``readings``
-    is oldest first and all under one condition. Both must come from the same PC, connected the
-    same way: otherwise the gap would be the machines' or the cable's, not the profiles'."""
-    mine = [r for r in readings if r.fingerprint in (a, b)]
-    pairs: list[tuple[WindowReading, WindowReading]] = []
-    i = 0
-    while i < len(mine) - 1:
-        x, y = _matched(mine[i], mine[i + 1])
-        if (x.fingerprint != y.fingerprint and (x.device, x.link, x.way) == (y.device, y.link, y.way) and set(x.sites) & set(y.sites)
-                and y.started_at - x.started_at <= timedelta(minutes=PAIR_GAP_MINUTES)):
-            pairs.append((x, y) if x.fingerprint == a else (y, x))
-            i += 2
-        else:
-            i += 1
-    return pairs
 
 
 def _judge(pairs: list[tuple[WindowReading, WindowReading]], a: str, b: str, *, days: int,
@@ -495,47 +566,45 @@ def _rule(session: Session) -> LabRule:
     return lab_config(get_config(session)).rule
 
 
-def head_to_head(session: Session, a: str, b: str, *, days: int = 7, condition: str | None = CROWN_CONDITION,
+def head_to_head(session: Session, a: str, b: str, *, days: int | None = None, condition: str | None = CROWN_CONDITION,
                  smoothness: str | None = None, rule: LabRule | None = None,
                  now: datetime | None = None) -> HeadToHead:
-    """Profile a against profile b over their back-to-back windows under one load
+    """Profile a against profile b over their stored pairs (`lab_pairs`) under one load
     ``condition`` (None: an ordinary link), judged by `_judge`. Judged from raw on every
     read, so another ``smoothness`` measure or ``rule`` (None: the configured one) re-judges
-    all past testing. Asking for either sets a chosen grading rule (`grade_rule`) aside."""
-    from . import grade_rule
+    all past testing. Asking for either sets a chosen grading rule (`grade_rule`) aside. ``days`` None: the look-back in force."""
+    from . import grade_rule, lab_pairs
 
+    days = grade_rule.look_back(session) if days is None else days
     grade = grade_rule.current(session) if smoothness is None and rule is None else ()
-    readings = [r for r in window_readings(session, {a, b}, days=days, now=now) if r.condition == condition]
-    return _judge(_pair_up(readings, a, b), a, b, days=days, condition=condition,
+    found = lab_pairs.matches(session, days=days, condition=condition, profiles={a, b}, now=now)
+    pairs = found[a, b] if (a, b) in found else [(y, x) for x, y in found[b, a]] if (b, a) in found else []
+    return _judge(pairs, a, b, days=days, condition=condition,
                   smoothness=_smoothness(session, smoothness), rule=rule or _rule(session), grade=grade)
 
 
-def matchups(session: Session, *, days: int = 7, condition: str | None = CROWN_CONDITION,
+def matchups(session: Session, *, days: int | None = None, condition: str | None = CROWN_CONDITION,
              rule: LabRule | None = None, grade: Sequence[RankMeasure] | None = None,
              now: datetime | None = None) -> Matchups:
-    """Every two profiles that met back to back under ``condition``, each judged as in
+    """Every two profiles with stored pairs under ``condition``, each judged as in
     `head_to_head`. ``grade`` tries a grading rule (empty: the standard one); None takes the one
-    in force."""
-    from . import grade_rule
+    in force, and the same goes for ``days`` (0: every pair)."""
+    from . import grade_rule, lab_pairs
 
+    days = grade_rule.look_back(session) if days is None else days
     if grade is None:
         grade = grade_rule.current(session) if rule is None else ()
     smoothness, rule = _smoothness(session, None), rule or _rule(session)
-    readings = [r for r in window_readings(session, None, days=days, now=now) if r.condition == condition]
     out = Matchups(days=days, condition=condition, grade=list(grade))
-    for a, b in combinations(sorted({r.fingerprint for r in readings}), 2):
-        pairs = _pair_up(readings, a, b)
-        if pairs:
-            out.matchups.append(_judge(pairs, a, b, days=days, condition=condition, smoothness=smoothness,
-                                       rule=rule, grade=grade))
+    for (a, b), pairs in lab_pairs.matches(session, days=days, condition=condition, now=now).items():
+        out.matchups.append(_judge(pairs, a, b, days=days, condition=condition, smoothness=smoothness,
+                                   rule=rule, grade=grade))
     return out
 
 
 def crown_matchups(session: Session) -> Matchups:
-    """The matchups the crown is decided from: an ordinary link, the last ``verdict_days``."""
-    from .config_store import get_config
-
-    return matchups(session, days=lab_config(get_config(session)).verdict_days)
+    """The matchups the crown is decided from: an ordinary link, by the rule in force."""
+    return matchups(session)
 
 
 # ── The crown ─────────────────────────────────────────────────────────────────────────
@@ -564,6 +633,11 @@ def describe(h: HeadToHead, fp: str) -> str:
         worse = [c for c in h.site_calls if (c.better == "a") != (fp == h.a)]
         parts += [f"clearly worse on {c.site} ({METRIC_WORDS[c.metric]} {abs(c.gap_pct):.0f}%)" for c in worse]
     return ", ".join(parts)
+
+
+def in_the_last(days: int) -> str:
+    """" in the last 7 days", or nothing when every pair counts."""
+    return f" in the last {days} days" if days else ""
 
 
 def decide(found: Matchups, sitting: str | None, names: Mapping[str, str],
@@ -595,7 +669,7 @@ def decide(found: Matchups, sitting: str | None, names: Mapping[str, str],
             why = ("no two profiles have a settled match" if not unbeaten else
                    f"{len(unbeaten)} profiles are unbeaten and have not settled it between them")
             return LabDecision(outcome="hold", fingerprint=sitting, detail=(
-                f"the crown has no ordinary-load desktop match in the last {found.days} days and {why}, "
+                f"the crown has no ordinary-load desktop match{in_the_last(found.days)} and {why}, "
                 "so it stays where it is"))
         champion = unbeaten.pop()
     else:

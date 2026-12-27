@@ -15,9 +15,29 @@ os.environ["PATHBRAIN_DATABASE_URL"] = f"sqlite:///{_TMP}/test.db"
 os.environ["PATHBRAIN_CONFIG_PROVIDER"] = "mock"
 
 from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import text  # noqa: E402
 
-from pathbrain.database import init_db  # noqa: E402
+from pathbrain import database  # noqa: E402
+from pathbrain.database import engine, init_db  # noqa: E402
 from pathbrain.main import app  # noqa: E402
+
+
+_really_protect_lab = database._protect_lab
+
+
+def _protect_lab(eng) -> bool:
+    """Test files delete or move back in time the page loads and pairs they made, in the database
+    they share. The real tables refuse both, which `test_lab_pairs.py` checks on its own database."""
+    there = _really_protect_lab(eng)
+    if eng is engine:
+        with engine.begin() as c:
+            for table in ("lab_samples", "lab_pairs"):
+                for change in ("update", "delete"):
+                    c.execute(text(f"DROP TRIGGER IF EXISTS trg_{table}_no_{change}"))
+    return there
+
+
+database._protect_lab = _protect_lab
 
 
 @pytest.fixture(scope="session", autouse=True)

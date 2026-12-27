@@ -133,7 +133,7 @@ function Matches({ rows, best, days, nameFor, isOff }: { rows: Match[]; best: st
         <Button size="small" sx={{ ml: -0.5 }} aria-expanded={all} onClick={() => setAll((v) => !v)}>{all ? "Show fewer" : `Show all ${rows.length}`}</Button>
       )}
       <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-        Last {count(days, "day")}. A pair is both profiles tested back to back.
+        {days ? `Last ${count(days, "day")}` : "All pairs so far"}. A pair is both profiles tested back to back.
         {rows.some((m) => m.gaps.some((g) => g?.call === "unclear")) && " A gray gap isn't settled yet."}
       </Typography>
     </>

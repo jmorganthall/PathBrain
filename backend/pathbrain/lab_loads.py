@@ -18,7 +18,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import lab, profile_names
-from .config_store import get_config
 from .domain.lab import LabLoad, LabLoads, LeftOut, ProfileLoads, SiteSpread
 from .models import LabSample, Run, RunStatus
 from .settings_overrides import effective_fingerprint
@@ -73,7 +72,7 @@ def every_load(session: Session, metric: str, *, days: int = 7, condition: str |
     if metric not in readers:
         raise MetricRefused(f"the lab reads no {metric!r} from a page load; it reads {', '.join(readers)}")
     since = (now or datetime.now(timezone.utc)) - timedelta(days=days)
-    sites = lab.lab_config(get_config(session)).sites
+    unstamped = lab.sites_before_stamps(session)
     rows = session.execute(
         select(LabSample, Run, effective_fingerprint().label("fp"))
         .join(Run, LabSample.run_id == Run.id)
@@ -84,11 +83,11 @@ def every_load(session: Session, metric: str, *, days: int = 7, condition: str |
     unmeasured: Counter[tuple[str, str]] = Counter()
     stored: Counter[str] = Counter()
     left_out: dict[tuple[str, str], Counter[str]] = defaultdict(Counter)
-    for sample, run, fp in rows:
+    for sample, run, fp in lab.once(rows):
         if not fp or (fingerprints and fp not in fingerprints) or lab.load_condition(run, sample) != condition:
             continue
         rec = sample.record
-        key = (lab._site_of(rec.host, sites), fp)
+        key = (lab._site_of(rec.host, sample.sites or unstamped), fp)
         stored[fp] += 1
         reason = lab.why_not_counted(rec, run, fp)
         value = readers[metric](rec)
