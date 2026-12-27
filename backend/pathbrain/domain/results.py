@@ -9,7 +9,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field
 from sqlalchemy.types import JSON, TypeDecorator
 
-Measure = Literal["first_paint", "largest_paint", "smoothness"]
+Measure = Literal["first_paint", "largest_paint", "smoothness", "wait_after_first_paint", "longest_freeze"]
 Source = Literal["desktop", "nas"]
 
 
@@ -59,7 +59,7 @@ class SiteLoadsJSON(TypeDecorator):
 
 
 class Reading(BaseModel):
-    """One measure of one profile (or of one of its sites). Lower is better for all three.
+    """One measure of one profile (or of one of its sites). Lower is better for all of them.
 
     ``value`` is the plain median as measured. ``vs_off`` and ``call`` compare it with SQM off
     over the days both were tested, so a slow day for a site never reads as a slow profile.

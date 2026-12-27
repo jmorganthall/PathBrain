@@ -34,8 +34,6 @@ ALLOWED: dict[str, tuple[int, int, str]] = {
     "idle_audit.py": (1, 0, "the browser's paint-timing entry name"),
     "instrument_drift.py": (6, 0, "the audit's catalog of quantities and the raw reads of each, "
                                   "former crown legs included"),
-    "interpret/page_measures.py": (7, 0, "derive: reads the paints and catalogs every candidate "
-                                         "measure to check against blind ratings, crown or not"),
     "interpret/portable.py": (2, 0, "derive: produces cadence_cov and labels it"),
     "interpret/smoothness.py": (16, 0, "derive: reads paint entries and produces fcp_ms, lcp_ms, "
                                        "cadence_cov"),

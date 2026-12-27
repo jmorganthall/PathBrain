@@ -78,9 +78,6 @@ async def lifespan(app: FastAPI):
     from .duel import reconcile_interrupted_duels
 
     reconcile_interrupted_baseline_tests()  # re-enable SQM if a baseline test was interrupted
-    from .blind_ab import reconcile_interrupted_blind_sessions
-
-    reconcile_interrupted_blind_sessions()  # restore the firewall if a blind test was interrupted
     reconcile_interrupted_duels()  # restore the pre-duel baseline if a duel was interrupted
 
     # Only now — with every engine's baseline back on the firewall — is it safe to let the

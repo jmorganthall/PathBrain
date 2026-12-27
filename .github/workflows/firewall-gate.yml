@@ -22,7 +22,7 @@ jobs:
           head="${{ github.event.pull_request.head.sha }}"
           changed=$(git diff --name-only "$base" "$head")
           echo "$changed"
-          pattern='^backend/pathbrain/(providers/|session_runtime\.py|firewall_guard\.py|duel\.py|profile_test\.py|challenger\.py|refresh\.py|sweep\.py|experiment\.py|crown_follower\.py|baseline_test\.py|blind_ab\.py|api/routes_settings\.py|api/routes_config\.py|api/routes_sweep\.py|api/routes_firewall\.py|main\.py)'
+          pattern='^backend/pathbrain/(providers/|session_runtime\.py|firewall_guard\.py|duel\.py|profile_test\.py|challenger\.py|refresh\.py|sweep\.py|experiment\.py|crown_follower\.py|baseline_test\.py|api/routes_settings\.py|api/routes_config\.py|api/routes_sweep\.py|api/routes_firewall\.py|main\.py)'
           if echo "$changed" | grep -Eq "$pattern"; then
             echo "touched=true" >> "$GITHUB_OUTPUT"
           else

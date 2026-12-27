@@ -52,6 +52,7 @@ from .domain.lab import (
     SiteCall,
     WindowReading,
 )
+from .interpret.visual_fill import longest_freeze, wait_after_first_paint
 from .logging_config import get_logger
 from .models import LabSample, Run, RunStatus
 from .settings_overrides import effective_fingerprint
@@ -222,6 +223,8 @@ _FROM_RECORD = {
     "blocking_time": lambda r: r.long_tasks.blocking_ms if r.long_tasks else None,
     "long_task_time": lambda r: r.long_tasks.total_ms if r.long_tasks else None,
     "long_task_count": lambda r: r.long_tasks.count if r.long_tasks else None,
+    "wait_after_first_paint": wait_after_first_paint,
+    "longest_freeze": longest_freeze,
 }
 
 
@@ -510,7 +513,9 @@ def crown_matchups(session: Session) -> Matchups:
 METRIC_WORDS = {"first_paint": "first paint", "largest_paint": "largest paint",
                 "time_to_first_byte": "time to first byte", "layout_shift": "layout shift",
                 "blocking_time": "blocking time", "long_task_time": "long task time",
-                "long_task_count": "long tasks", "first_paint_slowest": "slowest first paint",
+                "long_task_count": "long tasks",
+                "wait_after_first_paint": "wait after first paint", "longest_freeze": "longest freeze",
+                "first_paint_slowest": "slowest first paint",
                 "largest_paint_slowest": "slowest largest paint"}
 
 

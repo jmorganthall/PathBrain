@@ -19,16 +19,24 @@ import type { FieldDef } from "../utils/profileFields";
 
 export const LOAD_PREFIX = "load:";
 /** Shown until the reader picks their own columns. */
-export const LOAD_COLUMNS = ["first_paint", "largest_paint", "smoothness", "spread", "matches"].map((k) => LOAD_PREFIX + k);
+export const FILL_COLUMNS = ["wait_after_first_paint", "longest_freeze"].map((k) => LOAD_PREFIX + k);
+export const LOAD_COLUMNS = [...["first_paint", "largest_paint"].map((k) => LOAD_PREFIX + k), ...FILL_COLUMNS,
+  ...["smoothness", "spread", "matches"].map((k) => LOAD_PREFIX + k)];
 
 type Unit = ResultsTable["smoothness_unit"];
 
 const MEASURES: { key: ResultsMeasure; label: string }[] = [
   { key: "first_paint", label: "FCP" },
   { key: "largest_paint", label: "LCP" },
+  { key: "wait_after_first_paint", label: "Wait after FCP" },
+  { key: "longest_freeze", label: "Longest freeze" },
   { key: "smoothness", label: "Smoothness" },
 ];
 
+/** Only the PC records how the page fills in. */
+const PC_ONLY: ResultsMeasure[] = ["wait_after_first_paint", "longest_freeze"];
+const measuresOf = (t: ResultsTable) =>
+  MEASURES.filter((m) => (m.key === "smoothness" ? t.smoothness_label : t.source === "desktop" || !PC_ONLY.includes(m.key)));
 const isMeasure = (key: string): key is ResultsMeasure => MEASURES.some((m) => m.key === key);
 const unitOf = (key: ResultsMeasure, t: ResultsTable): Unit => (key === "smoothness" ? t.smoothness_unit : "ms");
 
@@ -51,7 +59,7 @@ export function loadFields(t: ResultsTable | null): FieldDef[] {
     },
   });
   return [
-    ...MEASURES.filter((m) => m.key !== "smoothness" || t.smoothness_label).map((m) =>
+    ...measuresOf(t).map((m) =>
       field(m.key, `${where} ${m.label}`, unitOf(m.key, t), false, (r) => r.readings[m.key].value)),
     field("spread", `${where} LCP spread`, "ms", false, (r) => r.spread),
     field("matches", `${where} matches won–lost`, "", true, ({ record: x }) => (x.won + x.lost + x.unsettled ? x.won - x.lost : null)),
@@ -67,8 +75,12 @@ export function loadTip(key: string, t: ResultsTable | null): string {
       return `First paint: the median load of each site, averaged over ${t.sites.length} sites. Lower is better. ${vs}`;
     case "largest_paint":
       return `Main content: the median load of each site, averaged over ${t.sites.length} sites. Lower is better. ${vs}`;
+    case "wait_after_first_paint":
+      return `How long the average part of the screen took to fill in after first paint. A steady, quick fill scores low; a freeze or a late burst scores high. Averaged over ${t.sites.length} sites. Lower is better. ${vs}`;
+    case "longest_freeze":
+      return `The longest stretch after first paint in which nothing more appeared, up to when the screen was 90% filled. Averaged over ${t.sites.length} sites. Lower is better. ${vs}`;
     case "smoothness":
-      return `There is no agreed smoothness measure yet, so this shows ${t.smoothness_label?.toLowerCase()}. Lower is better. ${vs}`;
+      return `What the head-to-heads judge as smoothness for now: ${t.smoothness_label?.toLowerCase()}. Lower is better. ${vs}`;
     case "spread":
       return "How far apart one site's LCP loads usually are (the width of the middle half), averaged over the sites. Lower is steadier.";
     case "matches":
@@ -149,7 +161,7 @@ export function LoadCell({ field, row, table, isOff }: { field: string; row: Res
 
 /** What a profile's row opens to: the same measures, site by site. */
 export function SitesTable({ row, table, isOff }: { row: ResultsProfile; table: ResultsTable; isOff: boolean }) {
-  const measures = MEASURES.filter((m) => m.key !== "smoothness" || table.smoothness_label);
+  const measures = measuresOf(table);
   return (
     <Table size="small" sx={{ width: "auto", minWidth: { sm: 560 } }}>
       <TableHead>
@@ -193,7 +205,7 @@ export function snapshot(profiles: SettingsProfile[], t: ResultsTable | null): M
   return new Map(
     profiles.map((p) => {
       const r = rows.get(p.fingerprint);
-      const values: Snapshot["values"] = t && r ? MEASURES.map((m) => ({
+      const values: Snapshot["values"] = t && r ? measuresOf(t).map((m) => ({
         label: `${t.source === "desktop" ? "PC" : "NAS"} ${m.label}`,
         text: fmt(r.readings[m.key].value, unitOf(m.key, t)),
         // A median can jump on one test when a site has slow and fast days; say when it still proves nothing.
