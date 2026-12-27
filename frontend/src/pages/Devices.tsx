@@ -20,7 +20,7 @@ import type { DevicesView, PcLink, TestDevice, TestingHours, TestPlan } from "..
 import ForceTestDialog from "../components/ForceTestDialog";
 import ConnectBrowser, { JustConnected } from "../components/ConnectBrowser";
 import AlldayCard from "../components/AlldayCard";
-import DeviceRow, { forcing, nameOf } from "../components/DeviceRow";
+import DeviceRow, { forcing } from "../components/DeviceRow";
 import { ExtensionDownloadIcon } from "../components/ExtensionDownload";
 import LabArrivalsCard from "../components/LabArrivalsCard";
 import Loading from "../components/Loading";
@@ -122,16 +122,6 @@ export default function Devices() {
     await refresh();
   };
 
-  const lockTest = async (device: TestDevice) => {
-    try {
-      await api.lockTest(device.name);
-      setToast(`Lock ${nameOf(device)} within 2 minutes, then leave it for 6.`);
-    } catch (e) {
-      setToast(e instanceof Error ? e.message : "Couldn't start it");
-    }
-    await refresh();
-  };
-
   const stopForced = async () => {
     try {
       await api.forceTestStop();
@@ -188,7 +178,7 @@ export default function Devices() {
           <Card sx={{ mb: 2 }}>
             {view.devices.map((d) => (
               <DeviceRow key={`${d.kind}:${d.name ?? ""}`} device={d} view={view} onForce={(pc) => setAsking({ device: pc.name, minutes: null })} onStop={() => void stopForced()}
-                onLink={(pc, link) => void setLink(pc.name, link)} onHours={setHoursOf} onDisconnect={(pc) => void disconnect(pc.name ?? "")} onLockTest={(pc) => void lockTest(pc)} />
+                onLink={(pc, link) => void setLink(pc.name, link)} onHours={setHoursOf} onDisconnect={(pc) => void disconnect(pc.name ?? "")} />
             ))}
             <ConnectBrowser sites={view.sites} devices={view.devices} />
           </Card>

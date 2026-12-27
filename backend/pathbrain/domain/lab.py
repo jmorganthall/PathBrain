@@ -184,8 +184,6 @@ class LabWindow(BaseModel):
     live: bool = True
     #: Only for a desktop in Run now: is there still a session for it to measure?
     run_now: Optional[Literal["running", "queued", "ended"]] = None
-    #: Somebody pressed Test while locked for this PC on the Devices page: start it now.
-    lock_test: bool = False
     #: Nothing is being measured and this PathBrain ships this later version of the extension.
     extension_update: Optional[str] = None
 
@@ -236,7 +234,6 @@ class LabCheckIn(BaseModel):
     #: Can this browser measure while its computer is locked? None: it hasn't found out yet.
     locked_ok: Optional[bool] = None
     can_force: bool = False  # does its extension know forced tests (0.7.1 and later)?
-    can_lock_test: bool = False  # does its extension know the three-way lock test (0.7.4 and later)?
     updates: Optional[SelfUpdate] = None  # None: an extension from before 0.7.3
 
 
