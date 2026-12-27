@@ -187,7 +187,7 @@ export default function Devices() {
           </Card>
           <Card sx={{ mb: 2 }}>
             {view.devices.map((d) => (
-              <DeviceRow key={`${d.kind}:${d.name ?? ""}`} device={d} view={view} onForce={(pc) => setAsking({ device: pc.name, minutes: null })} onStop={() => void stopForced()}
+              <DeviceRow key={`${d.kind}:${d.name ?? ""}`} device={d} view={view} onForce={(pc) => (pc.trial ? void force(pc.name, null) : setAsking({ device: pc.name, minutes: null }))} onStop={() => void stopForced()}
                 onLink={(pc, link) => void setLink(pc.name, link)} onHours={setHoursOf} onDisconnect={(pc) => void disconnect(pc.name ?? "")} />
             ))}
             <ConnectBrowser sites={view.sites} devices={view.devices} />

@@ -81,6 +81,31 @@ def test_the_run_waits_for_the_round_and_every_wait_ends(monkeypatch):
     assert desktop.turn_run_id() is None
 
 
+def test_a_pc_that_goes_silent_mid_round_is_given_up_on_long_before_the_round_limit(monkeypatch):
+    """Run 47565: one page stopped answering, and the run held its profile for the full 5 minutes."""
+    monkeypatch.setattr(desktop, "SILENT_S", 0.3)
+
+    def says(page, times):
+        left = iter(range(times))
+
+        def beat():
+            if next(left, None) is not None:
+                desktop.check_in(device="PC", idle="idle", measuring=9, version="1", clock=None, page=page, pages=15)
+        return beat
+    _ask()
+    t = time.monotonic()
+    assert desktop.give_turn(9, ON, beat=says(3, 1), poll_s=0.01) == "timed_out"
+    assert time.monotonic() - t < 5
+    _ask()
+    t = time.monotonic()
+    desktop.give_turn(9, ON, beat=says(3, 60), stopped=lambda: time.monotonic() - t > 0.6, poll_s=0.01)
+    assert time.monotonic() - t > 0.6, "one that keeps saying how far it is keeps its turn"
+    _ask()  # an extension before 0.8.2 never says how far it is, so silence means nothing
+    t = time.monotonic()
+    assert desktop.give_turn(9, ON, beat=lambda: _ask(measuring=9), stopped=lambda: time.monotonic() - t > 0.6,
+                             poll_s=0.01) == "stopped"
+
+
 def test_the_status_says_what_the_desktop_is_doing(client):
     assert _state(token_set=False) == "no_token"
     assert _state(LabConfig()) == "off"

@@ -61,14 +61,14 @@ def view(session: Session, cfg: LabConfig, *, token_set: bool) -> DevicesView:
             "clock_skew_s": seen.clock_skew_s if skewed else None,
             "cannot_force": forced_test.refusal(seen.device, cfg),
             "joins_next_test": up is not None and up.device == seen.device})
-    keyed = pc_keys.devices(session)
+    keyed, trials = pc_keys.devices(session), pc_keys.trials(session)
     for name in keyed - pcs.keys():  # connected, and not heard from since PathBrain started
         pcs[name] = TestDevice(kind="pc", name=name, state="gone", cannot_force=forced_test.OFFLINE, pages=0, measures=measures)
     links = pc_links.current(session)
     hours, now = testing_hours.current(session), datetime.now(timezone.utc)
     turn = desktop.turn()
     for name, pc in pcs.items():
-        pc.has_key = name in keyed
+        pc.has_key, pc.trial = name in keyed, name in trials
         pc.link = links[name] if name in links else None
         pc.hours = hours[name] if name in hours else None
         if pc.hours is not None and testing_hours.open_window(pc.hours, now) is None:

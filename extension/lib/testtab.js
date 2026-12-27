@@ -57,11 +57,18 @@
     return tab.id;
   }
 
+  /** The most one step of closing may take: a frozen page can leave its answer out. */
+  const CLOSE_STEP_MS = 3000;
+
   /** Close the test tab. It leaves its group first, so the browser doesn't keep a saved copy of it. */
   async function close(chrome, tabId) {
     for (const step of [() => chrome.debugger.detach({ tabId }), () => chrome.tabs.ungroup(tabId), () => chrome.tabs.remove(tabId)]) {
-      // eslint-disable-next-line no-await-in-loop
-      try { await step(); } catch (_e) { /* already done, or the tab is gone */ }
+      let timer = null;
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        await Promise.race([step(), new Promise((r) => { timer = setTimeout(r, CLOSE_STEP_MS); })]);
+      } catch (_e) { /* already done, or the tab is gone */ }
+      clearTimeout(timer);
     }
   }
 

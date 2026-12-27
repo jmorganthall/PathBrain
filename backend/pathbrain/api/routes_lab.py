@@ -11,10 +11,11 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
-from .. import coordinator, desktop, duel, extension_package, field_ingest, forced_test, job_queue, lab, lab_arrivals, lab_loads, pc_keys, pc_rank, profile_names, run_now
+from .. import coordinator, desktop, duel, extension_package, field_ingest, forced_test, grade_rule, head_to_head_rank, job_queue, lab, lab_arrivals, lab_loads, pc_keys, pc_rank, profile_names, run_now
 from ..config_store import get_config
 from ..database import get_session
 from ..domain.devices import ForcedTest, LockTest, MachineReport
+from ..domain.head_to_head_rank import GradeChoice, GradePreview, Ranking, RankMeasure
 from ..domain.lab import (ConnectAsk, Connected, ExtensionFiles, HeadToHead, LabArrivals, LabBatch, LabLoads, LabRule, LabRunNow, LabStatus, LabStored,
                           LabSummary, LabWindow, Matchups, SelfUpdate)
 from .routes_field import _token_ok
@@ -38,13 +39,14 @@ def lab_window(device: str | None = Query(default=None, max_length=64),
     """Is it the desktop's turn to measure? Asked by the extension every 30 seconds, and once
     more with ``measuring`` as it starts a round. Each ask is also its check-in."""
     device = device or None  # an empty name is no name, as in the uploads
+    trial = device in pc_keys.trials(session)
     desktop.check_in(device=device, idle=idle, measuring=measuring, version=version, clock=clock,
                      can_force=can_force, locked_ok=locked_ok, page=page, pages=pages,
-                     updates=updates)
+                     updates=updates, trial=trial)
     config = get_config(session)
     pc_rank.ranks(session)  # the first ask after a restart loads the PCs' scores
     window = lab.current_window(session, config, device=device)
-    window.report_due = not window.open and pc_rank.due(device, idle, can_report, lab.lab_config(config))
+    window.report_due = not window.open and not trial and pc_rank.due(device, idle, can_report, lab.lab_config(config))
     if not window.open and _quiet(config):
         window.extension_update = extension_package.newer_than(version)
     if idle == "run_now":
@@ -237,6 +239,37 @@ def lab_matchups(days: int | None = None, condition: str = "ordinary", rule: Lab
     found = lab.matchups(session, days=max(1, min(days, 90)), condition=_condition(condition), rule=rule)
     found.names = profile_names.names_for(session, {fp for h in found.matchups for fp in (h.a, h.b)})
     return found
+
+
+@router.api_route("/lab/ranking", methods=["GET"], response_model=Ranking)
+def lab_ranking(measure: list[RankMeasure] = Query(default=list(head_to_head_rank.DEFAULT_RULE)), days: int = 30,
+                condition: str = "ordinary", session: Session = Depends(get_session)) -> Ranking:
+    """Every profile ranked by ``measure`` (repeat it to multiply several) from the stored
+    back-to-back pairs. For looking only: it never moves the crown."""
+    try:
+        return head_to_head_rank.ranking(session, measure, days=max(1, min(days, 90)), condition=_condition(condition))
+    except head_to_head_rank.RuleRefused as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.api_route("/lab/grade-rule", methods=["GET"], response_model=GradePreview)
+def lab_grade_rule(measure: list[RankMeasure] = Query(default=[]), session: Session = Depends(get_session)) -> GradePreview:
+    """What would win if ``measure`` (repeatable; none is the standard rule) decided the winner."""
+    try:
+        return grade_rule.preview(session, measure)
+    except head_to_head_rank.RuleRefused as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/lab/grade-rule", response_model=GradePreview)
+def lab_use_grade_rule(choice: GradeChoice, session: Session = Depends(get_session)) -> GradePreview:
+    """Let these measures decide the winner. Refused when the winner is no longer the one shown."""
+    try:
+        return grade_rule.use(session, choice)
+    except head_to_head_rank.RuleRefused as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except grade_rule.NotUsable as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 def _condition(asked: str) -> str | None:

@@ -45,6 +45,9 @@ START_S = 75.0
 LOCK_TEST_S = 300.0
 #: How long a started round may take before the run goes on without it.
 ROUND_S = 300.0
+#: How long a PC that says how far its round is may then say nothing. It speaks before every page,
+#: and the slowest page allowed takes about 45 s. Extensions before 0.8.2 only have ``ROUND_S``.
+SILENT_S = 75.0
 #: Free to measure: nobody is using it, or its owner pressed Run now and is stepping away.
 FREE = ("idle", "locked", "run_now")
 #: More clock difference than this and loads can fall outside the run that made them.
@@ -101,9 +104,9 @@ def forget(device: str) -> None:
 def check_in(*, device: str | None, idle: str | None, measuring: int | None,
              version: str | None, clock: datetime | None, can_force: bool = False,
              locked_ok: bool | None = None, page: int = 0, pages: int = 0, updates: SelfUpdate | None = None,
-             now: datetime | None = None) -> None:
+             trial: bool = False, now: datetime | None = None) -> None:
     """Record one ask from the desktop. ``measuring`` names the run it is measuring for;
-    ``page`` of ``pages`` is how far a forced round has got."""
+    ``page`` of ``pages`` is how far the round has got."""
     global _began
     now = now or datetime.now(timezone.utc)
     if clock is not None and clock.tzinfo is None:
@@ -112,13 +115,14 @@ def check_in(*, device: str | None, idle: str | None, measuring: int | None,
     with _lock:
         _checkins[device] = LabCheckIn(at=now, device=device, idle=idle, version=version,
                                        clock_skew_s=skew, can_force=can_force,
-                                       locked_ok=locked_ok, updates=updates)
+                                       locked_ok=locked_ok, updates=updates, trial=trial)
         if (measuring is not None and _turn is not None and _turn.run_id == measuring
                 and _turn.device == device):
             if not _turn.started:
                 _began = time.monotonic()
             _turn.started = True
             _turn.page, _turn.pages = page, pages
+            _turn.heard = time.monotonic()
 
 
 def set_scores(scores: dict[str | None, float]) -> None:
@@ -156,7 +160,10 @@ def _window(c: LabCheckIn, now: datetime, for_minutes: int = 0) -> TestingWindow
 
 def _may_measure(c: LabCheckIn, now: datetime, for_minutes: int = 0) -> bool:
     """Is this PC free for a test PathBrain starts? Its owner's Run now always counts; otherwise
-    it must be idle, in its hours if it has any, unless those hours allow a PC in use."""
+    it must be idle, in its hours if it has any, unless those hours allow a PC in use. A device on
+    trial never is: it measures only in a forced test."""
+    if c.trial:
+        return False
     if c.idle == "run_now":
         return True
     if c.device not in _hours:
@@ -231,6 +238,8 @@ def load_arrived(run_id: int, device: str | None, records: list[LabRecord]) -> N
     with _lock:
         if _live is not None and _live.run_id == run_id and _live.device == device:
             _live.records.extend(records[:_live.expected - len(_live.records)])
+            if _turn is not None:
+                _turn.heard = time.monotonic()
 
 
 def round_began() -> float | None:
@@ -350,6 +359,7 @@ def give_turn(run_id: int, cfg: LabConfig, *, forced: LabCheckIn | None = None,
         while not stopped():
             with _lock:
                 started, done, abandoned = _turn.started, _turn.done, _turn.abandoned
+                silent_since = _turn.heard if _turn.pages else None
             if done:
                 outcome = "measured"
                 break
@@ -365,6 +375,9 @@ def give_turn(run_id: int, cfg: LabConfig, *, forced: LabCheckIn | None = None,
             if started_at is not None and t - started_at > ROUND_S:
                 outcome = "timed_out"
                 break
+            if silent_since is not None and t - silent_since > SILENT_S:
+                outcome = "timed_out"
+                break
             beat()  # waiting on the desktop is progress, not a stall
             time.sleep(poll_s)
     finally:
@@ -376,12 +389,12 @@ def give_turn(run_id: int, cfg: LabConfig, *, forced: LabCheckIn | None = None,
 
 def _pc_state(seen: LabCheckIn, now: datetime) -> PcState:
     if _turn is not None and _turn.device == seen.device and _turn.started and not _turn.done:
-        return "measuring"  # a round makes no check-ins, so this comes before presence
+        return "measuring"  # an older extension is silent during a round, so this comes before presence
     if _in_lock_test(seen.device):
         return "measuring"
     if not _present(seen, now):
         return "gone"
-    if _may_measure(seen, now):
+    if seen.trial or _may_measure(seen, now):
         return "ready"
     return "off_hours" if seen.device in _hours and _window(seen, now) is None else "in_use"
 
@@ -406,7 +419,7 @@ def status(cfg: LabConfig, *, token_set: bool, now: datetime | None = None) -> L
     with _lock:
         seen = (_checkins[_turn.device] if _turn is not None and _turn.started and not _turn.done
                 else _pick(cfg.device, now)
-                or max(_checkins.values(), key=lambda c: (c.device == cfg.device, c.at), default=None))
+                or max((c for c in _checkins.values() if not c.trial), key=lambda c: (c.device == cfg.device, c.at), default=None))
         if not token_set:
             state = "no_token"
         elif not cfg.enabled:
