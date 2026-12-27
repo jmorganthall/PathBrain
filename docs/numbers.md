@@ -47,6 +47,8 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 | Processor use that makes a PC busy, in percent | 60 | `config_store.DEFAULT_CONFIG.lab.pages.busy_cpu_pct` | A load measured while busy is left out |
 | Slowest screen drawing allowed, in ms per frame | 50 | `config_store.DEFAULT_CONFIG.lab.pages.max_frame_ms` | A load drawn slower is left out |
 | Longest a page may take, in ms | 25000 | `config_store.DEFAULT_CONFIG.lab.pages.page_timeout_ms` | Longer is left out as not finished |
+| Wait after a page has loaded, for late paints, in ms | 3000 | `config_store.DEFAULT_CONFIG.lab.pages.settle_ms` | About half of a test's time |
+| Leave a page sooner, once nothing on it changed for this long, in ms | 0 | `config_store.DEFAULT_CONFIG.lab.pages.quiet_ms` | 0 is off: every page gets the whole wait. Stays off until stored loads show it changes no result |
 | Longest a loaded page may take to answer the extension, in ms | 5000 | `config_store.DEFAULT_CONFIG.lab.pages.answer_ms` | Longer is left out as not finished |
 | Share of the view that counts as filled | 0.9 | `interpret.visual_fill.FILLED` | Wait after FCP and longest freeze stop here. People call a page loaded at about this much |
 | How close to the best PC counts as equally good | 0.9 | `desktop.AS_GOOD` | Keeps two alike PCs from trading places |
@@ -56,7 +58,7 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 | Number | Value | Where | What it does |
 | --- | --- | --- | --- |
 | Pause after a switch at night, in seconds | 3 | `config_store.DEFAULT_CONFIG.duel.settle_seconds` | Before pages are loaded |
-| Pause after a switch, in seconds | 10 | `test_queue.SETTLE_S` | Before pages are loaded, in every test but the night race's |
+| Pause after a switch, in seconds | 10 | `test_queue.SETTLE_S` | Before pages are loaded, in every test but the night race's. The PC opens its test tab meanwhile |
 | Testing hours a test needs left to start, in minutes | 8 | `test_queue.PAIR_MINUTES` | A pair takes about 4 |
 | Minutes kept clear before the night race | 10 | `test_queue.NIGHT_MARGIN_MINUTES` | |
 | Wait after a PC goes quiet mid-test, in minutes | 5 | `test_queue.RETRY_MINUTES` | For every kind of test |

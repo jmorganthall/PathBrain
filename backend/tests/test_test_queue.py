@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import time
 from pathlib import Path
 
 import pytest
@@ -171,3 +172,24 @@ def test_a_forced_test_never_waits_forever_for_one_that_hangs(rig, wants, monkey
     assert not asked.told and len(asked.errors) == (0 if stopped else 1)
     assert test_queue.serving() == "One that hangs" and coordinator.owner() is None
     test_queue._release()
+
+
+@pytest.mark.parametrize("can_wait", [True, False])
+def test_a_pc_that_can_gets_ready_during_the_pause_after_a_switch(rig, wants, monkeypatch, can_wait):  # noqa: F811
+    """It is given its turn at once with the pause still to run. An older extension would load its
+    first page then, so its turn starts after the pause. No switch, no pause."""
+    began: list[tuple[float, float]] = []  # the turn's start, and the moment pages may load
+    turn = desktop.give_turn
+
+    def give_turn(run_id, cfg, *, ready_at, **kw):
+        began.append((time.monotonic(), ready_at))
+        return turn(run_id, cfg, **kw)
+
+    monkeypatch.setattr(desktop, "give_turn", give_turn)
+    monkeypatch.setattr(test_queue, "SETTLE_S", 1.0)
+    desktop.check_in(device="PC", idle="idle", measuring=None, version="1", clock=None, can_force=True, can_wait=can_wait)
+    assert _serve(monkeypatch, Asked(wants(rig.home), wants(rig.rival)))
+    home, switched = began
+    assert home[1] <= home[0]
+    left = switched[1] - switched[0]
+    assert 0.5 < left <= 1.0 if can_wait else left <= 0

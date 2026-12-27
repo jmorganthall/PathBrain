@@ -216,3 +216,32 @@ def test_a_finished_round_frees_the_firewall_at_once(ending, outcome):
     t = time.monotonic()
     assert desktop.give_turn(5, ON, poll_s=30) == outcome
     assert time.monotonic() - t < 5  # not after the next poll
+
+
+def test_the_window_says_how_much_of_the_pause_is_left(client):
+    """Sent as a wait, not a clock time: the PC's clock may be wrong."""
+    with session_scope() as s:
+        save_config(s, {"lab": {"enabled": True, "sites": ["reddit.com"], "loads_per_site": 1}})
+        run = Run(label="pause", status=RunStatus.RUNNING, settings_fingerprint="fp-pause", started_at=datetime.now(timezone.utc))
+        s.add(run)
+        s.flush()
+        run_id = run.id
+    ask = lambda: client.get("/api/lab/window", headers=AUTH, params={"device": "PC", "idle": "idle", "can_wait": True}).json()  # noqa: E731
+    ask()
+    assert desktop.seen("PC").can_wait
+    over = threading.Event()
+    th = threading.Thread(target=desktop.give_turn, args=(run_id, LabConfig(enabled=True)),
+                          kwargs={"ready_at": time.monotonic() + 0.8, "stopped": over.is_set, "poll_s": 0.01})
+    th.start()
+    try:
+        deadline = time.monotonic() + 5
+        while not (first := ask())["open"] and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert first["open"] and 200 < first["wait_ms"] <= 800
+        time.sleep(0.9)
+        assert ask()["wait_ms"] == 0
+    finally:
+        over.set()
+        th.join(5)
+        with session_scope() as s:
+            s.get(Run, run_id).status = RunStatus.FAILED

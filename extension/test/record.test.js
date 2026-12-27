@@ -140,3 +140,8 @@ test("long tasks count only inside the load window (SPA tabs stay open for hours
   ]);
   assert.deepEqual(s, { count: 2, total_ms: 200, blocking_ms: 100, window_ms: R.LOAD_WINDOW_MS });
 });
+
+test("quiet counts from the load event or the last change, whichever is later", () => {
+  assert.equal(R.quietAt(700, [650, 0], 500), 1200);
+  assert.equal(R.quietAt(700, [650, 1400], 500), 1900);
+});

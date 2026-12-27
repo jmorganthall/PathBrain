@@ -32,7 +32,7 @@ def lab_window(device: str | None = Query(default=None, max_length=64),
                idle: str | None = Query(default=None, max_length=16),
                version: str | None = Query(default=None, max_length=32),
                clock: datetime | None = None, measuring: int | None = None,
-               can_force: bool = False, can_report: bool = False,
+               can_force: bool = False, can_report: bool = False, can_wait: bool = False,
                locked_ok: bool | None = None, updates: SelfUpdate | None = None, page: int = Query(default=0, ge=0, le=1000),
                pages: int = Query(default=0, ge=0, le=1000),
                session: Session = Depends(get_session)) -> LabWindow:
@@ -42,7 +42,7 @@ def lab_window(device: str | None = Query(default=None, max_length=64),
     trial = device in pc_keys.trials(session)
     desktop.check_in(device=device, idle=idle, measuring=measuring, version=version, clock=clock,
                      can_force=can_force, locked_ok=locked_ok, page=page, pages=pages,
-                     updates=updates, trial=trial)
+                     can_wait=can_wait, updates=updates, trial=trial)
     config = get_config(session)
     pc_rank.ranks(session)  # the first ask after a restart loads the PCs' scores
     window = lab.current_window(session, config, device=device)

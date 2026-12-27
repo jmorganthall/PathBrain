@@ -21,6 +21,7 @@ from __future__ import annotations
 import functools
 import re
 import threading
+import time
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
@@ -110,7 +111,8 @@ def current_window(session: Session, config: dict, *, device: str | None = None,
         return closed(reason="profile_unknown")
     return LabWindow(open=True, window_id=run.id, fingerprint=fp,
                      sites=list(cfg.sites), loads_per_site=turn.loads_per_site or cfg.loads_per_site,
-                     reason="run_in_progress", forced=turn.forced or turn.any_time, settings=cfg.pages)
+                     reason="run_in_progress", wait_ms=max(0, round(1000 * (turn.ready_at - time.monotonic()))),
+                     forced=turn.forced or turn.any_time, settings=cfg.pages)
 
 
 #: One round is stored at a time, so the same one sent twice at once can't slip past the check.
