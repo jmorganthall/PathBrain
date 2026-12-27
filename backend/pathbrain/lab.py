@@ -187,8 +187,9 @@ def load_condition(run: Run, sample: LabSample) -> str | None:
 #: Runs whose page loads count for the profile they ran on: finished, with the firewall's settings
 #: read before and after. Head-to-heads take ``JUDGED`` ones only (`window_readings`): a forced
 #: test has no back-to-back partner, and someone may have been using the PC. A first look is one
-#: test each, for deciding where to look next (`first_look`), not for picking a winner.
-FINISHED = (*JUDGED, RunStatus.FORCED, RunStatus.FIRST_LOOK)
+#: test each, for deciding where to look next (`first_look`), not for picking a winner. A trial
+#: night (`nas_trial`) judges the NAS, not the profiles.
+FINISHED = (*JUDGED, RunStatus.FORCED, RunStatus.FIRST_LOOK, RunStatus.NAS_TRIAL)
 
 
 def why_not_counted(rec: LabRecord, run: Run, fingerprint: str | None) -> str | None:
@@ -310,7 +311,8 @@ def _matched(x: WindowReading, y: WindowReading) -> tuple[WindowReading, WindowR
 
 #: Each finished test's reading, as JSON, with what it was read from. Page loads are append-only,
 #: so it holds until another load arrives for that test or its run is changed.
-_read: dict[int, tuple[tuple, str]] = {}
+#: By run and whose loads: a trial night's run has the PC's and those of the device on trial.
+_read: dict[tuple[int, bool], tuple[tuple, str]] = {}
 
 
 def once(rows: Iterable[Row]) -> Iterator[Row]:
@@ -327,14 +329,15 @@ def once(rows: Iterable[Row]) -> Iterator[Row]:
 
 def window_readings(session: Session, fingerprints: set[str] | None, *, days: int = 0,
                     now: datetime | None = None, statuses: Collection[RunStatus] = JUDGED,
-                    run_ids: Collection[int] | None = None) -> list[WindowReading]:
+                    run_ids: Collection[int] | None = None, trial: bool = False) -> list[WindowReading]:
     """Each completed run's per-site medians, oldest first, for the head-to-heads: a forced
     test's loads count for its profile but never reach this. Only loads that count
     (`summary`'s rules) go into a median. ``days`` 0 reads all of them. Read from raw; nothing
-    derived is stored that a later change could make stale."""
+    derived is stored that a later change could make stale. ``trial``: those of the device on trial
+    instead."""
     fp = effective_fingerprint().label("fp")
     tests = (select(Run.id, Run.status, Run.finished_at, fp, func.count(LabSample.id), func.max(LabSample.id))
-             .join(LabSample, LabSample.run_id == Run.id).where(Run.status.in_(statuses), LabSample.trial.is_(False)).group_by(Run.id))
+             .join(LabSample, LabSample.run_id == Run.id).where(Run.status.in_(statuses), LabSample.trial.is_(trial)).group_by(Run.id))
     if days:
         tests = tests.where(Run.started_at >= (now or datetime.now(timezone.utc)) - timedelta(days=days))
     if run_ids is not None:
@@ -342,21 +345,21 @@ def window_readings(session: Session, fingerprints: set[str] | None, *, days: in
     unstamped = sites_before_stamps(session)
     keys = {row[0]: (*row[1:], *unstamped) for row in session.execute(tests)
             if row.fp and (fingerprints is None or row.fp in fingerprints)}
-    new = [rid for rid, key in keys.items() if rid not in _read or _read[rid][0] != key]
+    new = [rid for rid, key in keys.items() if (rid, trial) not in _read or _read[rid, trial][0] != key]
     for i in range(0, len(new), 200):
         batch = new[i:i + 200]
-        fresh = {w.window_id: w for w in _read_tests(session, batch, unstamped)}
+        fresh = {w.window_id: w for w in _read_tests(session, batch, unstamped, trial)}
         for rid in batch:
-            _read[rid] = (keys[rid], fresh[rid].model_dump_json() if rid in fresh else "")
-    out = [WindowReading.model_validate_json(_read[rid][1]) for rid in keys if _read[rid][1]]
+            _read[rid, trial] = (keys[rid], fresh[rid].model_dump_json() if rid in fresh else "")
+    out = [WindowReading.model_validate_json(_read[rid, trial][1]) for rid in keys if _read[rid, trial][1]]
     return sorted(out, key=lambda w: (w.started_at, w.window_id))
 
 
-def _read_tests(session: Session, run_ids: Collection[int], unstamped: list[str]) -> list[WindowReading]:
+def _read_tests(session: Session, run_ids: Collection[int], unstamped: list[str], trial: bool) -> list[WindowReading]:
     """These runs' readings from their raw loads. A run with no load that counts has none."""
     rows = session.execute(
         select(LabSample, Run, effective_fingerprint().label("fp"))
-        .join(Run, LabSample.run_id == Run.id).where(Run.id.in_(run_ids), LabSample.trial.is_(False)).order_by(LabSample.id)
+        .join(Run, LabSample.run_id == Run.id).where(Run.id.in_(run_ids), LabSample.trial.is_(trial)).order_by(LabSample.id)
     ).all()
     runs: dict[int, tuple[Run, str, LabSample]] = {}
     values: dict[int, dict[str, dict[str, dict[int, float]]]] = defaultdict(

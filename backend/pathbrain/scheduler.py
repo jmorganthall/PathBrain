@@ -216,11 +216,11 @@ def _maybe_run_duel() -> bool:
         return False
     if not _schedule_due(now, hour, minute):
         return False
-    from . import first_look
+    from . import first_look, nas_trial
 
-    if first_look.has_tonight():
+    if first_look.has_tonight() or nas_trial.has_tonight():
         _state["duel_last_date"] = today
-        log.info("Scheduler: a person booked the first look for tonight, so the race sits out")
+        log.info("Scheduler: a person booked the first look or a NAS trial for tonight, so the race sits out")
         return False
     try:
         duel.start(int(cfg.get("duration_minutes", 120) or 120), trigger="scheduled")

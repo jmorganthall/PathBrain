@@ -96,9 +96,9 @@ def reset() -> None:
 
 def _sources() -> Sequence[Source]:
     """Who may want tests, the first to be served first."""
-    from . import allday, first_look  # they import this module
+    from . import allday, first_look, nas_trial  # they import this module
 
-    return (first_look, allday)
+    return (first_look, nas_trial, allday)
 
 
 # ── What it is doing ────────────────────────────────────────────────────────────────────

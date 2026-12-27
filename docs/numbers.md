@@ -31,6 +31,10 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 | Profiles in a first look unless you type another number | 20 | `domain.first_look.FirstLookAsk().top` | |
 | Days a first look counts for ordering | 30 | `first_look.DAYS` | |
 | Failed tries before a first look skips a profile | 3 | `first_look.TRIES` | |
+| Same-profile pairs that open a NAS trial | 20 | `nas_trial.SAME_PAIRS` | How much the NAS and the PC each vary on their own |
+| Pairs per settled matchup in a NAS trial | 20 | `nas_trial.MATCH_PAIRS` | Then the next matchup starts |
+| Days a NAS trial's pairs count | 30 | `nas_trial.DAYS` | |
+| Failed tries before a NAS trial leaves a matchup for the night | 3 | `nas_trial.TRIES` | |
 | Nights between SQM off races | 3 | `config_store.DEFAULT_CONFIG.duel.sqm_off_every_nights` | |
 
 ## Which page loads and PCs are used

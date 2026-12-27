@@ -12,7 +12,7 @@ from pathbrain import session_runtime as rt
 from pathbrain.config_store import save_config
 from pathbrain.database import session_scope
 from pathbrain.domain.lab import LabRecord
-from pathbrain.models import AlldayPair, FirewallWrite, FirstLookPass, FirstLookTurn, LabSample, Run, RunStatus
+from pathbrain.models import AlldayPair, FirewallWrite, FirstLookPass, FirstLookTurn, LabPair, LabSample, Run, RunStatus
 from pathbrain.providers import mock as mock_mod
 from pathbrain.settings_profile import SQM_OFF_FINGERPRINT, fingerprint, normalize
 
@@ -32,6 +32,7 @@ def looks(rig, monkeypatch):  # noqa: F811
     base = normalize(rig.discover())
     rig.baseline, rig.fps = base, []
     with session_scope() as s:
+        s.query(LabPair).delete()  # a run another file deleted leaves its number to be used again
         s.query(FirstLookTurn).delete()
         s.query(FirstLookPass).delete()
         s.query(Run).filter(Run.status.in_((RunStatus.FIRST_LOOK, RunStatus.PC_ONLY))).update({"status": RunStatus.FAILED})

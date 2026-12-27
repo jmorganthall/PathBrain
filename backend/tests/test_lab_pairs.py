@@ -341,3 +341,19 @@ def test_only_one_file_reads_the_pairs_and_none_guesses_them():
     assert {name for name, text in code.items() if re.search(r"\bLabPair\b", text)} == {"lab_pairs.py", "models.py"}
     assert {name for name, text in code.items()
             if re.search(r"started_at - \w+\.started_at", text)} == {"lab_pairs.py"}
+
+
+def test_the_kept_readings_never_mix_the_device_on_trial_with_the_pc():
+    with session_scope() as s:
+        rid = _test(s, "m-a", 0, paint=400)
+        for i, host in enumerate(SITES):
+            s.add(LabSample(run_id=rid, device="nas", trial=True, seq=i,
+                            record=_rec(host=host, fcp=900, lcp=1800, at=NOW - timedelta(days=5) + timedelta(seconds=30 + i))))
+        s.flush()
+
+        def paints(trial: bool) -> set[float]:
+            [w] = lab.window_readings(s, None, trial=trial)
+            return {m["largest_paint"] for m in w.sites.values()}
+
+        for _ in range(2):  # the second round is answered from what was kept
+            assert max(paints(False)) < 500 and paints(True) == {1800}

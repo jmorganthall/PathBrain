@@ -249,7 +249,7 @@ class LabCheckIn(BaseModel):
     locked_ok: Optional[bool] = None
     can_force: bool = False  # does its extension know forced tests (0.7.1 and later)?
     updates: Optional[SelfUpdate] = None  # None: an extension from before 0.7.3
-    trial: bool = False  # `ConnectAsk.trial`: only a forced test may use it
+    trial: bool = False  # `ConnectAsk.trial`: only a forced test or a trial night may use it
 
 
 class LabRunNow(BaseModel):
