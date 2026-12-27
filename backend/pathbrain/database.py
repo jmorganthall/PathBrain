@@ -361,6 +361,9 @@ def _migrate(eng=None) -> None:
         "benchmark_results": {
             "raw": "JSON",
         },
+        "first_look_passes": {
+            "loads": "INTEGER NOT NULL DEFAULT 1",
+        },
         "lab_samples": {
             "link": "VARCHAR(8)",
             "any_time": "BOOLEAN NOT NULL DEFAULT 0",

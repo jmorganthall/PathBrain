@@ -138,10 +138,34 @@ def test_each_profile_is_tested_once_against_the_next_and_the_settings_go_back(c
     met = {(r["profile"]["fingerprint"], n["profile"]["fingerprint"]) for r in got["rows"] for n in r["neighbors"]}
     assert met == {p for a, b in pairwise(order) for p in ((a, b), (b, a))}
     row = next(r for r in got["rows"] if r["profile"]["fingerprint"] == order[1])
+    assert (row["tests"], row["loads"]) == (1, 1)
     assert [n["first_paint_ms"] for n in row["neighbors"]] == [
         looks.speed[order[0]] - looks.speed[order[1]], looks.speed[order[2]] - looks.speed[order[1]]]
     assert looks.pings == ["start", "stop"]
     assert not _go()  # once
+
+
+def test_a_test_is_one_load_per_site_unless_two_are_asked_for(client, looks, monkeypatch):
+    asked, measured = [], desktop.give_turn
+    monkeypatch.setattr(desktop, "give_turn", lambda run_id, cfg, **kw: asked.append(cfg.loads_per_site) or measured(run_id, cfg, **kw))
+    _start(client)
+    assert _go()
+    _start(client, loads=2)
+    assert _go()
+    assert asked == [1] * 4 + [2] * 4 and _is_home(looks)
+    assert client.post("/api/first-look", json={"loads": 3}).status_code == 422
+
+
+def test_every_old_profile_can_be_asked_for_and_the_time_follows_the_loads(client, looks, monkeypatch):
+    monkeypatch.setattr(first_look, "_ranked", lambda session, field: [
+        (fp, "x") for fp in ["gone", looks.home, *looks.fps]])
+    plan = client.get("/api/first-look/plan?top=1000").json()
+    assert len(plan["choices"]) == 4 and plan["never"] == 1  # one this firewall can't take isn't in the count
+    once, twice = plan["turn_seconds"]
+    with session_scope() as s:
+        sites = len(lab.lab_config(first_look.get_config(s)).sites)
+        page = first_look.device_times.times(s, "PC", forced=False).page_s
+    assert twice - once == pytest.approx(sites * page)
 
 
 def test_another_press_gives_new_neighbors():
@@ -373,7 +397,7 @@ def test_untimed_settings_need_a_yes_and_one_that_interrupts_is_passed_over(clie
     monkeypatch.setattr(known_good, "MEASURED_QUIET", frozenset({"limit"}))
     plan = client.get("/api/first-look/plan").json()
     assert [c["can"] for c in plan["choices"]] == ["any_time", "untimed", "untimed", "untimed"]
-    assert plan["settings"] == ["Quantum"]
+    assert [c["settings"] for c in plan["choices"]] == [[], ["Quantum"], ["Quantum"], ["Quantum"]]
     assert client.post("/api/first-look", json={}).status_code == 422  # only the live one is left
     _start(client, untimed=True)
 
@@ -401,3 +425,22 @@ def test_profiles_the_pc_has_raced_are_left_out(client, looks):
             v=2, host="wikipedia.org", recorded_at=datetime.now(timezone.utc).isoformat())))
     plan = client.get("/api/first-look/plan").json()
     assert looks.fps[0] not in [c["profile"]["fingerprint"] for c in plan["choices"]] and plan["already"] == 1
+
+
+def test_a_night_booked_before_the_update_carries_on_after_it(client, looks):
+    """a737d09's tables, with a booking in them: the new column is added, and the booking still
+    has the race's hours, at one load per site."""
+    from sqlalchemy import text
+
+    from pathbrain.database import engine, init_db
+
+    _tonight(client)
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE first_look_passes DROP COLUMN loads"))
+    init_db()
+    allday.reset()
+    allday.keep_promises()  # as at every start
+    assert first_look.has_tonight() and _look().loads == 1
+    looks.on_leg = lambda n: "measured" if n < 7 else client.post("/api/first-look/stop") and "stopped"
+    assert _go()
+    assert len(looks.legs) == 7 and _is_home(looks) and _owed() == 0

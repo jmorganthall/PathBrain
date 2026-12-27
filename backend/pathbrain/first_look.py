@@ -1,4 +1,5 @@
-"""The first look: one quick PC test each for the best profiles of the old rankings, in a chain.
+"""The first look: one quick PC test each, one load per site, for as many of the old profiles as a
+person asks for, best of the old rankings first, in a chain.
 
 It answers "where should testing look?" while the PC has data on only a few profiles. There is no
 crown in it: the profiles are shuffled and tested one after another, and each is compared only with
@@ -69,6 +70,10 @@ NIGHT_LEFT = timedelta(minutes=30)
 PICK_UP_WITHIN = timedelta(minutes=lab.PAIR_GAP_MINUTES - 10)
 
 
+#: Settings of the profiles offered last, by fingerprint. Looking one up reads the run history.
+_known: dict[str, list[dict]] = {}
+
+
 class CannotLook(ValueError):
     """It can't start; the message says why."""
 
@@ -83,14 +88,14 @@ def _raced(session: Session) -> set[str]:
 
 
 def _ranked(session: Session, field: Mapping[str, dict]) -> list[tuple[str, str]]:
-    """``(profile, its place)``: the old rankings taking turns, best first."""
+    """``(profile, its place)``: the old rankings taking turns, best first, then the profiles in none."""
     lists = pc_order.old_lists(session, field, duel.ledger_ratings(session))
     out: dict[str, str] = {}
     for i in range(max(map(len, lists.values()), default=0)):
         for why, fps in lists.items():
             if i < len(fps):
                 out.setdefault(fps[i], f"#{i + 1} {why}")
-    return list(out.items())
+    return [*out.items(), *((fp, "in no old ranking") for fp in field if fp not in out)]
 
 
 def _field(session: Session) -> Mapping[str, dict]:
@@ -100,11 +105,11 @@ def _field(session: Session) -> Mapping[str, dict]:
     return {p["fingerprint"]: p for p in seeded["profiles"]}
 
 
-def _switches(fp: str, live, home: str) -> set[str] | None:
-    """The settings a switch from the live ones writes. None: this firewall can't be put on it."""
+def _switches(fp: str, target: list[dict] | None, live, home: str) -> set[str] | None:
+    """The settings a switch from the live ones to ``target`` writes. None: this firewall can't be
+    put on it."""
     if fp == home:
         return set()
-    target = _settings_of(fp)
     if not target or is_sqm_off_profile(fp, target) or unreachable_fields(target, live):
         return None
     return {c["param"] for c in plan_apply(target, live)[0]} or None
@@ -126,24 +131,36 @@ def plan(session: Session, top: int) -> FirstLookPlan:
     live = allday._read_live()
     home = fingerprint(normalize(live))
     quiet, raced = known_good.quiet_fields(session), _raced(session)
-    ranked = [(fp, why) for fp, why in _ranked(session, _field(session)) if not is_sqm_off_profile(fp)]
-    picked = [(fp, why) for fp, why in ranked if fp not in raced][:top]
-    names = profile_names.names_for(session, [fp for fp, _ in picked])
-    choices, untimed = [], set()
-    for fp, why in picked:
-        writes = _switches(fp, live, home)
-        can = "never" if writes is None else "any_time" if writes <= quiet else "untimed"
-        untimed |= (writes or set()) - quiet
-        choices.append(FirstLookChoice(profile=AlldayProfile(fingerprint=fp, name=names[fp]), why=why, can=can))
+    field = _field(session)
+    ranked = [(fp, why) for fp, why in _ranked(session, field) if not is_sqm_off_profile(fp)]
+    picked, never = [], 0
+    for fp, why in ranked:
+        if fp in raced:
+            continue
+        if len(picked) == top:
+            break
+        settings = field[fp]["settings"] if fp in field else _settings_of(fp)
+        writes = _switches(fp, settings, live, home)
+        if writes is None:
+            never += 1
+            continue
+        _known[fp] = settings or []
+        picked.append((fp, why, writes))
+    names = profile_names.names_for(session, [fp for fp, _, _ in picked])
+    choices = []
+    for fp, why, writes in picked:
+        can = "any_time" if writes <= quiet else "untimed"
+        choices.append(FirstLookChoice(profile=AlldayProfile(fingerprint=fp, name=names[fp]), why=why, can=can,
+                                       settings=sorted(FIELD_LABELS[f] for f in writes - quiet)))
     night = _window(session)
     return FirstLookPlan(
-        choices=choices, already=len(raced & {fp for fp, _ in ranked}),
-        settings=sorted(FIELD_LABELS[f] for f in untimed), turn_seconds=_turn_s(session, None),
+        choices=choices, already=len(raced & {fp for fp, _ in ranked}), never=never,
+        turn_seconds=[_turn_s(session, None, loads) for loads in (1, 2)],
         night_from=night[0] if night else None, night_to=night[1] if night else None)
 
 
-def _turn_s(session: Session, device: str | None) -> float:
-    cfg = lab.lab_config(get_config(session))
+def _turn_s(session: Session, device: str | None, loads: int) -> float:
+    cfg = lab.lab_config(get_config(session)).model_copy(update={"loads_per_site": loads})
     up = desktop.next_up(cfg.device)
     device = device or cfg.device or (up.device if up is not None else None)
     return device_times.times(session, device, forced=False).round_s(device_times.pages(cfg)) + SWITCH_S
@@ -178,7 +195,7 @@ def start(session: Session, ask: FirstLookAsk) -> None:
         chosen.append(SQM_OFF_FINGERPRINT)
     if len(chosen) < 2:
         raise CannotLook("Fewer than two of these profiles can be tested, so there is nothing to compare.")
-    look = FirstLookPass(untimed=ask.untimed or ask.tonight, starts_at=night[0] if night else None,
+    look = FirstLookPass(untimed=ask.untimed or ask.tonight, loads=ask.loads, starts_at=night[0] if night else None,
                          ends_at=night[1] if night else None)
     session.add(look)
     session.flush()
@@ -275,7 +292,7 @@ def step(*, hold: bool = False) -> bool:
             return False
         look.device = device
         look_id = look.id
-        cfg = lab.lab_config(get_config(session)).model_copy(update={"device": device})
+        cfg = lab.lab_config(get_config(session)).model_copy(update={"device": device, "loads_per_site": look.loads})
     allday._launch(_drive, look_id, device, cfg, look=True)
     return True
 
@@ -408,14 +425,15 @@ def _settings_to_reach(fp: str, live, home: str, baseline: list[dict]) -> tuple[
         return baseline, None
     if fp == home:
         return baseline, None
-    writes = _switches(fp, live, home)
-    if writes is None:
+    target = _known[fp] if fp in _known else _settings_of(fp)
+    writes = _switches(fp, target, live, home)
+    if writes is None or target is None:
         return [], "This firewall can't be put on it any more."
     with session_scope() as session:
         loud = writes & known_good.loud_fields(session)
     if loud:
         return [], f"Switching its {', '.join(sorted(FIELD_LABELS[f] for f in loud))} interrupted the connection."
-    return _settings_of(fp) or [], None
+    return target, None
 
 
 def _put_on(provider, owed: int, fp: str, target: list[dict], baseline: list[dict], *, was_off: bool) -> None:
@@ -427,6 +445,8 @@ def _put_on(provider, owed: int, fp: str, target: list[dict], baseline: list[dic
         return
     if was_off:
         reshape(provider, baseline)
+        if fingerprint(normalize(provider.discover())) == SQM_OFF_FINGERPRINT:
+            raise RuntimeError("The firewall did not turn SQM back on.")
     allday._switch(provider, owed, target, fp)
 
 
@@ -458,6 +478,10 @@ def _gap(mine: WindowReading, other: WindowReading, metric: str) -> tuple[float,
     return (median(b - a for a, b in both), median(lab._gap_pct(a, b) for a, b in both)) if both else None
 
 
+def _loads(reading: WindowReading) -> int:
+    return sum(len(set().union(*by_metric.values())) for by_metric in reading.passes.values())
+
+
 def _rows(session: Session) -> list[FirstLookRow]:
     readings = _readings(session)
     names = profile_names.names_for(session, [r.fingerprint for r in readings])
@@ -483,7 +507,7 @@ def _rows(session: Session) -> list[FirstLookRow]:
         return median(seen) if seen else None
 
     rows = [FirstLookRow(
-        profile=named[fp], tests=len(rs), first_paint_ms=typical(fp, "first_paint"),
+        profile=named[fp], tests=len(rs), loads=sum(_loads(r) for r in rs), first_paint_ms=typical(fp, "first_paint"),
         largest_paint_ms=typical(fp, "largest_paint"), neighbors=met[fp],
         ahead_pct=round(mean(ahead[fp]), 1) if fp in ahead else None) for fp, rs in tests.items()]
     return sorted(rows, key=lambda r: (r.ahead_pct is None, -(r.ahead_pct or 0.0)))
@@ -516,7 +540,7 @@ def view(session: Session) -> FirstLookView:
         return say("stopped", look.note) if look.note else say("done", "Done.")
     if look.starts_at is not None and now < lab.as_utc(look.starts_at):
         return say("booked", "Booked for tonight, instead of the race.")
-    seconds = left * _turn_s(session, look.device) if look.ends_at is None else None
+    seconds = left * _turn_s(session, look.device, look.loads) if look.ends_at is None else None
     if allday._looking:
         return say("testing", "Testing now.", seconds)
     _device, why = allday._waiting_for(session, now, look.device)

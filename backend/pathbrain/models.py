@@ -1445,6 +1445,8 @@ class FirstLookPass(Base):
     device: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # The person agreed to switch settings never timed on this line (`known_good.quiet_fields`).
     untimed: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Page loads per site in each test.
+    loads: Mapped[int] = mapped_column(Integer, default=1)
     # Booked for the night instead of the race: when it may start and when it ends. Until then the
     # list is shuffled and run again. None means it runs once, as soon as a PC is free.
     starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
