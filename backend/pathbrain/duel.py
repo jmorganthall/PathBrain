@@ -619,7 +619,8 @@ def _pc_line_up(session, field: dict, defender_fp: str, baseline: list[dict] | N
     """Who the PC tests next against ``defender_fp`` (`pc_order.line_up`), minus profiles the
     firewall can't be set to and matches that could not differ."""
     profiles = {p["fingerprint"]: p for p in field["profiles"]
-                if p["fingerprint"] == defender_fp or _reachable(p["settings"], baseline)}
+                if p["fingerprint"] == defender_fp or is_sqm_off_profile(p["fingerprint"], p["settings"])
+                or _reachable(p["settings"], baseline)}
     line = pc_order.line_up(
         session, found, defender_fp, profiles, ratings,
         {n.fingerprint: n.reason for n in _open_nominations()},
@@ -2129,6 +2130,8 @@ def undecidable_bouts(
         settings = (profiles.get(fp) or {}).get("settings")
         if not settings:
             continue
+        if is_sqm_off_profile(fp, settings) != is_sqm_off_profile(incumbent_fp, inc):
+            continue  # shaping off against on always differs, whatever the inert fields say
         why = decidability.cannot_differ(settings, inc, profiles=every)
         if why:
             out[fp] = why
