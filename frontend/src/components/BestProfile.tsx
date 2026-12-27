@@ -30,6 +30,7 @@ const FIRST = 4;
 const PAINTS = [{ metric: "first_paint", label: "FCP" }, { metric: "largest_paint", label: "LCP" }];
 const OTHERS: Record<string, string> = {
   layout_shift: "layout shift", blocking_time: "blocking time", long_task_time: "long task time", long_task_count: "long tasks",
+  wait_after_first_paint: "wait after FCP", longest_freeze: "longest freeze",
   time_to_first_byte: "time to first byte", first_paint: "FCP", largest_paint: "LCP",
   first_paint_slowest: "slowest FCP", largest_paint_slowest: "slowest LCP",
 };

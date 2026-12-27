@@ -42,6 +42,7 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 | Slowest screen drawing allowed, in ms per frame | 50 | `config_store.DEFAULT_CONFIG.lab.pages.max_frame_ms` | A load drawn slower is left out |
 | Longest a page may take, in ms | 25000 | `config_store.DEFAULT_CONFIG.lab.pages.page_timeout_ms` | Longer is left out as not finished |
 | Longest a loaded page may take to answer the extension, in ms | 5000 | `config_store.DEFAULT_CONFIG.lab.pages.answer_ms` | Longer is left out as not finished |
+| Share of the view that counts as filled | 0.9 | `interpret.visual_fill.FILLED` | Wait after FCP and longest freeze stop here. People call a page loaded at about this much |
 | How close to the best PC counts as equally good | 0.9 | `desktop.AS_GOOD` | Keeps two alike PCs from trading places |
 
 ## Around a firewall switch

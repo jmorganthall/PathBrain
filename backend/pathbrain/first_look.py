@@ -35,7 +35,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import allday, coordinator, desktop, device_times, duel, known_good, lab, lab_pairs, link_watch, pc_order, profile_names
-from .blind_ab import _settings_of
+from .allday import _settings_of
 from .config_store import get_config
 from .database import session_scope
 from .domain.allday import AlldayProfile

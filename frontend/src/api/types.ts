@@ -4949,63 +4949,6 @@ export interface HostPressure {
   attribution?: "host" | "pathbrain" | "quiet" | null;
 }
 
-// ── Blind A/B ratings ─────────────────────────────────────────────────────────
-
-export type BlindRating = "better" | "same" | "worse";
-
-export interface BlindSession {
-  id: number | null; // null: there has never been a session
-  status: "pending" | "running" | "complete" | "failed" | "cancelled" | null;
-  phase: "ready" | "switching" | "browsing" | "rating" | "restoring" | "done";
-  // Sent back with every press, so a double tap can't act on the next step.
-  step: number;
-  pair_no: number;
-  pairs: number;
-  slot: 1 | 2 | null;
-  rated: number;
-  sites: string[];
-  idle_minutes: number;
-  error: string | null;
-  // Names the profiles, so the server leaves it empty until the session is over.
-  pairs_rated: {
-    pair_no: number;
-    first_fingerprint: string;
-    second_fingerprint: string;
-    rating: BlindRating;
-    note: string | null;
-  }[];
-}
-
-export interface BlindStarted extends QueuePlacement {
-  id: number | null;
-}
-
-export interface BlindMeasure {
-  measure: string;
-  label: string;
-  family: "visual" | "delivery" | "speed" | "stability";
-  pairs: number;
-  agreed: number;
-  level: number;
-  agreement: number | null;
-  low: number | null;
-  high: number | null;
-  p_adjusted: number | null;
-}
-
-export interface BlindComparison {
-  ratings: number;
-  felt_the_same: number;
-  usable: number;
-  without_recordings: number;
-  min_pairs: number;
-  status: "not_enough_ratings" | "no_measure_matches" | "leader";
-  leader: string | null;
-  tied_with_leader: string[];
-  summary: string;
-  measures: BlindMeasure[];
-}
-
 /** GET /lab/loads — every page load of one site under one profile, for one metric. */
 export interface LabSiteSpread {
   site: string;
@@ -5333,7 +5276,7 @@ export interface DevicesView {
 }
 
 // ── The results table (GET /results-table) ──────────────────────────────────────────────
-export type ResultsMeasure = "first_paint" | "largest_paint" | "smoothness";
+export type ResultsMeasure = "first_paint" | "largest_paint" | "smoothness" | "wait_after_first_paint" | "longest_freeze";
 /** Where the loads were measured: the test PC, or PathBrain's own browser. */
 export type ResultsSource = "desktop" | "nas";
 

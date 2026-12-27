@@ -319,11 +319,6 @@ def _append_only(eng, table: str) -> bool:
     return True
 
 
-def _migrate_perception_ratings(eng) -> bool:
-    """S27: make ``perception_ratings`` append-only (the table comes from ``create_all``)."""
-    return _append_only(eng, "perception_ratings")
-
-
 def _migrate_field_records(eng) -> bool:
     """S32: make ``field_records`` append-only. The table itself is new and comes from
     ``create_all``; this adds triggers that refuse UPDATE and DELETE, so a raw record is never
@@ -462,7 +457,6 @@ def _migrate(eng=None) -> None:
     _migrate_scores_unique(eng)
     _migrate_instrument_health(eng)
     _migrate_field_records(eng)
-    _migrate_perception_ratings(eng)
     _protect_lab(eng)
     with eng.begin() as conn:
         for table, columns in new_columns.items():

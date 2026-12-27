@@ -31,7 +31,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .database import Base
 from .domain.background_load import LoadReport, LoadReportJSON
 from .domain.results import SiteLoads, SiteLoadsJSON
-from .domain.blind import PipesJSON
+from .domain.pipes import PipesJSON
 from .domain.devices import MachineReport, MachineReportJSON
 from .domain.lab import LabRecord, LabRecordJSON, PairWhy, SiteListJSON
 from .domain.testing_hours import TestingHours, TestingHoursJSON
@@ -1523,9 +1523,9 @@ class BlindSessionStatus(str, enum.Enum):
 
 
 class BlindSession(Base):
-    """One blind A/B sitting (`blind_ab`): two profiles, swapped in a hidden order while a
-    person browses. Which one was live in each stretch is not stored here; it lands in
-    ``perception_ratings`` with the rating. ``baseline`` is what a restart restores."""
+    """A sitting of the removed Blind test, which switched profiles while a person browsed.
+    Nothing starts one any more. The table stays so that one cut off by the update that removed
+    the feature still gets its ``baseline`` put back at startup (`blind_restore`)."""
 
     __tablename__ = "blind_sessions"
 
@@ -1543,30 +1543,6 @@ class BlindSession(Base):
     baseline: Mapped[list | None] = mapped_column(PipesJSON, nullable=True)
     # None means it ended without a problem (or is still going).
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
-
-
-class PerceptionRating(Base):
-    """How one stretch of browsing felt next to the one before it, by a person who wasn't
-    told which profile was which (S27). ``rating`` is about the SECOND stretch: better, same
-    or worse than the first. The stretch times are what ties a rating to the page loads the
-    extension recorded in it. Append-only: SQLite triggers refuse UPDATE and DELETE
-    (``database._migrate_perception_ratings``)."""
-
-    __tablename__ = "perception_ratings"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    rated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
-    session_id: Mapped[int] = mapped_column(Integer, ForeignKey("blind_sessions.id"), index=True)
-    pair_no: Mapped[int] = mapped_column(Integer)
-    first_fingerprint: Mapped[str] = mapped_column(String(40))
-    second_fingerprint: Mapped[str] = mapped_column(String(40))
-    first_from: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    first_to: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    second_from: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    second_to: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    rating: Mapped[str] = mapped_column(String(10))
-    # None means no note was written.
-    note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class VerdictRecord(Base):

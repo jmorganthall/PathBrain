@@ -24,6 +24,10 @@ connection. Performance on an overloaded line is not the goal.
 5. **No unproven winner.** Until the pairs settle it, the answer is "not settled yet" plus the tally
    so far. The settings in use stay, and that is not a win.
 
+**Smoothness** is read in ms from the page fill the extension records: the wait after first paint and
+the longest freeze (`interpret/visual_fill.py`). Both are shown and can be ranked by. In the standard
+rule layout shift still stands in, until Josh chooses one of them (`lab.smoothness_metric`).
+
 The word "crown" in the code means "the profile the current rule picks from the pairs". It is an
 output of steps 3 to 5. Don't design around it, and don't use it to describe a profile that has not
 won its pairs. Tell Josh results in milliseconds per measure, not as a blended score.
@@ -43,8 +47,6 @@ importance. Don't extend it.
 Not merged when this was written (2026-12-27). Check the code before relying on any of it, and when
 one lands, move it into the rules above in the same PR.
 
-- **Smoothness from the page fill** the extension records, in ms (#432). Today layout shift stands in
-  (`lab.smoothness_metric`).
 - **The NAS as one more device.** Edge with the same extension already runs in its own container
   (`edge_container.py`, `docs/edge-container.md`), on trial: only Force test now uses it and its loads
   count toward nothing (`LabSample.trial`). If it proves itself, the headless browser goes.
@@ -137,7 +139,9 @@ docker compose up --build   # -> http://localhost:8000
 - **Store no derived result.** A cache is fine if it can be emptied safely. A new measure is one
   reader in `lab._FROM_RECORD` and one name in `domain/lab.py`, and re-judges all past pairs.
 - **A winner is shown with its rule and its tally.** Too few pairs, a tie and a trade-off are said as
-  such, with their size (`test_lab_verdict.py`).
+  such, with their size (`test_lab_verdict.py`). An undecided match shows its running score under the
+  rule in force and the fewest pairs still needed (`HeadToHead.enough_pairs`,
+  `test_lab.py::test_an_undecided_match_says_the_fewest_pairs_that_could_settle_it`).
 - **One read says who wins:** `verdict.current()` or `GET /api/verdict`. A page or engine doesn't work
   out its own winner (`test_archguard_chain.py`). A ranking by another rule is fine, if it names the
   rule and moves nothing.

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import random
 import re
-from collections import defaultdict
 from datetime import timedelta
 from itertools import combinations
 from pathlib import Path
@@ -270,8 +269,6 @@ def test_a_round_sent_again_is_stored_once(client, token):  # noqa: F811
 def test_loads_stored_twice_in_the_past_count_once():
     with session_scope() as s:
         rid = _test(s, "t-a", 0)
-        with s.connection().begin_nested():
-            s.execute(text("DROP TRIGGER trg_lab_samples_no_twice"))
         try:
             s.execute(text("INSERT INTO lab_samples (received_at, run_id, device, any_time, trial, seq, record) "
                            "SELECT received_at, run_id, device, any_time, trial, seq, record FROM lab_samples WHERE run_id = :r"),
