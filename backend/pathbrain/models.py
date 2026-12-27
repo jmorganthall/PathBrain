@@ -34,6 +34,7 @@ from .domain.results import SiteLoads, SiteLoadsJSON
 from .domain.blind import PipesJSON
 from .domain.devices import MachineReport, MachineReportJSON
 from .domain.lab import LabRecord, LabRecordJSON
+from .domain.testing_hours import TestingHours, TestingHoursJSON
 
 
 def _utcnow() -> datetime:
@@ -49,6 +50,9 @@ class RunStatus(str, enum.Enum):
     #: it. Its page loads count for the profile (`lab.FINISHED`). Its own status, so head-to-heads
     #: and scores, which read COMPLETE runs, leave it out.
     FORCED = "forced"
+    #: A finished round of all-day testing (`allday`): measured on a PC alone, with no loads on the
+    #: NAS and no score. The lab judges it; everything that reads COMPLETE runs leaves it out.
+    PC_ONLY = "pc_only"
 
 
 class Run(Base):
@@ -1343,6 +1347,8 @@ class LabSample(Base):
     device: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # "wired" or "wifi", as set for the PC when it sent this. None means nobody had set it.
     link: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    # Measured in hours that let the PC test while someone uses it (`testing_hours`). Judged apart.
+    any_time: Mapped[bool] = mapped_column(Boolean, default=False)
     seq: Mapped[int] = mapped_column(Integer, default=0)
     record: Mapped[LabRecord] = mapped_column(LabRecordJSON)
 
@@ -1382,6 +1388,43 @@ class PcLinkSetting(Base):
     device: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     # "wired" or "wifi". None means it was set back to "not set".
     link: Mapped[str | None] = mapped_column(String(8), nullable=True)
+
+
+class TestingHoursSetting(Base):
+    """When a test PC may measure, as a person set it (`testing_hours`): append-only, the latest
+    counts."""
+
+    __tablename__ = "testing_hours_settings"
+    __test__ = False  # not a pytest class
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    # The device name set in the extension. None means the extension was given no name.
+    device: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    hours: Mapped[TestingHours] = mapped_column(TestingHoursJSON)
+
+
+class AlldayPair(Base):
+    """One pair of all-day testing (`allday`): the settings that were live and a rival, measured
+    back to back on one PC. ``baseline`` is what goes back on the firewall. While ``finished_at``
+    is empty the firewall may still be on the rival, and PathBrain owes putting it back."""
+
+    __tablename__ = "allday_pairs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+    # None means the settings have not been confirmed back yet.
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The device name set in the extension.
+    device: Mapped[str] = mapped_column(String(64))
+    home_fingerprint: Mapped[str] = mapped_column(String(40), index=True)
+    rival_fingerprint: Mapped[str] = mapped_column(String(40))
+    baseline: Mapped[list] = mapped_column(PipesJSON)
+    # A write has begun and was not confirmed, so the firewall may be part-way between the two.
+    unsure: Mapped[bool] = mapped_column(Boolean, default=False)
+    measured: Mapped[bool] = mapped_column(Boolean, default=False)  # both halves were measured
+    # None means it ended as planned.
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class PcKey(Base):
