@@ -40,6 +40,10 @@ log = get_logger("desktop")
 PRESENT_S = 90.0
 #: How long a turn waits for the desktop to start: two of its asks, plus slack.
 START_S = 75.0
+#: While a session is testing, the PC whose turn is next asks this often, so its round starts within a
+#: second of the firewall being ready. It never asks during its own round: the extension's next ask
+#: waits for the round to end. A forced round's progress is the one exception (`forced_ask_ms`).
+ASK_SOON_MS = 1000
 #: The longest a PC in its lock test says nothing: it waits for the lock, then for the display to
 #: turn off (`domain.lab.PageSettings`).
 LOCK_TEST_S = 300.0
@@ -56,6 +60,8 @@ HALF_PAIR_S = PAIR_GAP_MINUTES * 60.0
 
 
 _lock = threading.Lock()
+#: Set when the turn in progress has been answered, so its run ends at once.
+_answered = threading.Event()
 #: The latest check-in and the latest round of each PC, by device name (None: unnamed).
 _checkins: dict[str | None, LabCheckIn] = {}
 _rounds: dict[str | None, LabRound] = {}
@@ -210,6 +216,7 @@ def round_stored(run_id: int, loads: int, expected: int, device: str | None) -> 
         _rounds[device] = done
         if _turn is not None and _turn.run_id == run_id and _turn.device == device:
             _turn.done = True
+            _answered.set()
             _live = None  # it is stored now
             if not _turn.forced:
                 owed = _owed(done.at)
@@ -250,6 +257,7 @@ def abandon_turn() -> None:
     with _lock:
         if _turn is not None and _checkins[_turn.device].idle == "run_now":
             _turn.abandoned = True
+            _answered.set()
 
 
 def stop_any_time() -> None:
@@ -258,6 +266,7 @@ def stop_any_time() -> None:
     with _lock:
         if _turn is not None and _turn.any_time:
             _turn.abandoned = True
+            _answered.set()
 
 
 def _present(seen: LabCheckIn, now: datetime) -> bool:
@@ -293,6 +302,13 @@ def next_up(chosen: str | None = None, now: datetime | None = None) -> LabCheckI
     """The PC that would measure if a run reached its turn now."""
     with _lock:
         return _pick(chosen, now or datetime.now(timezone.utc))
+
+
+def is_next(device: str | None, chosen: str | None) -> bool:
+    """Is the turn in progress this PC's, or, with none in progress, would the next one be?"""
+    with _lock:
+        got = _turn or _pick(chosen, datetime.now(timezone.utc))
+        return got is not None and got.device == device
 
 
 def next_in_hours(chosen: str | None, for_minutes: int, now: datetime | None = None) -> str | None:
@@ -331,6 +347,7 @@ def give_turn(run_id: int, cfg: LabConfig, *, forced: LabCheckIn | None = None,
         any_time = window is not None and not window.needs_idle
         if any_time:
             _any_time.add(run_id)
+        _answered.clear()
         _turn = LabTurn(run_id=run_id, device=picked.device, forced=forced is not None, any_time=any_time,
                         loads_per_site=cfg.loads_per_site)
         _live = LiveRound(run_id=run_id, device=picked.device, expected=len(cfg.sites) * cfg.loads_per_site)
@@ -357,7 +374,7 @@ def give_turn(run_id: int, cfg: LabConfig, *, forced: LabCheckIn | None = None,
                 outcome = "timed_out"
                 break
             beat()  # waiting on the desktop is progress, not a stall
-            time.sleep(poll_s)
+            _answered.wait(poll_s)
     finally:
         with _lock:
             _turn = _live = None

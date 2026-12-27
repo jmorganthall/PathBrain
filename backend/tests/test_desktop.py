@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from pydantic import SecretStr
 
-from pathbrain import desktop, lab, runner
+from pathbrain import coordinator, desktop, lab, runner
 from pathbrain.config import get_settings
 from pathbrain.config_store import save_config
 from pathbrain.database import session_scope
@@ -152,3 +152,42 @@ def test_the_lab_accepts_exactly_what_the_extension_records():
         s.add(LabSample(run_id=run.id, seq=0, record=batch.records[0]))
         s.commit()
         assert s.query(LabSample).filter_by(run_id=run.id).one().record.long_tasks.blocking_ms == 70
+
+
+# ── Ready to start, and done, with no waiting about ───────────────────────────────────
+
+
+def test_the_next_pc_asks_every_second_only_while_a_session_runs(client):
+    """The firewall ready and nobody measuring yet is lost time, so the PC that goes next asks often."""
+    def every(device="PC", idle="idle") -> int:
+        return client.get("/api/lab/window", headers=AUTH, params={"device": device, "idle": idle}).json()[
+            "settings"]["ask_every_ms"]
+
+    with session_scope() as s:
+        save_config(s, {"lab": {"enabled": True, "device": "PC"}})
+    try:
+        assert every() == 5000  # nothing is running
+        with coordinator.hold("a race"):
+            assert every() == 1000
+            assert every("Other PC") == 5000  # not its turn: it leaves the line and the NAS alone
+            assert every(idle="active") == 5000  # someone is using it
+            _ask()
+            during = []
+            desktop.give_turn(9, LabConfig(enabled=True, device="PC"),
+                              beat=lambda: during.append(every()), stopped=lambda: bool(during), poll_s=0.01)
+            assert during == [1000]  # the number it keeps through its round, for the ask after it
+        assert every() == 5000
+    finally:
+        with session_scope() as s:
+            save_config(s, {"lab": {"device": None}})
+
+
+@pytest.mark.parametrize("ending, outcome", [
+    (lambda: desktop.round_stored(5, 15, 15, "PC"), "measured"), (desktop.abandon_turn, "abandoned")])
+def test_a_finished_round_frees_the_firewall_at_once(ending, outcome):
+    _ask("run_now")
+    timer = threading.Timer(0.1, ending)
+    timer.start()
+    t = time.monotonic()
+    assert desktop.give_turn(5, ON, poll_s=30) == outcome
+    assert time.monotonic() - t < 5  # not after the next poll
