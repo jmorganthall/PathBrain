@@ -513,6 +513,27 @@ class ProfileLoads(BaseModel):
     left_out: list[LeftOut] = Field(default_factory=list)  # most common first
 
 
+class RawLoad(BaseModel):
+    """One stored page load exactly as the PC sent it, with what PathBrain stamped on it."""
+
+    id: int
+    run_id: int
+    seq: int
+    device: Optional[str] = None  # None means the PC's extension was given no name
+    link: Optional[PcLink] = None  # None means nobody had set how the PC was connected
+    trial: bool = False
+    extension_version: Optional[str] = None  # None means it is not known
+    browser: Optional[str] = None  # None means it is not known
+    record: LabRecord
+
+
+class RawLoads(BaseModel):
+    """Stored page loads in the order they came. ``more_after`` asks for the next ones."""
+
+    loads: list[RawLoad]
+    more_after: Optional[int] = None  # None means these were the last
+
+
 class LabLoads(BaseModel):
     """Every stored load behind the lab's results, one metric at a time."""
 
