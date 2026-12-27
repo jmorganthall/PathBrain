@@ -150,8 +150,8 @@ if (args.has('--lower-baseline') && !failed) {
   console.log('archguard: baseline lowered')
 }
 if (failed) {
-  console.error('\nA data shape escaped the domain model. Do not raise the baseline to pass;')
-  console.error('move the shape into the domain model, or record a decision that allows it (see CLAUDE.md, "Data law").')
+  console.error('\nA count went up. Do not raise the baseline to pass: fix it as each rule above says.')
+  console.error('If a rule contradicts CLAUDE.md, fix the rule in the same PR (CLAUDE.md, "Automatic checks").')
   process.exit(1)
 }
 console.log('archguard: ok')

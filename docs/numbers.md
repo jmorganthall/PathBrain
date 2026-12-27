@@ -1,0 +1,71 @@
+# Numbers Claude picked
+
+Every threshold, count, wait or default that Josh did not choose, in one place, so they can be
+reviewed in one sitting. A change that adds or alters one updates this list in the same PR.
+
+- **Where** is the name in the code (under `backend/pathbrain/`). `backend/tests/test_numbers_doc.py`
+  fails if a value here and in the code differ.
+- Values are the shipped defaults. A setting saved on the Configuration page wins over one.
+- When Josh decides a number, move its row to the last table.
+- Old-engine numbers and plain network timeouts are not listed.
+
+## What decides a win
+
+| Number | Value | Where | What it does |
+| --- | --- | --- | --- |
+| Fewest pairs that can settle a match | 8 | `lab._enough_pairs(3)` | Not set directly. It follows from the next row and asking three questions (first paint, largest paint, smoothness). It takes a clean sweep; mixed results take more. A rule Josh chose asks one question, so it can settle at 7. Josh, 2026-12-27: "That seems arbitrary. A win is a win." |
+| Chance of a false winner aimed for | 0.05 | `methodology.DEFAULT_VERDICT_RULES.paired_default_alpha` | Shared between the questions asked, and tightened for looking again after every pair |
+| Days of pairs the winner rests on | 7 | `config_store.DEFAULT_CONFIG.lab.verdict_days` | Older pairs are kept but not used. The ranking card on Profile standings looks back 30 (`lab_ranking` in `api/routes_lab.py`), so the two can disagree |
+| Longest gap inside a pair, in minutes | 30 | `domain.lab.PAIR_GAP_MINUTES` | Two tests further apart than this are not a pair |
+
+## Who is tested, and how much
+
+| Number | Value | Where | What it does |
+| --- | --- | --- | --- |
+| Pairs before a trailing profile steps aside | 6 | `pc_order.BEHIND_PAIRS` | It goes to the back of the line, never out of it |
+| Share of those pairs it must lose, on both paints | 0.8 | `pc_order.BEHIND_SHARE` | As above |
+| Pairs after which a match is too close for now | 24 | `pc_order.CLOSE_PAIRS` | Testing moves on to another match |
+| PC pairs that make a profile known good | 6 | `known_good.TRIED_PAIRS` | Known good profiles may be tested by day |
+| Old favorites that count as known good at the start | 10 | `known_good.OLD_BEST` | The best of the old night race |
+| Rivals in all-day testing when nobody picks any | 3 | `allday.RIVALS` | |
+| Profiles in a first look unless you type another number | 20 | `domain.first_look.FirstLookAsk().top` | |
+| Days a first look counts for ordering | 30 | `first_look.DAYS` | |
+| Failed tries before a first look skips a profile | 3 | `first_look.TRIES` | |
+| Nights between SQM off races | 3 | `config_store.DEFAULT_CONFIG.duel.sqm_off_every_nights` | |
+
+## Which page loads and PCs are used
+
+| Number | Value | Where | What it does |
+| --- | --- | --- | --- |
+| Seconds without input before a PC is idle | 300 | `config_store.DEFAULT_CONFIG.lab.pages.idle_seconds` | |
+| Processor use that makes a PC busy, in percent | 60 | `config_store.DEFAULT_CONFIG.lab.pages.busy_cpu_pct` | A load measured while busy is left out |
+| Slowest screen drawing allowed, in ms per frame | 50 | `config_store.DEFAULT_CONFIG.lab.pages.max_frame_ms` | A load drawn slower is left out |
+| Longest a page may take, in ms | 25000 | `config_store.DEFAULT_CONFIG.lab.pages.page_timeout_ms` | Longer is left out as not finished |
+| Longest a loaded page may take to answer the extension, in ms | 5000 | `config_store.DEFAULT_CONFIG.lab.pages.answer_ms` | Longer is left out as not finished |
+| How close to the best PC counts as equally good | 0.9 | `desktop.AS_GOOD` | Keeps two alike PCs from trading places |
+
+## Around a firewall switch
+
+| Number | Value | Where | What it does |
+| --- | --- | --- | --- |
+| Pause after a switch at night, in seconds | 3 | `config_store.DEFAULT_CONFIG.duel.settle_seconds` | Before pages are loaded |
+| Pause after a switch by day, in seconds | 10 | `allday.SETTLE_S` | Before pages are loaded |
+| Clean watched writes before a setting may change by day | 3 | `known_good.PROOF_WRITES` | |
+| Break in the connection that counts as an outage, in ms | 1000 | `known_good.OUTAGE_MS` | |
+
+## What the Profiles table calls better or worse
+
+It never picks the winner.
+
+| Number | Value | Where | What it does |
+| --- | --- | --- | --- |
+| Standard errors a gap must clear | 3 | `results_table.CLEAR_SIGMA` | Against SQM off |
+| Tests needed on each side | 8 | `results_table.MIN_TESTS` | |
+| Loads before one can be marked an outlier | 8 | `lab_loads.MIN_FOR_SPREAD` | Marked, and still counted |
+
+## Decided by Josh
+
+| Number | Value | Where | What Josh said |
+| --- | --- | --- | --- |
+| Page loads per site in a round | 3 | `config_store.DEFAULT_CONFIG.lab.loads_per_site` | Agreed to at least 3, 2026-12-26 |
+| Page loads per site in a first look | 1 | `domain.first_look.FirstLookAsk().loads` | "1-2 iterations per profile", 2026-12-26 |
