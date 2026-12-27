@@ -226,8 +226,8 @@ export default function ProfileMap({ table, cast }: { table: ResultsTable; cast:
           )}
         </Box>
         <Legend cast={cast} />
-        <TestShapeList vary={vary} lit={chosen?.fingerprint ?? null} onPick={setPicked} />
         {chosen && <Detail row={chosen} role={roleOf(chosen.fingerprint, cast)} table={table} cast={cast} />}
+        <TestShapeList vary={vary} lit={chosen?.fingerprint ?? null} onPick={setPicked} />
         <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
           Corrected for the hour each profile was tested in, from the same back-to-back tests that pick the winner.{" "}
           <Link component={RouterLink} to="/settings">Open the table</Link>

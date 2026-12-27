@@ -81,7 +81,7 @@ export function TestShapeList({ vary, lit, onPick }: { vary: TestVariation; lit:
       </Box>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5, maxWidth: "75ch" }}>
         {first.slow_test_place != null && `${first.name} is #1 on all its tests together, but one slow test of it looks like #${first.slow_test_place} of ${data.profiles}. `}
-        Each shape covers {Math.round(data.kept_share * 100)}% of a profile&apos;s tests and leaves out the outliers. Press a name to light its shape.
+        Each shape covers {Math.round(data.kept_share * 100)}% of a profile&apos;s tests and leaves out the outliers. Press a name to light its shape, or hide the shapes to zoom in on the dots.
       </Typography>
       <Box sx={{ ...COLUMNS, typography: "caption", color: "text.secondary", pb: 0.5 }}>
         <span>Place</span><span>Profile</span><span>One slow test</span><span>Place could move</span>
