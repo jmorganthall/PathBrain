@@ -517,8 +517,7 @@ test("a first install goes on to connecting; an update, or a browser already con
     const s = sandbox();
     s.env.json = { server: "http://nas:8000" };
     if (upload) s.store.upload = upload;
-    s.listeners.installed({ reason });
-    await s.settle();
+    await s.listeners.installed({ reason }); // until it's done, however busy the machine is
     assert.deepEqual(s.env.opened, opened);
   }
 });
