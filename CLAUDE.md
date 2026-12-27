@@ -160,9 +160,9 @@ docker compose up --build   # -> http://localhost:8000
   (`test_firewall_guard.py::test_a_timed_out_write_that_took_is_verified_not_reissued`).
 - **PRs that touch the firewall path need the `## Firewall interaction` section** of
   `.github/pull_request_template.md` (writes per session before/after, on a timeout, on a
-  reboot), measured with `backend/tests/faults.py`'s `FaultyProvider`. CI asks for it by file name
-  (`.github/workflows/firewall-gate.yml`). Its list misses `firewall_write.py`, `allday.py` and
-  `first_look.py`, so fill the section in for those yourself.
+  reboot), measured with `backend/tests/faults.py`'s `FaultyProvider`. CI asks for it
+  (`.github/workflows/firewall-gate.yml`) and finds the files that write by itself
+  (`scripts/firewall_files.py`, `test_firewall_gate.py`), so there is no list to keep up.
 
 ### Engines and config
 
