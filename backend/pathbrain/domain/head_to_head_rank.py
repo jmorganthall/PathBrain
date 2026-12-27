@@ -52,22 +52,20 @@ class RankRow(BaseModel):
     fingerprint: str
     name: str
     sqm_off: bool = False
-    place: Optional[int] = None  # None means not ranked yet, for the reason in ``waiting``
+    place: Optional[int] = None  # None means no chain of pairs links it to the ranked ones
     pairs: int  # back-to-back pairs that measured the whole rule
     behind_pct: Optional[float] = None  # percent behind the best. None means not ranked yet
     behind: list[Behind] = Field(default_factory=list)
     #: Its own match against the best. None: they never met, or this is the best one.
-    against_best: Optional[Literal["loses", "wins", "unsettled"]] = None
+    against_best: Optional[Literal["loses", "wins", "even"]] = None
     against_best_pairs: int = 0
-    beat: list[str] = Field(default_factory=list)  # names of the profiles it clearly beat
+    beat: list[str] = Field(default_factory=list)  # names of the profiles it is ahead of, by any margin
     lost_to: list[str] = Field(default_factory=list)
-    waiting: Optional[Literal["few_pairs", "never_met"]] = None  # None means it is ranked
-    pairs_needed: int = 0  # more pairs before it can be ranked
 
 
 class GradeRule(BaseModel):
-    """What a person chose to decide the winner by. No measures: the standard rule, which judges
-    each measure by itself (`lab._judge`)."""
+    """What a person chose to decide the winner by. No measures: the standard one, FCP x LCP
+    (`head_to_head_rank.DEFAULT_RULE`)."""
 
     measures: list[RankMeasure] = Field(default_factory=list)
     #: The one look-back: how many days of pairs count. 0: every pair, however old. A pair doesn't
@@ -115,5 +113,4 @@ class Ranking(BaseModel):
     days: int  # how far back the pairs go. 0 means all of them
     condition: Optional[str] = None  # None means an ordinary (unloaded) link
     pairs: int
-    pairs_to_rank: int
     rows: list[RankRow] = Field(default_factory=list)  # ranked first, best first

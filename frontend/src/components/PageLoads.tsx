@@ -13,9 +13,8 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { alpha } from "@mui/material/styles";
 
-import type { LabMatchups, ResultsMeasure, ResultsProfile, ResultsReading, ResultsRunning, ResultsTable, SettingsProfile } from "../api/types";
+import type { ResultsMeasure, ResultsProfile, ResultsReading, ResultsRunning, ResultsTable, SettingsProfile } from "../api/types";
 import { COLORS } from "../theme";
-import { scoreLine, scoreOf, toGo, type MatchScore } from "../utils/matchScore";
 import type { FieldDef } from "../utils/profileFields";
 
 export const LOAD_PREFIX = "load:";
@@ -86,7 +85,7 @@ export function loadTip(key: string, t: ResultsTable | null): string {
       return "How far apart one site's LCP loads usually are (the width of the middle half), averaged over the sites. Lower is steadier.";
     case "matches":
       return t.source === "desktop"
-        ? "Back-to-back matches on the test PC, won and lost. Until its match with the profile on top is decided, this shows the pairs won and lost so far on each measure."
+        ? "Back-to-back matches on the test PC: how many it is ahead in and behind in, by any margin."
         : "Overnight head-to-head matches, won and lost. These are decided on the blended score.";
     default:
       return `Usable page loads in the last ${t.days} days.${t.source === "desktop" ? " Forced tests are included." : ""}`;
@@ -129,43 +128,9 @@ function Loads({ n, forced }: { n: number; forced: number }) {
   );
 }
 
-const STATE: Record<MatchScore["state"], string> = { ahead: "Ahead so far", behind: "Behind so far", split: "Split so far", even: "Even so far" };
-
-/** Matches won and lost, and how the one that matters is going: the one with the profile on
- * top. An undecided match between two others can't move the top spot, so it isn't counted. */
-function Matches({ row, met, best }: { row: ResultsProfile; met: LabMatchups; best: string }) {
-  const { won, lost } = row.record;
-  const settled = won + lost > 0 ? `${won}–${lost}` : null;
-  const open = met.matchups.filter((h) => !h.winner && (h.a === best || h.b === best) && (h.a === row.fingerprint || h.b === row.fingerprint));
-  const notes: string[] = [];
-  let main = settled;
-  if (row.fingerprint === best) {
-    if (open.length) notes.push(`${open.length} undecided`);
-    main ??= open.length ? "On top" : null;
-  } else if (open.length) {
-    const s = scoreOf(open[0], row.fingerprint);
-    const tradeOff = open[0].outcome === "trade_off";
-    const state = tradeOff ? "Split decision" : STATE[s.state];
-    if (settled) notes.push(`${state} against the top`);
-    main ??= state;
-    if (scoreLine(s)) notes.push(scoreLine(s));
-    if (!tradeOff) notes.push(toGo(s));
-  }
-  if (!main) return <>—</>;
-  return (
-    <>
-      <Box component="span" sx={{ whiteSpace: "nowrap" }}>{main}</Box>
-      {notes.map((n) => (
-        <Typography key={n} variant="caption" color="text.secondary" component="div" sx={{ lineHeight: 1.35, whiteSpace: "nowrap" }}>{n}</Typography>
-      ))}
-    </>
-  );
-}
-
-/** One cell of a page-load column. `met` and `best` are the PC's matches and the profile on
- * top, when a PC decides it. */
-export function LoadCell({ field, row, table, isOff, met, best }: {
-  field: string; row: ResultsProfile | undefined; table: ResultsTable; isOff: boolean; met?: LabMatchups | null; best?: string | null;
+/** One cell of a page-load column. */
+export function LoadCell({ field, row, table, isOff }: {
+  field: string; row: ResultsProfile | undefined; table: ResultsTable; isOff: boolean;
 }) {
   const key = field.slice(LOAD_PREFIX.length);
   if (!row) return <>—</>;
@@ -182,7 +147,6 @@ export function LoadCell({ field, row, table, isOff, met, best }: {
   }
   if (key === "spread") return <>{fmt(row.spread, "ms")}</>;
   if (key === "loads") return <Loads n={row.loads} forced={row.forced_loads} />;
-  if (table.source === "desktop" && met && best) return <Matches row={row} met={met} best={best} />;
   const { won, lost, unsettled } = row.record;
   if (won + lost + unsettled === 0) return <>—</>;
   return (
@@ -190,7 +154,7 @@ export function LoadCell({ field, row, table, isOff, met, best }: {
       {won}–{lost}
       {unsettled > 0 && (
         <Typography variant="caption" color="text.secondary" component="div" sx={{ lineHeight: 1.35, whiteSpace: "nowrap" }}>
-          {unsettled} undecided
+          {unsettled} level
         </Typography>
       )}
     </>

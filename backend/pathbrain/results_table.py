@@ -272,9 +272,9 @@ def _records(session: Session, source: Source) -> Mapping[str, Record]:
         return out
     for h in lab.crown_matchups(session).matchups:
         for side, fp in (("a", h.a), ("b", h.b)):
-            if h.winner is None:
+            if h.leader is None:
                 out[fp].unsettled += 1
-            elif h.winner == side:
+            elif h.leader == side:
                 out[fp].won += 1
             else:
                 out[fp].lost += 1

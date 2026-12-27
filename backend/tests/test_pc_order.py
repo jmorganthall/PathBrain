@@ -13,7 +13,7 @@ from pathbrain.config_store import save_config
 from pathbrain.database import session_scope
 from pathbrain.domain.lab import HeadToHead, MetricMatch
 from pathbrain.domain.verdict import Verdict
-from pathbrain.models import Duel, DuelStatus, RingRoundMs, Run, RunStatus, VerdictRecord
+from pathbrain.models import Duel, DuelStatus, LabPair, RingRoundMs, Run, RunStatus, VerdictRecord
 from pathbrain.settings_profile import SQM_OFF_FINGERPRINT
 
 from tests.test_duel import _no_settle, _score_by_profile, _wait_finish
@@ -189,6 +189,8 @@ def test_a_profile_the_nas_loved_is_set_aside_as_soon_as_the_pc_sees_it_trailing
 
 
 def test_with_no_pc_results_the_match_waits_and_nothing_is_decided(monkeypatch):
+    with session_scope() as s:
+        s.query(LabPair).delete()  # other files' pairs would name a winner
     d, _ = _ring(monkeypatch, {}, {CROWN: 50.0, "nasfast0000x": 90.0})
     assert not d.matchups
     assert [m["challenger"] for m in d.open_matches] == ["nasfast0000x"]

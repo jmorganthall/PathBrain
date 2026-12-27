@@ -13,8 +13,8 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 
 | Number | Value | Where | What it does |
 | --- | --- | --- | --- |
-| Fewest pairs that can settle a match | 8 | `lab._enough_pairs(3)` | Not set directly. It follows from the next row and asking three questions (first paint, largest paint, smoothness). It takes a clean sweep; mixed results take more. A rule Josh chose asks one question, so it can settle at 7. Josh, 2026-12-27: "That seems arbitrary. A win is a win." |
-| Chance of a false winner aimed for | 0.05 | `lab_stats.ALPHA` | Shared between the questions asked, and tightened for looking again after every pair |
+| Fewest pairs before testing treats a match as finished | 8 | `lab._enough_pairs(3)` | The winner doesn't wait for it: whoever is ahead wins. Not set directly. It follows from the next row and asking three questions (first paint, largest paint, smoothness). It takes a clean sweep; mixed results take more. A rule Josh chose asks one question, so it can settle at 7. Josh, 2026-12-27: "That seems arbitrary. A win is a win." |
+| Chance of finishing a match by luck | 0.05 | `lab_stats.ALPHA` | As above. Shared between the questions asked, and tightened for looking again after every pair |
 | Days of pairs the winner rests on | 0 | `domain.head_to_head_rank.GradeRule().days` | 0 means every pair, however old. It is part of the rule in force, so every view uses it. Pick 7 or 30 days in the ranking card on Profile standings; the winner follows only after a press |
 | Longest gap inside a pair, in minutes | 30 | `domain.lab.PAIR_GAP_MINUTES` | Two tests further apart than this are not a pair |
 
@@ -28,7 +28,7 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 | PC pairs that make a profile known good | 6 | `known_good.TRIED_PAIRS` | Only when the old race has the night: it hands these over to the day |
 | Old favorites that count as known good at the start | 10 | `known_good.OLD_BEST` | As above. The best of the old night race |
 | Profiles in a first look unless you type another number | 20 | `domain.first_look.FirstLookAsk().top` | |
-| Days a test counts for ordering | 30 | `matchmaking.DAYS` | The first look, the night and all-day testing |
+| Days a first look shows and orders by | 30 | `matchmaking.DAYS` | Also how long a pair on a PC in use counts as a turn taken |
 | Failed tries before a first look skips a profile | 3 | `first_look.TRIES` | Also the most light tests one profile gets in a night |
 | Same-profile pairs that open a NAS trial | 20 | `nas_trial.SAME_PAIRS` | How much the NAS and the PC each vary on their own |
 | Pairs per settled matchup in a NAS trial | 20 | `nas_trial.MATCH_PAIRS` | Then the next matchup starts |

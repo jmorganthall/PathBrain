@@ -38,7 +38,7 @@ The first-class integration is **[OPNsense](https://opnsense.org/)** traffic sha
 SQM). The provider layer is pluggable.
 
 > **Philosophy:** Empirical. Never assume. Never rely on folklore. Measure two things under the same
-> conditions, keep the raw data, and don't call a winner before the data does.
+> conditions, keep the raw data, and let the winner move with it.
 
 ### How a winner is found
 
@@ -50,14 +50,12 @@ SQM). The provider layer is pluggable.
    it always counts.
 3. **Two profiles measured one right after the other on the same PC make a pair.** Each site is
    compared only with itself, so a slow day for one site doesn't count against a profile.
-4. **Wins are worked out from the stored pairs, under a rule.** Today first paint, largest paint and
-   smoothness are judged separately. A profile wins when it is clearly better on one and clearly
-   worse on none. If the two paints split, the profile clearly nearer both bests can still win.
+4. **The winner is worked out from the stored pairs, under a rule.** All pairs together put every
+   profile on one scale, by first paint times largest paint unless you choose another rule.
    Because the pairs are raw, changing the measure or the rule re-judges all of them with nothing
    retested. **Profile standings** ranks profiles by any measure, or several multiplied, and lets you
    make that rule the one that decides, after showing you who would win.
-5. **No winner is named before the pairs settle it.** Too few pairs, ties and trade-offs are shown as
-   that, and the settings in use stay.
+5. **Whoever is in front is the winner, by any margin.** It moves as soon as the lead moves.
 
 The answer is `GET /api/verdict`, and every page reads it. **Auto-apply**, off until you turn it on,
 keeps the firewall on that answer. Every other test puts your settings back.

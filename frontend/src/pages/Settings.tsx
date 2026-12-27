@@ -716,8 +716,6 @@ export default function Settings() {
       live = false;
     };
   }, [byLab, verdict]); // a landed test brings a new verdict, so the matches are read again
-  // While nobody has won: the profiles that look best so far, marked as that and nothing more.
-  const early = useMemo(() => (verdict?.looks_best ?? []).map((p) => p.fingerprint), [verdict]);
   // Profiles statistically tied with the crown (within run-to-run noise). Flagged "tied"
   // so a co-leader isn't mistaken for decisively behind the crown.
   const [pooledTies, setCoLeaders] = useState<Set<string>>(new Set());
@@ -2191,11 +2189,6 @@ export default function Settings() {
                               <Chip size="small" color="success" label="winner" />
                             </Tooltip>
                           )}
-                          {early.includes(p.fingerprint) && (
-                            <Tooltip title="Looks fast in early tests on your PC. It has won no match yet.">
-                              <Chip size="small" variant="outlined" label="looks best so far" />
-                            </Tooltip>
-                          )}
                           {p.fingerprint !== bestFingerprint && coLeaders.has(p.fingerprint) && (
                             <Tooltip title="Within run-to-run noise of the pooled #1: the gap in pooled Overall is a photo finish. Informational only — it does not move the crown.">
                               <Chip size="small" variant="outlined" color="info" label="tied" />
@@ -2240,7 +2233,7 @@ export default function Settings() {
                       </TableCell>
                       {loadCols.map((f) => (
                         <TableCell key={f.key} align="right">
-                          {loads && <LoadCell field={f.key} row={loadRow} table={loads} isOff={isBaseline} met={byLab ? met : null} best={bestFingerprint} />}
+                          {loads && <LoadCell field={f.key} row={loadRow} table={loads} isOff={isBaseline} />}
                         </TableCell>
                       ))}
 {!pcOnly && (<>
@@ -2550,7 +2543,6 @@ export default function Settings() {
               yField={fieldByKey(yShown) ?? plotFields[0]}
               shadeField={fieldByKey(shadeShown) ?? null}
               bestFingerprint={bestFingerprint}
-              early={early}
               testing={!!runningNow || testRunning || raceRunning || refreshRunning}
               currentFingerprint={currentFingerprint}
               coLeaders={[...coLeaders]}

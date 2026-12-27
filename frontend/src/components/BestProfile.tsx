@@ -10,7 +10,7 @@ import Typography from "@mui/material/Typography";
 import { Link as RouterLink } from "react-router-dom";
 
 import type { LabHeadToHead, LabMatchups, VerdictNow } from "../api/types";
-import { listed as list, scoredOn, scoreOf, scoreSentence, toGo, type MatchScore } from "../utils/matchScore";
+import { scoredOn } from "../utils/matchScore";
 import { SqmOffChip } from "./SqmOff";
 
 interface Props {
@@ -28,26 +28,18 @@ interface Props {
 /** Rows shown before "Show all". */
 const FIRST = 4;
 const PAINTS = [{ metric: "first_paint", label: "FCP" }, { metric: "largest_paint", label: "LCP" }];
-const OTHERS: Record<string, string> = {
-  layout_shift: "layout shift", blocking_time: "blocking time", long_task_time: "long task time", long_task_count: "long tasks",
-  wait_after_first_paint: "wait after FCP", longest_freeze: "longest freeze",
-  time_to_first_byte: "time to first byte", first_paint: "FCP", largest_paint: "LCP",
-  first_paint_slowest: "slowest FCP", largest_paint_slowest: "slowest LCP",
-};
+export type Call = "better" | "worse" | "unclear";
+export const GAP_COLOR: Record<Call, string> = { better: "success.main", worse: "error.main", unclear: "text.secondary" };
 
-type Call = "better" | "worse" | "unclear";
-const COLOR: Record<Call, string> = { better: "success.main", worse: "error.main", unclear: "text.secondary" };
-
-interface Gap { size: string; word: string; call: Call }
-interface Match { other: string; pairs: number; result: "won" | "lost" | "split" | "open" | "early"; gaps: (Gap | null)[]; also: string[]; score: MatchScore; enough: number }
+export interface Gap { size: string; word: string; call: Call }
+export interface Match { other: string; pairs: number; result: "won" | "lost" | "even"; gaps: (Gap | null)[] }
 
 const count = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
 
 /** One matchup, told from `best`'s side. */
-function toMatch(h: LabHeadToHead, best: string): Match {
+export function toMatch(h: LabHeadToHead, best: string): Match {
   const side = h.a === best ? "a" : "b";
   const sign = side === "a" ? 1 : -1;
-  const callOf = (c: "a" | "b" | "unclear"): Call => (c === "unclear" ? c : c === side ? "better" : "worse");
   const gaps = PAINTS.map(({ metric }): Gap | null => {
     const m = h.metrics.find((x) => x.metric === metric);
     if (!m || m.gap_pct == null) return null;
@@ -55,46 +47,35 @@ function toMatch(h: LabHeadToHead, best: string): Match {
     const ms = (m.gap ?? 0) * sign;
     // The percent is what was judged. The two medians can point opposite ways; then show the percent.
     const size = ms * pct > 0 && Math.abs(ms) >= 0.5 ? `${Math.round(Math.abs(ms)).toLocaleString()} ms` : `${Math.abs(pct).toFixed(1)}%`;
-    return { size: pct === 0 ? "even" : size, word: pct === 0 ? "" : pct > 0 ? "faster" : "slower", call: callOf(m.call) };
+    return { size: pct === 0 ? "even" : size, word: pct === 0 ? "" : pct > 0 ? "faster" : "slower", call: pct === 0 ? "unclear" : pct > 0 ? "better" : "worse" };
   });
-  // Anything else that was settled decided the match too, so it is said. A chosen grading rule is
-  // the only thing judged, so the result already says it.
-  const also = h.metrics
-    .filter((m) => !h.grade.length && h.judged_on.includes(m.metric) && !PAINTS.some((p) => p.metric === m.metric) && m.call !== "unclear")
-    .map((m) => `${callOf(m.call)} ${OTHERS[m.metric] ?? m.metric}`);
-  if (h.outcome === "trade_off") {
-    // A site it is worse on refuses the win, so name it, unless that measure is already shown as worse overall.
-    const overall = new Set(h.metrics.filter((m) => callOf(m.call) === "worse").map((m) => m.metric));
-    for (const metric of new Set(h.site_calls.filter((c) => c.better !== side && !overall.has(c.metric)).map((c) => c.metric))) {
-      also.push(`worse ${OTHERS[metric] ?? metric} on ${list(h.site_calls.filter((c) => c.better !== side && c.metric === metric).map((c) => c.site))}`);
-    }
-  }
-  const result = h.winner ? (h.winner === side ? "won" : "lost") : h.outcome === "trade_off" ? "split" : h.outcome === "unclear" ? "open" : "early";
-  return { other: h.a === best ? h.b : h.a, pairs: h.pairs, result, gaps, also, score: scoreOf(h, best), enough: h.enough_pairs };
+  const result = !h.leader ? "even" : h.leader === side ? "won" : "lost";
+  return { other: h.a === best ? h.b : h.a, pairs: h.pairs, result, gaps };
 }
 
-const RESULT: Record<Match["result"], string> = { won: "Won", lost: "Lost", split: "Split", open: "Not settled", early: "Too early to call" };
-const RESULT_COLOR: Record<Match["result"], string> = { won: "success.main", lost: "error.main", split: "warning.main", open: "text.secondary", early: "text.secondary" };
+const RESULT: Record<Match["result"], string> = { won: "Ahead", lost: "Behind", even: "Even" };
+const RESULT_COLOR: Record<Match["result"], string> = { won: "success.main", lost: "error.main", even: "text.secondary" };
+
+/** "FCP 12 ms faster, LCP 3 ms slower": the winner against the next one. */
+function leadWords(behind: Record<string, number>): string {
+  return PAINTS.filter((p) => behind[p.metric] !== undefined).map((p) => {
+    const ms = behind[p.metric];
+    const size = Math.abs(ms) >= 9.5 ? Math.round(Math.abs(ms)).toLocaleString() : Math.abs(ms).toFixed(1);
+    return Number(size) === 0 ? `${p.label} the same` : `${p.label} ${size} ms ${ms > 0 ? "faster" : "slower"}`;
+  }).join(", ");
+}
 
 /** The headline and the sentence under it. */
-function answer(v: VerdictNow, name: string, matches: Match[], met: LabHeadToHead[], nameFor: (fp: string) => string): { title: string; why: string } {
-  const by = (r: Match["result"]) => matches.filter((m) => m.result === r).map((m) => nameFor(m.other));
-  const won = by("won");
-  const beat = won.length > 3 ? `${won.length} profiles` : list(won);
-  const open = [...by("open"), ...by("split")];
-  if (!v.fingerprint) {
-    const early = v.looks_best.map((p) => nameFor(p.fingerprint));
-    const why = met.some((h) => h.winner) ? "Some profiles have won a match, but they haven't settled it between them." : "No profile has won a match on your PC.";
-    return { title: "No winner yet", why: early.length ? `${why} From early tests, ${list(early)} ${early.length === 1 ? "looks" : "look"} best so far.` : why };
-  }
-  if (v.source === "lab") return { title: `${name} is your best profile`, why: `It beat ${beat || "every profile it met"} back to back on your PC.` };
-  if (v.source === "lab_tie") {
-    return {
-      title: `${name} is your best profile so far`,
-      why: `It beat ${beat || "a profile"}, but ${open.length ? `has no winner yet against ${open.length > 3 ? `${open.length} profiles` : list(open)}.` : "other matches point in a circle: each profile lost to another."}`,
-    };
-  }
-  return { title: `${name} is your best profile`, why: v.detail };
+export function answer(v: VerdictNow, name: string, nameFor: (fp: string) => string): { title: string; why: string } {
+  if (!v.fingerprint) return { title: "Your best profile will show here", why: "It appears as soon as a PC has tested two profiles back to back." };
+  const title = `${name} is your best profile`;
+  if (v.policy !== "lab" || !v.lead) return { title, why: `${v.detail.charAt(0).toUpperCase()}${v.detail.slice(1)}.` };
+  const others = v.lead.profiles - 1;
+  const words = leadWords(v.lead.behind);
+  return {
+    title,
+    why: `It leads ${count(others, "other profile")} on your PC's back-to-back tests. Next is ${nameFor(v.lead.runner_up)}${words ? `; against it, ${words}` : ""}.`,
+  };
 }
 
 function Matches({ rows, best, days, nameFor, isOff }: { rows: Match[]; best: string; days: number; nameFor: (fp: string) => string; isOff: (fp: string) => boolean }) {
@@ -117,19 +98,11 @@ function Matches({ rows, best, days, nameFor, isOff }: { rows: Match[]; best: st
               <Box component="th" scope="row" sx={{ ...cell, textAlign: "left", fontWeight: 400, overflowWrap: "anywhere" }}>
                 {isOff(m.other) ? <SqmOffChip /> : <Box component="span" sx={{ fontWeight: 600 }}>{nameFor(m.other)}</Box>}
                 <Box component="span" sx={{ display: "block", mt: 0.25, color: "text.secondary" }}>
-                  {m.result === "early" || m.result === "open" ? (
-                    <>
-                      <Box component="span" sx={{ display: "block", color: "text.primary" }}>{scoreSentence(m.score, best, nameFor(m.other))}</Box>
-                      {count(m.pairs, "pair")} so far, {toGo(m.score)}
-                    </>
-                  ) : (
-                    <><Box component="span" sx={{ color: RESULT_COLOR[m.result] }}>{RESULT[m.result]}</Box>, {count(m.pairs, "pair")}</>
-                  )}
-                  {m.also.length > 0 && <Box component="span" sx={{ display: "block" }}>Also {list(m.also)}</Box>}
+                  <Box component="span" sx={{ color: RESULT_COLOR[m.result] }}>{RESULT[m.result]}</Box>, {count(m.pairs, "pair")}
                 </Box>
               </Box>
               {m.gaps.map((g, i) => (
-                <Box component="td" key={PAINTS[i].metric} sx={{ ...cell, pl: 1.5, textAlign: "right", whiteSpace: "nowrap", color: COLOR[g?.call ?? "unclear"], fontWeight: g && g.call !== "unclear" ? 600 : 400 }}>
+                <Box component="td" key={PAINTS[i].metric} sx={{ ...cell, pl: 1.5, textAlign: "right", whiteSpace: "nowrap", color: GAP_COLOR[g?.call ?? "unclear"], fontWeight: g && g.call !== "unclear" ? 600 : 400 }}>
                   {g?.size ?? "none"}{" "}
                   <Box component="span" sx={{ display: { xs: "block", sm: "inline" } }}>{g?.word}</Box>
                 </Box>
@@ -143,7 +116,6 @@ function Matches({ rows, best, days, nameFor, isOff }: { rows: Match[]; best: st
       )}
       <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
         {days ? `Last ${count(days, "day")}` : "All pairs so far"}. A pair is both profiles tested back to back.
-        {rows.some((m) => m.gaps.some((g) => g?.call === "unclear")) && " A gray gap isn't settled yet."}
       </Typography>
     </>
   );
@@ -155,15 +127,13 @@ export default function BestProfile({ verdict, met, nameOf, isOff, running }: Pr
   const loading = verdict === undefined || (lab && met === undefined);
   const nameFor = (fp: string) => (isOff(fp) ? "SQM off" : met?.names[fp] ?? nameOf(fp) ?? fp.slice(0, 8));
   const best = verdict?.fingerprint ?? null;
-  // With no winner yet, the matches shown are the leading favorite's.
-  const told = best ?? verdict?.looks_best[0]?.fingerprint ?? null;
-  const rows = told && lab && met
-    ? met.matchups.filter((h) => h.a === told || h.b === told).map((h) => toMatch(h, told))
+  const rows = best && lab && met
+    ? met.matchups.filter((h) => h.a === best || h.b === best).map((h) => toMatch(h, best))
         .sort((x, y) => Number(isOff(y.other)) - Number(isOff(x.other)) || y.pairs - x.pairs)
     : [];
-  const name = told ? nameFor(told) : "";
+  const name = best ? nameFor(best) : "";
   const said = !verdict ? null
-    : lab ? answer(verdict, name, rows, met?.matchups ?? [], nameFor)
+    : lab ? answer(verdict, name, nameFor)
     : { title: best ? `${name} is your best profile` : "No best profile yet", why: "Decided by the NAS's own head-to-heads." };
   const known = !!running && (isOff(running) || !!met?.names[running] || nameOf(running) !== null);
   const lostToOff = rows.some((m) => isOff(m.other) && m.result === "lost");
@@ -184,7 +154,7 @@ export default function BestProfile({ verdict, met, nameOf, isOff, running }: Pr
                 Scored on {scoredOn(met.matchups[0])}. Make another rule official below and the same stored pairs are scored again.
               </Typography>
             )}
-            {lostToOff && <Typography sx={{ mt: 0.5, color: "warning.main" }}>SQM off beat it.</Typography>}
+            {lostToOff && <Typography sx={{ mt: 0.5, color: "warning.main" }}>SQM off is ahead of it back to back.</Typography>}
             {running && (
               <Typography color="text.secondary" sx={{ mt: 0.5 }}>
                 {running === best ? "Your firewall is running it." : `Your firewall is running ${known ? nameFor(running) : "settings that aren't in the table below"}.`}

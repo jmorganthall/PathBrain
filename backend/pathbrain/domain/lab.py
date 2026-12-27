@@ -582,7 +582,10 @@ class HeadToHead(BaseModel):
     pairs: int
     enough_pairs: int  # the fewest that could settle it, and only if they all go one way
     outcome: Literal["won", "trade_off", "unclear", "too_few_pairs"]
-    winner: Optional[Literal["a", "b"]] = None  # None means no winner
+    winner: Optional[Literal["a", "b"]] = None  # None: not clear beyond the noise. Steers testing only
+    #: Who is ahead, by any margin, on the grading rule (the standard one: FCP x LCP). This is what a
+    #: person is shown. None: exactly level, or no pair measured the rule.
+    leader: Optional[Literal["a", "b"]] = None
     #: How much nearer the winner of a paint split sits to the best of both, in percent
     #: (positive favours a). None means no pair measured both paints.
     paint_distance_pct: Optional[float] = None
@@ -601,14 +604,22 @@ class Matchups(BaseModel):
     names: dict[str, str] = Field(default_factory=dict)  # each profile that met, by fingerprint
 
 
-class LabDecision(BaseModel):
-    """What the matchups say about who won (`lab.decide`). ``won``: ``fingerprint`` beat who it met.
-    ``tie``: it won a match too, but ``tied_with`` met it often enough to judge and neither side won,
-    or they beat each other in a circle. ``hold``: nobody is the winner yet."""
+class Lead(BaseModel):
+    """How far the winner is in front of the next profile."""
 
-    outcome: Literal["won", "tie", "hold"]
-    fingerprint: Optional[str] = None  # None: no winner yet
-    tied_with: list[str] = Field(default_factory=list)
+    runner_up: str
+    pct: float  # on the rule in force
+    #: The next one minus the winner, by measure, in its own unit (ms for the paints). Below 0: the
+    #: next one is better on this measure, although not on the whole rule.
+    behind: dict[str, float] = Field(default_factory=dict)
+    profiles: int  # how many were in the running, the winner included
+
+
+class LabDecision(BaseModel):
+    """Who the PC's pairs put in front (`lab.decide`)."""
+
+    fingerprint: Optional[str] = None  # None: the PC hasn't compared two profiles yet
+    lead: Optional[Lead] = None  # None: there is no other to lead
     detail: str
 
 

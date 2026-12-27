@@ -76,25 +76,23 @@ def test_the_day_a_profile_ran_on_does_not_rank_it():
     assert _order(_rank()) == ["rk-good", "rk-anchor", "rk-bad"]
 
 
-def test_too_few_pairs_or_no_link_is_said_not_ranked():
+def test_two_pairs_rank_a_profile_and_one_with_no_link_is_said_not_ranked():
     _race("rk-a", "rk-b", 8, {"fcp": 200, "lcp": 500}, {"fcp": 210, "lcp": 520}, hours_ago=80)
     _race("rk-a", "rk-new", 2, {"fcp": 200, "lcp": 500}, {"fcp": 100, "lcp": 200}, hours_ago=50)
     _race("rk-x", "rk-y", 7, {"fcp": 200, "lcp": 500}, {"fcp": 210, "lcp": 520}, hours_ago=30)
     r = _rank()
-    assert _order(r) == ["rk-a", "rk-b"]
-    new = _row(r, "rk-new")
-    assert (new.place, new.waiting, new.pairs, new.pairs_needed) == (None, "few_pairs", 2, r.pairs_to_rank - 2)
-    assert _row(r, "rk-x").waiting == "never_met" and _row(r, "rk-x").pairs_needed == 0
+    assert _order(r) == ["rk-new", "rk-a", "rk-b"]
+    assert _row(r, "rk-x").place is None and _row(r, "rk-x").pairs == 7
 
 
-def test_a_close_match_is_unsettled_not_equal():
+def test_a_close_match_still_has_a_leader():
     t0 = NOW - timedelta(hours=20)
     for i in range(8):
         _window("rk-a", t0 + timedelta(minutes=10 * i), lcp=500)
         _window("rk-b", t0 + timedelta(minutes=10 * i + 5), lcp=520 if i % 2 else 490)
     r = _rank("largest_paint")
-    second = r.rows[1]
-    assert second.against_best == "unsettled" and second.behind[0].gap is not None and not second.lost_to
+    first, second = r.rows
+    assert second.against_best == "loses" and second.lost_to == [first.name]
 
 
 def test_busy_line_pairs_are_never_mixed_in():
@@ -183,7 +181,7 @@ def test_a_rule_with_no_winner_yet_cannot_be_chosen(client, crowned):
         s.query(Run).filter(Run.settings_fingerprint == "rk-full").update({"status": RunStatus.FAILED})
         s.commit()
     r = client.post("/api/lab/grade-rule", json={"measures": ["largest_paint"], "winner": "rk-early"})
-    assert r.status_code == 409 and "enough back-to-back pairs" in r.json()["detail"]
+    assert r.status_code == 409 and "has no winner" in r.json()["detail"]
     with session_scope() as s:
         assert grade_rule.current(s) == ()
 

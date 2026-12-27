@@ -27,7 +27,10 @@ class Placed(BaseModel):
 
     fingerprint: str
     behind_pct: float  # slower than the middle one by this much; below 0: faster
-    pairs: int
+    pairs: int  # every pair it was in, light tests too
+    duels: int = 0  # those of them that were head-to-heads
+    #: The same distance in each measure's own unit (ms for the paints).
+    behind: dict[str, float] = Field(default_factory=dict)
 
 
 class NightView(BaseModel):

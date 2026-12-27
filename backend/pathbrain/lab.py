@@ -47,6 +47,7 @@ from .domain.lab import (
     LabSummary,
     LabSummaryRow,
     LabWindow,
+    Lead,
     LoadStamp,
     Matchups,
     MetricMatch,
@@ -55,6 +56,7 @@ from .domain.lab import (
     SiteList,
     WindowReading,
 )
+from .domain.night import Placed
 from .interpret.visual_fill import longest_freeze, wait_after_first_paint
 from .lab_stats import clear_side as _clear
 from .lab_stats import enough_pairs as _enough_pairs
@@ -443,6 +445,8 @@ def _judge(pairs: list[tuple[WindowReading, WindowReading]], a: str, b: str, *, 
 
     A ``grade`` a person chose (`grade_rule`) replaces all of that with one question: who is
     clearly better on it."""
+    from . import head_to_head_rank
+
     slow_too = rule == "typical_and_slow"
     judged_on = [*PAINTS, *(SLOW_PAINTS if slow_too else ()), *([smoothness] if smoothness else [])]
     pct: dict[str, list[float]] = defaultdict(list)
@@ -510,9 +514,11 @@ def _judge(pairs: list[tuple[WindowReading, WindowReading]], a: str, b: str, *, 
         judged_on, site_calls, enough = [by_grade.metric], [], _enough_pairs(1)
         winner = by_grade.call if by_grade.call != "unclear" else None
         outcome = "won" if winner else "unclear" if by_grade.pairs >= enough else "too_few_pairs"
+    ahead = median(head_to_head_rank.rule_match(pairs, grade or head_to_head_rank.DEFAULT_RULE).gaps or [0.0])
     return HeadToHead(
         a=a, b=b, days=days, condition=condition, rule=rule, grade=list(grade), judged_on=judged_on, pairs=len(pairs),
         enough_pairs=enough, outcome=outcome, winner=winner,
+        leader="a" if ahead > 0 else "b" if ahead < 0 else None,
         paint_distance_pct=round(median(distances), 2) if distances else None,
         metrics=metrics, site_calls=site_calls, results=results)
 
@@ -628,56 +634,33 @@ def in_the_last(days: int) -> str:
     return f" in the last {days} days" if days else ""
 
 
-def decide(found: Matchups, sitting: str | None, names: Mapping[str, str],
+def decide(groups: Sequence[Sequence[Placed]], rule: Sequence[RankMeasure], names: Mapping[str, str],
            barred: Collection[str] = ()) -> LabDecision:
-    """Who the winner is, from paired matches alone: nobody, until a profile has won a match.
+    """Who the winner is: whoever is in front, by any margin (Josh, 2026-12-27: "If a pair is 0.001%
+    better, crown it. If that changes later, move it back").
 
-    ``sitting``, the winner so far, defends if it has won a match itself: a profile takes its place by
-    beating it, then has to survive anyone who beat *it*. A tie, a trade-off or a circle (a beat b, b
-    beat c, c beat a) moves nothing. With no such winner, the one profile that won and never lost is
-    it. ``barred`` profiles are left out (SQM off, when the methodology keeps it from winning)."""
-    met = [h for h in found.matchups if h.a not in barred and h.b not in barred]
-    beaten_by: dict[str, dict[str, HeadToHead]] = defaultdict(dict)
-    for h in met:
-        if h.winner:
-            win, lose = (h.a, h.b) if h.winner == "a" else (h.b, h.a)
-            beaten_by[lose][win] = h
-    winners = {w for wins in beaten_by.values() for w in wins}
+    ``groups`` are `head_to_head_rank.scale`'s. Every pair moves the scale, light tests too, but a
+    profile that has played a head-to-head comes before one that only had a light test: a single load
+    per site says where to look. ``barred`` profiles are left out (SQM off, when the methodology keeps
+    it from winning)."""
+    from . import head_to_head_rank
+
+    field = [[p for p in g if p.fingerprint not in barred] for g in groups]
+    played = [ps for g in field if (ps := [p for p in g if p.duels])]
+    found = next(iter(played or [g for g in field if g]), None)
+    if found is None:
+        return LabDecision(detail="the PC hasn't compared two profiles yet")
 
     def name(fp: str) -> str:
         return names[fp] if fp in names else fp[:8]
 
-    def edge(h: HeadToHead, fp: str) -> float:
-        lead = next(m.gap_pct for m in h.metrics if m.metric in h.judged_on) if h.grade else h.paint_distance_pct
-        return (lead or 0.0) * (1 if fp == h.a else -1)
-
-    if sitting not in winners:
-        unbeaten = winners - set(beaten_by)
-        if len(unbeaten) != 1:
-            why = ("no two profiles have a settled match" if not winners else
-                   "every profile that won a match also lost one" if not unbeaten else
-                   f"{len(unbeaten)} profiles won and never lost, and have not settled it between them")
-            return LabDecision(outcome="hold", detail=f"no winner yet: {why}{in_the_last(found.days)}")
-        champion = unbeaten.pop()
-    else:
-        champion, seen = sitting, {sitting}
-        while beaten_by[champion]:
-            rivals = beaten_by[champion]
-            # Several beat it: prefer one no other rival beat, then the widest paint lead.
-            champion = max(rivals, key=lambda fp: (not set(beaten_by[fp]) & set(rivals),
-                                                   edge(rivals[fp], fp), fp))
-            if champion in seen:
-                return LabDecision(outcome="tie", fingerprint=sitting, tied_with=sorted(seen - {sitting}), detail=(
-                    "the profiles beat each other in a circle on the desktop lab, so the winner stays who it was"))
-            seen.add(champion)
-
-    mine = [h for h in met if champion in (h.a, h.b)]
-    against = {h.b if h.a == champion else h.a: h for h in mine}
-    tied = sorted(fp for fp, h in against.items() if h.outcome in ("unclear", "trade_off"))
-    # The winner it replaced leads the sentence, then its longest match.
-    won = sorted((fp for fp, h in against.items() if h.winner), key=lambda fp: (fp != sitting, -against[fp].pairs, fp))
-    said = [f"beat {name(fp)} back to back: {describe(against[fp], champion)}" for fp in won[:1]]
-    said += [f"{'trades off with' if against[fp].outcome == 'trade_off' else 'not settled against'} "
-             f"{name(fp)}: {describe(against[fp], champion)}" for fp in tied]
-    return LabDecision(outcome="tie" if tied else "won", fingerprint=champion, tied_with=tied,
-                       detail="; ".join(said))
+    best = found[0]
+    if len(found) == 1:
+        return LabDecision(fingerprint=best.fingerprint, detail="the only profile that can win so far")
+    second = found[1]
+    lead = Lead(runner_up=second.fingerprint, profiles=len(found),
+                pct=round(head_to_head_rank.percent(second.behind_pct - best.behind_pct, rule), 3),
+                behind={m: round(second.behind[m] - best.behind[m], 3) for m in rule})
+    return LabDecision(fingerprint=best.fingerprint, lead=lead, detail=(
+        f"in front of {len(found) - 1} other profile{'s' if len(found) > 2 else ''} on {head_to_head_rank.label(rule)}, "
+        f"{lead.pct:.2g}% ahead of {name(second.fingerprint)}"))

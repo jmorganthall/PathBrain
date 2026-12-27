@@ -1884,11 +1884,11 @@ export type AiStreamEvent =
 // ── Crown follower ("Follow best") ─────────────────────────────────────────────────
 
 // What named a Verdict's crown: "ring" (every methodology, S20), or "pooled" on a fresh
-// install before the ring has decided anything. When the desktop lab decides: "lab" (won back
-// to back), "lab_tie" (won, but another match is too close) or "lab_hold" (no winner yet). Older checks and Verdict rows may name a
+// install before the ring has decided anything. When the desktop lab decides: "lab" (in front
+// on the PC's pairs) or "lab_hold" (nothing compared yet). Older checks and Verdict rows may name a
 // crowning policy that has since been removed ("fused", "duel", "math", "lcp_first",
 // "fcp_first"), so the field stays a string.
-export type CrownSource = "ring" | "pooled" | "lab" | "lab_tie" | "lab_hold" | string;
+export type CrownSource = "ring" | "pooled" | "lab" | "lab_hold" | string;
 
 // One crown against the field's fastest median FCP and fastest median LCP, leg by leg
 // (`pooled_field.leg_gaps`). Positive delta = slower. `clear` = the gap is past twice the
@@ -2050,19 +2050,20 @@ export interface CrownFollowStats {
 // ── The Verdict (GET /verdict) ───────────────────────────────────────────────────────
 // The one answer to "which profile is the crown": the profile Auto-apply follows, who named
 // it and why. Every view that marks a crown reads this, never a field of its own.
-// A profile that looks fast on the PC but has won no match yet.
-export interface LooksBest {
-  fingerprint: string;
-  name: string;
-  pairs: number;
+/** How far the winner is in front of the next profile. */
+export interface Lead {
+  runner_up: string;
+  pct: number;
+  /** The next one minus the winner, by measure, in its own unit (ms for FCP and LCP). */
+  behind: Record<string, number>;
+  profiles: number;
 }
 
 export interface VerdictNow {
   policy: string;
-  // null: no winner yet. With the PC deciding, that is until a profile wins a match there.
+  // null: with the PC deciding, it hasn't compared two profiles yet.
   fingerprint: string | null;
-  // The early favorites, best first; only filled while there is no winner.
-  looks_best: LooksBest[];
+  lead?: Lead; // absent: the PC doesn't decide, or there is no other profile
   source: string;
   detail: string;
   duel_champion: DuelChampion | null;
@@ -4999,16 +5000,14 @@ export interface RankRow {
   fingerprint: string;
   name: string;
   sqm_off: boolean;
-  place: number | null; // null: not ranked yet, for the reason in `waiting`
+  place: number | null; // null: no pairs link it to the ranked ones
   pairs: number;
   behind_pct: number | null; // null: not ranked yet
   behind: { measure: RankMeasure; gap: number | null }[];
-  against_best: "loses" | "wins" | "unsettled" | null; // null: they never met, or this is the best
+  against_best: "loses" | "wins" | "even" | null; // null: they never met, or this is the best
   against_best_pairs: number;
   beat: string[];
   lost_to: string[];
-  waiting: "few_pairs" | "never_met" | null;
-  pairs_needed: number;
 }
 
 /** GET /lab/grade-rule — who would win if these measures picked the winner. */
@@ -5034,7 +5033,6 @@ export interface Ranking {
   days: number;
   condition: string | null;
   pairs: number;
-  pairs_to_rank: number;
   rows: RankRow[];
 }
 
@@ -5053,15 +5051,11 @@ export interface LabMetricMatch {
 export interface LabHeadToHead {
   a: string;
   b: string;
-  grade: string[]; // the chosen grading rule. Empty: each measure judged by itself
+  grade: string[]; // the chosen grading rule. Empty: the standard one
   judged_on: string[];
   pairs: number;
-  /** The fewest that could settle it, and only if they all go one way. */
-  enough_pairs: number;
-  outcome: "won" | "trade_off" | "unclear" | "too_few_pairs";
-  winner: "a" | "b" | null;
+  leader: "a" | "b" | null; // ahead by any margin. null: exactly level
   metrics: LabMetricMatch[];
-  site_calls: { site: string; metric: string; better: "a" | "b"; gap_pct: number }[];
 }
 
 /** Every two profiles that met back to back on a PC, over the days the crown is decided from. */
@@ -5347,6 +5341,14 @@ export interface DevicesView {
 // ── The results table (GET /results-table) ──────────────────────────────────────────────
 export type ResultsMeasure = "first_paint" | "largest_paint" | "smoothness" | "wait_after_first_paint" | "longest_freeze";
 /** Where the loads were measured: the test PC, or PathBrain's own browser. */
+/** The profile the firewall is on. While a test holds the firewall, none is named. */
+export interface OnFirewall {
+  testing: boolean;
+  fingerprint: string | null; // null: a test holds it, or the firewall didn't answer
+  name: string | null;
+  is_sqm_off: boolean;
+}
+
 export type ResultsSource = "desktop" | "nas";
 
 /** `value` is the plain median. `vs_off` is the gap to SQM off on the days both were tested,

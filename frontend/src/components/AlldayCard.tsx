@@ -71,7 +71,7 @@ function Details({ view, onClose, onSave }: { view: AlldayView; onClose: () => v
             {detail.duels.map((d) => (
               <Box key={`${d.a.fingerprint}${d.b.fingerprint}${d.in_use}`} sx={{ py: 1, borderBottom: 1, borderColor: "divider" }}>
                 <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                  {d.a.name} against {d.b.name}: {d.winner === null ? "not settled" : `${d[d.winner].name} is clearly better`}
+                  {d.a.name} against {d.b.name}: {d.winner === null ? "level" : `${d[d.winner].name} is ahead`}
                 </Typography>
                 <Typography variant="body2" color="text.secondary">
                   {d.pairs} pair{d.pairs === 1 ? "" : "s"}{d.in_use ? " while the PC may have been in use, so not used to pick the winner" : ""}. {d.a.name}: {d.says || "no difference measured"}.
@@ -85,7 +85,7 @@ function Details({ view, onClose, onSave }: { view: AlldayView; onClose: () => v
             {detail.results.map((r) => (
               <Box key={`${r.rival.fingerprint}${r.in_use}`} sx={{ py: 1, borderBottom: 1, borderColor: "divider" }}>
                 <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                  {r.rival.name}: {r.winner === "rival" ? "clearly better" : r.winner === "live" ? "clearly worse" : "not settled"}
+                  {r.rival.name}: {r.winner === "rival" ? "ahead" : r.winner === "live" ? "behind" : "level"}
                 </Typography>
                 <Typography variant="body2" color="text.secondary">
                   {r.pairs} pair{r.pairs === 1 ? "" : "s"}{r.in_use ? " while the PC may have been in use, so not used to pick the winner" : ""}. {r.says.charAt(0).toUpperCase() + r.says.slice(1)}{r.says && "."}

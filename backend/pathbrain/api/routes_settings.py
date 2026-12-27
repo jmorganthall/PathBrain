@@ -25,6 +25,8 @@ from .. import refresh as refresh_mod
 from .. import ranking as ranking_mod
 from .. import why as why_mod
 from ..config_store import get_config, save_config
+from .. import coordinator
+from ..domain.results import OnFirewall
 from ..database import get_session
 from .. import frozen, job_queue
 from ..logging_config import get_logger
@@ -2938,6 +2940,21 @@ def fastest_gaps(fp: list[str] = Query(default=[]), session: Session = Depends(g
     except Exception:  # noqa: BLE001
         log.warning("fastest-gaps unavailable", exc_info=True)
         return {"fastest": None, "gaps": {}}
+
+
+@router.api_route("/settings/on-firewall", methods=["GET"], response_model=OnFirewall)
+def get_on_firewall(session: Session = Depends(get_session)) -> OnFirewall:
+    """Which profile the firewall is on. While a test holds it, none is named: the test's own
+    profile is there for a few minutes and the person's settings come back after."""
+    if coordinator.busy():
+        return OnFirewall(testing=True)
+    fp = _current_fingerprint()
+    if coordinator.busy():  # a test began while the firewall was answering
+        return OnFirewall(testing=True)
+    if fp is None:
+        return OnFirewall(testing=False)
+    return OnFirewall(testing=False, fingerprint=fp, name=profile_names.name_for(session, fp),
+                      is_sqm_off=is_sqm_off_profile(fp))
 
 
 @router.get("/settings/crown-follow")

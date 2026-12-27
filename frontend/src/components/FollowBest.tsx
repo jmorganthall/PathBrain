@@ -151,7 +151,7 @@ export default function FollowBest() {
         else if (result.on_crown)
           setSnack({ msg: "Firewall is already on the crowned profile.", sev: "success" });
         else if (result.governing_source === "lab_hold")
-          setSnack({ msg: "No profile has won a match on your PC yet, so your settings stay.", sev: "info" });
+          setSnack({ msg: "Your PC hasn't tested two profiles back to back yet, so your settings stay.", sev: "info" });
         else if (!result.crown_fingerprint)
           setSnack({ msg: "No confident crown yet — nothing to follow.", sev: "info" });
         else setSnack({ msg: "Checked.", sev: "info" });
@@ -167,7 +167,7 @@ export default function FollowBest() {
   const last = info?.status.last_result;
   // With the PC deciding, the ring's rules and the old scores' changes say nothing about the winner.
   const pcDecides = usePcDecides();
-  // No profile has won there yet: nothing is followed.
+  // The PC hasn't compared two profiles yet: nothing is followed.
   const noWinner = last?.governing_source === "lab_hold";
   // The profile the follower actually writes: the Verdict's crown. Falls back to the
   // pooled crown for a check that predates the governing fields.
@@ -374,7 +374,7 @@ export default function FollowBest() {
               churn stats count. */}
           <Box>
             <Typography variant="caption" color="text.secondary">
-              {noWinner ? "No winner yet" : followedSource.startsWith("lab") ? "Following · the winner on your PC" : followedSource === "ring"
+              {noWinner ? "Nothing to follow yet" : followedSource.startsWith("lab") ? "Following · the winner on your PC" : followedSource === "ring"
                 ? "Following · the ring's champion"
                 : followedSource === "pooled"
                   ? "Following · pooled crown (the ring has decided nothing yet)"
@@ -432,7 +432,7 @@ export default function FollowBest() {
               </>
             ) : (
               <Typography variant="body2" color="text.secondary">
-                {noWinner ? "Your settings stay as they are until a profile wins a match on your PC." : stats?.current_crown_name ||
+                {noWinner ? "Your settings stay as they are until your PC has tested two profiles back to back." : stats?.current_crown_name ||
                   stats?.current_crown_label ||
                   stats?.current_crown_fingerprint ||
                   "No confident crown yet"}

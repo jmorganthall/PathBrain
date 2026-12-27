@@ -17,21 +17,23 @@ connection. Performance on an overloaded line is not the goal.
    connected the same way, are a pair. It is written to `lab_pairs` when it is run (`lab_pairs.record`):
    which two tests, on which device, in what order and why. It never says who won. Judging reads that
    table and never works out for itself which tests belong together. Each site is compared only with itself.
-4. **A win is a calculation.** It is worked out from raw loads on every read, under the rule in
-   force. It is never a permanent fact about a profile.
-   Two kinds of rule exist: the standard one (`lab._judge`), and one Josh picks from any measure, or
-   several multiplied (`grade_rule.py`), which only decides after Josh is shown its winner and presses.
-5. **No unproven winner.** Until the pairs settle it, the answer is "not settled yet" plus the tally
-   so far, and no profile is named, not even the last one that was. The settings in use stay, and that
-   is not a win.
+4. **The winner is a calculation.** It is worked out from raw loads on every read, under the rule in
+   force. It is never a permanent fact about a profile. `head_to_head_rank.scale` puts every profile on
+   one scale from all pairs, and `lab.decide` takes the one in front.
+   The standard rule is FCP x LCP. Josh can pick any measure, or several multiplied (`grade_rule.py`),
+   which only decides after Josh is shown its winner and presses.
+5. **There is always a winner.** Whoever is in front has it, by any margin, and it moves when the lead
+   moves (Josh, 2026-12-27: "If a pair is 0.001% better, crown it. If that changes later, move it
+   back"). Switching costs nothing. Never add a minimum lead, a minimum number of pairs or a wait for
+   certainty, and never write "no winner", "not settled" or "too close". A profile that played a
+   head-to-head goes before one with only a light test.
 
 **Smoothness** is read in ms from the page fill the extension records: the wait after first paint and
-the longest freeze (`interpret/visual_fill.py`). Both are shown and can be ranked by. In the standard
-rule layout shift still stands in, until Josh chooses one of them (`lab.smoothness_metric`).
+the longest freeze (`interpret/visual_fill.py`). Both are shown and can be ranked by. The
+standard rule doesn't weigh smoothness; `lab._judge` still reads it to steer testing.
 
 The word "crown" in the code means "the profile the current rule picks from the pairs". It is an
-output of steps 3 to 5. Don't design around it, and don't use it to describe a profile that has not
-won its pairs. Tell Josh results in milliseconds per measure, not as a blended score.
+output of steps 3 to 5. Tell Josh results in milliseconds per measure, not as a blended score.
 
 **Who picks the winner today:** with `lab.decides_crown` on, the PC's pairs (`lab.decide`). With it
 off, which is only the shipped default, the older night race on the NAS (`crowning.resolve`).
@@ -137,24 +139,23 @@ docker compose up --build   # -> http://localhost:8000
 - **One rule says whether a load counts:** `lab.why_not_counted`. Every usable load counts for its
   profile; only head-to-heads may leave one out, because it has no partner
   (`test_lab_loads.py::test_a_forced_tests_loads_count_for_the_profile_but_never_in_a_head_to_head`,
-  `test_first_look.py::test_it_can_never_reach_the_crown`).
+  `test_first_look.py::test_it_can_never_pass_for_a_head_to_head`).
 - **Pairs stay fair:** same device, same connection, same way of opening pages, same load on the
   line, close in time, equal numbers of loads (`lab_pairs.py`, `test_lab_flags.py`,
   `test_lab.py::test_loaded_and_ordinary_windows_never_mix`).
 - **Measures are judged apart** (`test_lab.py::test_each_metric_is_judged_on_its_own_and_a_split_is_a_trade_off`).
-  Only a rule Josh chose may combine them, and nothing changes the rule in force but Josh's press
+  What a person is shown and what wins is the rule in force, and nothing changes the rule in force but Josh's press
   (`grade_rule.use`, `test_head_to_head_rank.py`).
 - **Store no derived result.** A cache is fine if it can be emptied safely. A new measure is one
   reader in `lab._FROM_RECORD` and one name in `domain/lab.py`, and re-judges all past pairs.
-- **A winner is shown with its rule and its tally.** Too few pairs, a tie and a trade-off are said as
-  such, with their size (`test_lab_verdict.py`). An undecided match shows its running score under the
-  rule in force and the fewest pairs still needed (`HeadToHead.enough_pairs`,
-  `test_lab.py::test_an_undecided_match_says_the_fewest_pairs_that_could_settle_it`).
+- **A winner is shown with its rule and its lead** in ms per measure (`Verdict.lead`,
+  `test_lab_verdict.py`). `HeadToHead.leader` is who is ahead in one match; `winner` is the stricter
+  test, which only steers testing.
 - **One read says who wins:** `verdict.current()` or `GET /api/verdict`. A page or engine doesn't work
   out its own winner (`test_archguard_chain.py`). A ranking by another rule is fine, if it names the
   rule and moves nothing.
 - **Only Auto-apply leaves a new profile on the firewall by itself** (`crown_follower.py`, off by
-  default), and only one that has won a match on the PC. Every other test puts the settings back.
+  default): whoever is in front on the PC, by any margin. Every test puts the settings back.
 - **Unmeasurable is absent, never 0**
   (`test_methodology.py::test_unmeasurable_crown_metric_is_quarantined`).
 
