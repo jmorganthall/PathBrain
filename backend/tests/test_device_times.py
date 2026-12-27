@@ -207,3 +207,28 @@ def test_a_timed_tests_countdown_runs_to_the_end_of_its_last_round(client, monke
     assert job["eta_ms"] == pytest.approx(400_000, abs=3_000) and job["window_ms"] == pytest.approx(1_000_000, abs=5_000)
     with session_scope() as s:
         s.query(CurrentTest).delete()
+
+
+def test_a_look_at_the_devices_page_never_reads_the_whole_run_history(client):
+    """It did, once per PC, and took seconds on a NAS with 47,000 runs. Each lookup of past
+    rounds has to start from the few runs with page loads, through an index."""
+    from sqlalchemy import event
+
+    from pathbrain.database import engine
+
+    seen = []
+    listen = lambda conn, cur, statement, params, ctx, many: seen.append((statement, params))
+    event.listen(engine, "before_cursor_execute", listen)
+    try:
+        for i in range(2):
+            _round(f"PC-{i}", 5)
+        seen.clear()
+        assert client.get("/api/devices").status_code == 200
+    finally:
+        event.remove(engine, "before_cursor_execute", listen)
+    with engine.connect() as conn:
+        for statement, params in seen:
+            if "FROM runs" not in statement:
+                continue
+            steps = [row[-1] for row in conn.exec_driver_sql("EXPLAIN QUERY PLAN " + statement, params)]
+            assert not [s for s in steps if s.startswith("SCAN runs") and "INDEX" not in s], (statement, steps)

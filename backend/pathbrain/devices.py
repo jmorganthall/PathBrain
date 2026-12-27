@@ -29,8 +29,10 @@ SERVER_MEASURES = {"browser": "page loads (headless browser)", "icmp": "ping", "
 def _server(session: Session, cfg: LabConfig) -> TestDevice:
     running = session.scalars(select(Run).where(Run.status == RunStatus.RUNNING)
                               .order_by(Run.started_at.desc()).limit(1)).first()
-    tests, last = session.execute(
-        select(func.count(Run.id), func.max(Run.finished_at)).where(Run.status == RunStatus.COMPLETE)).one()
+    # Both from the index on status and time: the latest finish over every run reads the whole table.
+    tests = session.scalar(select(func.count()).select_from(Run).where(Run.status == RunStatus.COMPLETE)) or 0
+    last = session.scalar(select(Run.finished_at).where(Run.status == RunStatus.COMPLETE)
+                          .order_by(Run.created_at.desc()).limit(1))
     state = "idle"
     if running is not None:
         state = "waiting" if desktop.turn_run_id() == running.id else "measuring"
