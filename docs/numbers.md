@@ -54,6 +54,7 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 | Wait after a page has loaded, for late paints, in ms | 3000 | `config_store.DEFAULT_CONFIG.lab.pages.settle_ms` | About half of a test's time |
 | Leave a page sooner, once nothing on it changed for this long, in ms | 0 | `config_store.DEFAULT_CONFIG.lab.pages.quiet_ms` | 0 is off: every page gets the whole wait. Stays off until stored loads show it changes no result |
 | Longest a loaded page may take to answer the extension, in ms | 5000 | `config_store.DEFAULT_CONFIG.lab.pages.answer_ms` | Longer is left out as not finished |
+| Longest between two looks at a page, on average, for its smoothness to count, in ms | 500 | `interpret.visual_fill.MOST_BETWEEN_MS` | A heavy page is looked at less often, so a freeze can be off by about this much |
 | Share of the view that counts as filled | 0.9 | `interpret.visual_fill.FILLED` | Wait after FCP and longest freeze stop here. People call a page loaded at about this much |
 | How close to the best PC counts as equally good | 0.9 | `desktop.AS_GOOD` | Keeps two alike PCs from trading places |
 

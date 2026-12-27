@@ -17,14 +17,18 @@ from ..domain.lab import Fill, LabRecord
 
 #: The share of the final view at which a page counts as filled.
 FILLED = 0.9
+#: Seen less often than this on average, a load's fill isn't read: a freeze could be off by as much.
+MOST_BETWEEN_MS = 500.0
 
 
 def after_first_paint(rec: LabRecord) -> Optional[Fill]:
     """One load's fill, or None when it can't be judged: no fill or first paint was recorded, or
     the watching stopped (a click, a scroll, the 10 s limit) before the page had finished loading,
-    so the last sample isn't the finished view."""
+    so the last sample isn't the finished view, or the page was seen too seldom to tell."""
     fill, start, loaded = rec.fill, rec.fcp_ms, rec.load_event_ms
     if fill is None or start is None or loaded is None or not fill.samples or fill.end_ms < loaded:
+        return None
+    if fill.end_ms - start > MOST_BETWEEN_MS * fill.taken:
         return None
     share, at, wait, freeze, moved = 0.0, start, 0.0, 0.0, start
     for t, now in fill.samples:

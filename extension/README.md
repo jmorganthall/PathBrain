@@ -29,18 +29,18 @@ Nothing else: no page content, titles, cookies or full addresses.
 
 ### Visual fill
 
-About ten times a second for the first 10 seconds, `lib/fill.js` looks at a 16 by 10 grid of points
+From first paint, up to ten times a second until 10 seconds after the start, `lib/fill.js` looks at an 8 by 5 grid of points
 on screen and notes what is painted at each. When the page is left, every sample is compared with
 the last one, and only the result is kept: at each time, the share of the finished view already in
 place. What was on screen never leaves the page. It stops at the first click, key press or scroll,
 because after that the view isn't the load's. No screenshots, and no extra permission.
 
-Checked against Chromium's own screen frames on four local pages (even, all at once, a long pause,
-text arriving in steps): the average wait came out within 5% and the share filled within 0.05 on
-average. Each sample took about 2 ms on those simple pages; `fill.cost_ms` records the real cost on
-every load. Sampling never takes more than about a twentieth of the page's time, and a sample is
-dropped once it has taken 30 ms. A page where that happens twice gets no fill at all, so the recorder
-doesn't distort the timings beside it. Two known limits: a CSS background image counts as painted
+Looking waits for the page's spare moments (400 ms at most), never takes more than about a twentieth of
+its time, and never more than about 8 ms in one go: a sample of a slow page is spread over several frames, and the next one waits longer. So a slow
+page is seen less often. PathBrain leaves its smoothness out when it was seen less than twice a second
+(`interpret/visual_fill.py`). `fill.cost_ms` records the real cost on every load. Up to 0.9.0 the grid
+was 16 by 10 and a page with two samples over 30 ms got no fill at all, which left out almost every
+heavy page. Two known limits: a CSS background image counts as painted
 once its element is there, and a rotating banner never settles.
 
 Records waiting to upload keep these lists for the first 500; past that they wait without them, so

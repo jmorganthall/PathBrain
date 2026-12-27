@@ -1,8 +1,8 @@
 /*
  * PathBrain Field Recorder — visual fill: how the part of the page you can see fills in.
  *
- * What is on screen is sampled at a grid of points about ten times a second for the first
- * ten seconds. Each point gets a look: a short hash of the text, image or color block showing
+ * From first paint, what is on screen is sampled at a grid of points up to ten times a second,
+ * until ten seconds after the start. Each point gets a look: a short hash of the text, image or color block showing
  * there and where it sits. When the page is left, every sample is compared with the last one,
  * so each sample becomes one number: the share of the finished view already in its final place.
  * This is Speed Index's idea (progress toward the final frame) without taking screenshots.
@@ -16,16 +16,18 @@
 (function (root) {
   "use strict";
 
-  const FILL_VERSION = 1;
-  const COLS = 16;
-  const ROWS = 10;
+  const FILL_VERSION = 2;
+  const COLS = 8;
+  const ROWS = 5;
   const EVERY_MS = 100;
   /** Sampling may take at most one part in this many of the page's time: a slow sample is
    *  followed by a longer wait. */
   const MAX_SHARE = 20;
-  /** A sample is dropped once it has taken this long: at 50 ms it would be a long task of its
-   *  own and show up in the page's timings. After the second, this page's fill isn't measured. */
-  const TOO_SLOW_MS = 30;
+  /** The most of a sample done in one go. The rest waits for the next frame, so that looking never
+   *  becomes a long task of its own or holds up the page's drawing. */
+  const SLICE_MS = 8;
+  /** Looking waits for a moment when the page has nothing to do, but no longer than this. */
+  const BUSY_MS = 400;
   /** Elements looked at under one point before calling it empty. */
   const MAX_DEPTH = 12;
 
@@ -106,20 +108,19 @@
     return stack;
   }
 
-  /** The wait after a sample that cost ``ms``, or null when it's time to give up. */
-  function nextWait(ms, slowBefore) {
-    if (ms > TOO_SLOW_MS && slowBefore > 0) return null;
+  /** The wait after a sample that cost ``ms``. */
+  function nextWait(ms) {
     return Math.max(EVERY_MS, ms * (MAX_SHARE - 1));
   }
 
-  /** One sample: a look per grid point, 0 where nothing is painted. Null when it took too long. */
-  function lookAtPage(doc, win) {
+  /** One sample, a slice at a time: ``step(ms)`` looks at points for that long and says
+   *  whether that was all. ``looks`` holds a look per grid point, 0 where nothing is painted. */
+  function startLook(doc, win) {
     const looks = new Array(COLS * ROWS).fill(0);
-    if (!doc.body) return looks;
-    const began = win.performance.now();
     const seen = new Map(); // one element often covers many points
     const w = win.innerWidth;
     const h = win.innerHeight;
+    let at = 0;
     function lookOf(el) {
       let look = seen.get(el);
       if (look !== undefined) return look;
@@ -133,29 +134,37 @@
       seen.set(el, look);
       return look;
     }
-    for (let r = 0; r < ROWS; r++) {
-      for (let c = 0; c < COLS; c++) {
-        if (win.performance.now() - began > TOO_SLOW_MS) return null;
-        const x = (c + 0.5) * (w / COLS);
-        const y = (r + 0.5) * (h / ROWS);
-        // The top element usually answers, and asking for it alone costs half as much.
-        const top = doc.elementFromPoint(x, y);
-        if (!top || top === doc.body || top === doc.documentElement) continue;
-        let look = top.shadowRoot ? 0 : lookOf(top);
-        if (look === 0) {
-          const stack = stackAt(doc, x, y);
-          for (let d = 0; d < stack.length && d < MAX_DEPTH && look === 0; d++) look = lookOf(stack[d]);
-        }
-        looks[r * COLS + c] = look;
+    function lookAt(i) {
+      const x = ((i % COLS) + 0.5) * (w / COLS);
+      const y = (Math.floor(i / COLS) + 0.5) * (h / ROWS);
+      // The top element usually answers, and asking for it alone costs half as much.
+      const top = doc.elementFromPoint(x, y);
+      if (!top || top === doc.body || top === doc.documentElement) return 0;
+      let look = top.shadowRoot ? 0 : lookOf(top);
+      if (look === 0) {
+        const stack = stackAt(doc, x, y);
+        for (let d = 0; d < stack.length && d < MAX_DEPTH && look === 0; d++) look = lookOf(stack[d]);
       }
+      return look;
     }
-    return looks;
+    return { looks, step(ms) {
+      if (!doc.body) return true;
+      const began = win.performance.now();
+      while (at < looks.length) {
+        looks[at] = lookAt(at);
+        at += 1;
+        if (win.performance.now() - began >= ms) break;
+      }
+      return at === looks.length;
+    } };
   }
 
   /**
-   * Sample until ``windowMs``, the first input or scroll (the view is no longer the load's), or
-   * ``stop()``. Samples are taken just after a frame is drawn, so a hidden tab, which draws
-   * none, adds none. ``stop(reason)`` returns the fill.
+   * Sample from first paint until ``windowMs``, the first input or scroll (the view is no longer the
+   * load's), or ``stop()``. Nothing is looked at before first paint, so looking can't delay it.
+   * Samples are taken after a frame is drawn, so a hidden tab, which draws none, adds none, and in the
+   * page's spare time, so they don't hold up its own work.
+   * ``stop(reason)`` returns the fill.
    */
   function watch(win, windowMs) {
     const doc = win.document;
@@ -163,8 +172,8 @@
     const snapshots = [];
     let cost = 0;
     let endedBy = null;
-    let slow = 0;
     let changedAt = 0;
+    let look = null; // the sample being taken: {t, cost, looks, step}
     const inputs = ["keydown", "pointerdown", "wheel", "touchstart", "scroll"];
     const onInput = () => end("input");
 
@@ -173,37 +182,42 @@
       endedBy = reason;
       for (const t of inputs) win.removeEventListener(t, onInput, { capture: true });
     }
-    function sample() {
+    function sample(idle) {
       if (endedBy !== null) return;
       const t = perf.now();
       if (t > windowMs) { end("window"); return; }
+      let done = true;
       try {
-        const looks = lookAtPage(doc, win);
-        const last = snapshots[snapshots.length - 1];
-        if (looks && (!last || looks.some((look, i) => look !== last.looks[i]))) changedAt = t;
-        if (looks) snapshots.push({ t, looks });
-      } catch (_e) { /* a page mid-teardown: skip this sample */ }
+        if (!look) look = Object.assign(startLook(doc, win), { t, cost: 0 });
+        done = look.step(idle.didTimeout ? SLICE_MS : Math.min(SLICE_MS, idle.timeRemaining()));
+      } catch (_e) { look = null; } // a page mid-teardown: skip this sample
       const took = perf.now() - t;
       cost += took;
-      const wait = nextWait(took, slow);
-      if (took > TOO_SLOW_MS) slow += 1;
-      if (wait === null) { snapshots.length = 0; end("slow"); return; } // no fill beats a disturbed page
+      if (!look) { win.setTimeout(next, EVERY_MS); return; }
+      look.cost += took;
+      if (!done) { next(); return; }
+      const last = snapshots[snapshots.length - 1];
+      if (!last || look.looks.some((v, i) => v !== last.looks[i])) changedAt = t;
+      snapshots.push({ t: look.t, looks: look.looks });
+      const wait = nextWait(look.cost);
+      look = null;
       win.setTimeout(next, wait);
     }
     function next() {
       if (endedBy !== null) return;
-      win.requestAnimationFrame(() => {
-        const ch = new win.MessageChannel();
-        ch.port1.onmessage = () => { ch.port1.close(); sample(); };
-        ch.port2.postMessage(0);
-      });
+      win.requestAnimationFrame(() => win.requestIdleCallback(sample, { timeout: BUSY_MS }));
     }
     for (const t of inputs) win.addEventListener(t, onInput, { capture: true, passive: true });
-    next();
+    const paints = new win.PerformanceObserver((list) => {
+      if (!list.getEntries().some((e) => e.name === "first-contentful-paint")) return;
+      paints.disconnect();
+      next();
+    });
+    paints.observe({ type: "paint", buffered: true });
     return { changedAt: () => changedAt, stop(reason) { end(reason); return summarize(snapshots, endedBy, cost); } };
   }
 
-  const api = { FILL_VERSION, COLS, ROWS, EVERY_MS, TOO_SLOW_MS, hash, nextWait, summarize, watch };
+  const api = { FILL_VERSION, COLS, ROWS, EVERY_MS, SLICE_MS, BUSY_MS, hash, nextWait, summarize, watch };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.PathBrainFill = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
