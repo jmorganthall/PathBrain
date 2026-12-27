@@ -461,7 +461,45 @@ test("a round on a locked computer that drew nothing tells PathBrain it can't me
   await until(() => s.calls.some((c) => /locked_ok=false/.test(c.url)));
   assert.ok(s.calls.some((c) => /locked_ok=false/.test(c.url)));
   assert.equal(s.lab.drew([{ record: { flags: ["no_page"] } }]), null, "nothing arrived, so nothing learned");
-  assert.equal(s.lab.drew([{ record: { flags: ["site_error"] } }]), true);
+  assert.equal(s.lab.drew([{ record: { flags: ["site_error"], fcp_ms: 2 } }]), true);
+  assert.equal(s.lab.drew([{ record: { flags: ["timeout"] } }]), null, "a frozen page says nothing about drawing");
+});
+
+/** An idle PC's ordinary round over reddit, wikipedia and youtube. ``frozen`` sites load and then never answer. */
+function ordinary(frozen = []) {
+  const s = forced((host) => ({ record: rec(host, 1), hidden: false }));
+  s.env.json = { open: true, window_id: 4, sites: ["reddit.com", "wikipedia.org", "youtube.com"], loads_per_site: 1 };
+  s.env.idle = "idle";
+  s.lab.SETTINGS.answer_ms = [100, 0, 100];
+  let at = null;
+  const { update, sendMessage } = s.chrome.tabs;
+  s.chrome.tabs.update = async (id, to) => { if (to.url && to.url.startsWith("https")) at = new URL(to.url).hostname; return update(id, to); };
+  s.chrome.tabs.sendMessage = async (...a) => frozen.includes(at) ? new Promise(() => {}) : sendMessage(...a);
+  return s;
+}
+const sent = (s) => JSON.parse(posts(s, "/api/lab/samples")[0].init.body).records.map((r) => [r.host, r.flags]);
+
+test("a page that never answers costs one load: the round goes on in a fresh tab", async () => {
+  const s = ordinary(["reddit.com"]);
+  s.listeners.alarm({ name: "pathbrain-lab" });
+  await until(() => posts(s, "/api/lab/samples").length);
+  assert.deepEqual(sent(s), [["reddit.com", ["timeout"]], ["wikipedia.org", []], ["youtube.com", []]]);
+  assert.equal(s.env.did.filter(([what]) => what === "attach").length, 2, "one tab to start, one after the frozen page");
+  await s.settle();
+  assert.match(s.store.lab_status.message, /Measured 2 page load.*1 not counted: reddit\.com \(didn't finish loading in time\)/);
+  assert.equal(s.env.closed, true);
+});
+
+test("a round stops once PathBrain has gone on without it, and still sends what it measured", async () => {
+  const s = ordinary();
+  const told = s.chrome.tabs.sendMessage;
+  s.chrome.tabs.sendMessage = async (...a) => { s.env.json = { open: false }; return told(...a); }; // closed during the first page
+  s.listeners.alarm({ name: "pathbrain-lab" });
+  await until(() => posts(s, "/api/lab/samples").length);
+  assert.deepEqual(sent(s), [["reddit.com", []]]);
+  assert.ok(s.calls.some((c) => /measuring=4&page=2&pages=3/.test(c.url)), "says how far it is before each page");
+  await s.settle();
+  assert.match(s.store.lab_status.message, /The last 2 weren't measured: the round had to end early/);
 });
 
 /** A lab PC that is offered version 0.9.1 at its next ask, with updating set up. */
