@@ -1,7 +1,7 @@
 """What each profile does well and badly: one row per profile, opening to its sites.
 
 Two places measure page loads, and they are never mixed in one table: the desktop lab
-(`lab_loads`) and PathBrain's own browser on the NAS, whose per-site loads are read from each
+(`_desktop`) and PathBrain's own browser on the NAS, whose per-site loads are read from each
 run's raw once and kept (`read_in`).
 
 On the PC, each profile also carries its place and its paints on the winner's own scale
@@ -138,20 +138,52 @@ def _nas(session: Session, since: datetime) -> tuple[list[Load], int]:
 # ── Loads from the desktop ────────────────────────────────────────────────────────────
 
 
+#: Each finished test's counted loads, with what they were read from: page loads are append-only, so
+#: they hold until another load arrives for that test or its run is changed. Only what the last read
+#: asked for is kept.
+_tests: dict[int, tuple[tuple, list[Load]]] = {}
+
+
 def _desktop(session: Session, days: int, smoothness: str | None) -> list[Load]:
-    """`lab_loads`' counted loads, one entry per measure. Loads made while someone may have been
-    using the PC are shown too, and compared only with SQM off's made the same way."""
-    metric_of: dict[Measure, str | None] = {m: m for m in MEASURES}
-    metric_of["smoothness"] = smoothness
-    stored = lab_loads.stored(session, days=days)
-    return [
-        Load(row.fingerprint, row.site, x.run_id, x.at.date(), {m: x.value}, forced=x.forced,
-             machine=f"{x.device or ''}|{x.link or ''}{'|in use' if x.any_time else ''}")
-        for m, metric in metric_of.items() if metric
-        for condition in (lab.CROWN_CONDITION, lab.IN_USE)
-        for row in lab_loads.every_load(session, metric, days=days, condition=condition, rows=stored).rows
-        for x in row.loads
-    ]
+    """Every load that counts (`lab.why_not_counted`), in one entry with all its measures. Loads made
+    while someone may have been using the PC are shown too, and compared only with SQM off's made the
+    same way."""
+    global _tests
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    counted = (LabSample.received_at >= since, LabSample.trial.is_(False))
+    unstamped = lab.sites_before_stamps(session)
+    keys = {rid: (*key, smoothness, *unstamped) for rid, *key in session.execute(
+        select(Run.id, Run.status, Run.finished_at, effective_fingerprint(), func.count(LabSample.id), func.max(LabSample.id))
+        .join(LabSample, LabSample.run_id == Run.id).where(Run.status.in_(lab.FINISHED), *counted).group_by(Run.id))}
+    had = _tests
+    now = {rid: had[rid] for rid, key in keys.items() if rid in had and had[rid][0] == key}
+    new = [rid for rid in keys if rid not in now]
+    for i in range(0, len(new), 200):
+        batch = new[i:i + 200]
+        now.update({rid: (keys[rid], []) for rid in batch})
+        rows = session.execute(
+            select(LabSample, Run, effective_fingerprint()).join(Run, LabSample.run_id == Run.id)
+            .where(Run.id.in_(batch), *counted).order_by(LabSample.id)).all()
+        for sample, run, fp in lab.once(rows):
+            if (load := _load(sample, run, fp, smoothness, unstamped)) is not None:
+                now[run.id][1].append(load)
+    _tests = now
+    return [load for rid in sorted(now) for load in now[rid][1]]
+
+
+def _load(sample: LabSample, run: Run, fp: str | None, smoothness: str | None, unstamped: list[str]) -> Load | None:
+    """One stored page load, or None when it doesn't count, was made on a loaded line, or measured nothing."""
+    rec, condition = sample.record, lab.load_condition(run, sample)
+    if condition not in (lab.CROWN_CONDITION, lab.IN_USE) or lab.why_not_counted(rec, run, fp) or not fp:
+        return None
+    at = lab._parse(rec.recorded_at)
+    metric_of: dict[Measure, str | None] = {**{m: m for m in MEASURES}, "smoothness": smoothness}
+    values = {m: float(v) for m, metric in metric_of.items() if metric and (v := lab._FROM_RECORD[metric](rec)) is not None}
+    if at is None or not values:
+        return None
+    return Load(fp, lab._site_of(rec.host, sample.sites or unstamped), run.id, at.date(), values,
+                forced=run.status == RunStatus.FORCED,
+                machine=f"{sample.device or ''}|{sample.link or ''}{'|in use' if sample.any_time else ''}")
 
 
 # ── Judging ───────────────────────────────────────────────────────────────────────────
@@ -202,6 +234,7 @@ def _measure(loads: list[Load], m: Measure, sites: list[str]):
         (fp, site): {rid: median(vs) - typical[site, day[rid]] for rid, vs in runs.items()
                      if (site, day[rid]) in typical}
         for (fp, site), runs in tests.items()}
+    off = sorted({fp for fp, _s in tests if is_sqm_off_profile(fp)})
     # Averaged over the sites, for the tests that loaded every one of them.
     whole: dict[str, dict[int, float]] = {}
     for fp in {fp for fp, _s in tests}:
@@ -216,7 +249,7 @@ def _measure(loads: list[Load], m: Measure, sites: list[str]):
     for (fp, site), gaps in away.items():
         if not is_sqm_off_profile(fp):
             per_site[fp, site] = against_off(
-                gaps, [g for (f, s), g in away.items() if s == site and is_sqm_off_profile(f)])
+                gaps, [away[f, site] for f in off if (f, site) in away])
         per_site[fp, site].value = median(values[fp, site])
     per_profile: dict[str, Reading] = defaultdict(Reading)
     for fp, gaps in whole.items():
@@ -224,7 +257,7 @@ def _measure(loads: list[Load], m: Measure, sites: list[str]):
         if len(medians) < len(sites):
             continue  # an average over fewer sites is not the same number
         if not is_sqm_off_profile(fp):
-            per_profile[fp] = against_off(gaps, [g for f, g in whole.items() if is_sqm_off_profile(f)])
+            per_profile[fp] = against_off(gaps, [whole[f] for f in off])
         per_profile[fp].value = mean(medians)
     return per_profile, per_site
 

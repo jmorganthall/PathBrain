@@ -142,6 +142,31 @@ def test_the_desktop_table_and_the_test_in_progress(client, _clean):
     assert body["running"] == now
 
 
+def test_a_finished_test_is_read_once_and_again_when_it_changes(client, _clean, monkeypatch):
+    """Josh's table took 6 to 12 s, because every view read every page load again, once per measure."""
+    def loads():
+        with session_scope() as s:
+            return {r.fingerprint: r.loads for r in results_table.build(s, source="desktop").rows}
+
+    with session_scope() as s:
+        one, two = _run(s, "rt-once"), _run(s, "rt-again", RunStatus.PC_ONLY)
+        _desktop(s, one, 400)
+        _desktop(s, two, 500)
+        two_id = two.id
+    assert loads() == {"rt-once": 3, "rt-again": 3}
+    read, really = [], results_table._load
+    monkeypatch.setattr(results_table, "_load", lambda sample, *a: read.append(sample.run_id) or really(sample, *a))
+    assert loads() == {"rt-once": 3, "rt-again": 3} and read == []
+    with session_scope() as s:
+        s.add(LabSample(run_id=two_id, seq=9, record=LabRecord(
+            v=1, host="rt-news.example", recorded_at=(s.get(Run, two_id).started_at + timedelta(minutes=1, seconds=9)).isoformat(),
+            fcp_ms=200, lcp_ms=700, cls=0.1)))
+    assert loads() == {"rt-once": 3, "rt-again": 4} and set(read) == {two_id}
+    with session_scope() as s:
+        s.get(Run, two_id).status = RunStatus.FAILED
+    assert loads() == {"rt-once": 3}
+
+
 def test_a_runs_raw_is_read_in_once_and_never_while_measuring(client, _clean, monkeypatch):
     raw = {"iterations": [{"urls": {"https://www.reddit.com/": {
         "nav": {"startTime": 0, "responseStart": 50, "loadEventEnd": 900},
