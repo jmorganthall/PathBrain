@@ -70,7 +70,7 @@ def _by_profile(stored: Counter[str], left_out: dict[tuple[str, str], Counter[st
 
 
 def stored(session: Session, *, days: int, now: datetime | None = None) -> StoredLoads:
-    """The last ``days`` of loads as stored, for reading more than one metric from them."""
+    """The last ``days`` of loads as stored."""
     since = (now or datetime.now(timezone.utc)) - timedelta(days=days)
     return [(sample, run, fp) for sample, run, fp in session.execute(
         select(LabSample, Run, effective_fingerprint().label("fp"))
@@ -94,20 +94,17 @@ def raw(session: Session, *, after: int, limit: int, run_id: int | None = None) 
 
 
 def every_load(session: Session, metric: str, *, days: int = 7, condition: str | None = None,
-               fingerprints: Collection[str] | None = None, now: datetime | None = None,
-               rows: StoredLoads | None = None) -> LabLoads:
-    """Every load of the last ``days`` under one load ``condition`` (None: an ordinary link).
-    ``rows`` are those days' loads when the caller has them (`stored`)."""
+               fingerprints: Collection[str] | None = None, now: datetime | None = None) -> LabLoads:
+    """Every load of the last ``days`` under one load ``condition`` (None: an ordinary link)."""
     readers = lab._FROM_RECORD
     if metric not in readers:
         raise MetricRefused(f"the lab reads no {metric!r} from a page load; it reads {', '.join(readers)}")
     unstamped = lab.sites_before_stamps(session)
-    rows = stored(session, days=days, now=now) if rows is None else rows
     loads: dict[tuple[str, str], list[LabLoad]] = defaultdict(list)
     unmeasured: Counter[tuple[str, str]] = Counter()
     seen: Counter[str] = Counter()
     left_out: dict[tuple[str, str], Counter[str]] = defaultdict(Counter)
-    for sample, run, fp in lab.once(rows):
+    for sample, run, fp in lab.once(stored(session, days=days, now=now)):
         if not fp or (fingerprints and fp not in fingerprints) or lab.load_condition(run, sample) != condition:
             continue
         rec = sample.record
