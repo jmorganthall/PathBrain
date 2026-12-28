@@ -11,7 +11,7 @@ const vm = require("node:vm");
 
 const DIR = path.join(__dirname, "..");
 
-function sandbox({ status = 200, granted = true, missing = [] } = {}) {
+function sandbox({ status = 200, granted = true } = {}) {
   const alarms = {};
   const env = { cpu: 0.1, idle: "active", badge: "", json: {}, session: {}, pages: [], reloads: 0, opened: [] };
   const scripts = new Set();
@@ -53,12 +53,12 @@ function sandbox({ status = 200, granted = true, missing = [] } = {}) {
   ctx.navigator = { onLine: true };
   ctx.globalThis = ctx;
   ctx.self = { addEventListener() {}, clients: { matchAll: async () => env.pages } };
-  ctx.importScripts = (...files) => { for (const f of files) if (missing.includes(f)) throw new Error("NetworkError"); else vm.runInContext(fs.readFileSync(path.join(DIR, f), "utf8"), ctx); };
+  ctx.importScripts = (...files) => { for (const f of files) vm.runInContext(fs.readFileSync(path.join(DIR, f), "utf8"), ctx); };
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(DIR, "background.js"), "utf8"), ctx);
   const send = (msg) => listeners.message(msg, { id: "me" });
   const settle = () => new Promise((r) => setTimeout(r, 30));
-  return { chrome, lab: ctx.PathBrainLab, update: ctx.PathBrainUpdate, env, store, calls, send, settle, listeners, alarms, scripts, answer: (code) => { status = code; } };
+  return { chrome, lab: ctx.PathBrainLab, env, store, calls, send, settle, listeners, alarms, scripts, answer: (code) => { status = code; } };
 }
 
 const rec = (host, i) => ({ v: 2, host, recorded_at: new Date(i * 1000).toISOString(), nav_type: "navigate",
@@ -508,53 +508,6 @@ test("a round stops once PathBrain has gone on without it, and still sends what 
   assert.match(s.store.lab_status.message, /The last 2 weren't measured: the round had to end early/);
 });
 
-/** A lab PC that is offered version 0.9.1 at its next ask, with updating set up. */
-function offered(more = {}) {
-  const s = sandbox();
-  Object.assign(s.store, { upload: { server: "http://pb.lan:8000", token: "t" }, lab: { enabled: true, device: "PC" } }, more);
-  s.env.json = { open: false, extension_update: "0.9.1", version: "0.9.1", files: [] };
-  s.installs = 0;
-  Object.assign(s.update, { access: async () => "on", folder: async () => ({}), problem: () => null, genuine: async () => {}, install: async () => { s.installs += 1; } });
-  s.ask = async () => { s.listeners.alarm({ name: "pathbrain-lab" }); await s.settle(); };
-  return s;
-}
-
-test("an offered version is installed, and the extension reloads", async () => {
-  const s = offered();
-  await s.ask();
-  assert.equal(s.calls.at(-1).url, "http://pb.lan:8000/api/lab/extension/files");
-  assert.deepEqual([s.installs, s.env.reloads, s.store.update_status.state], [1, 1, "installed"]);
-});
-
-test("no update while a Run now goes on, or while a page of the extension is open", async () => {
-  const running = offered({ lab_run: { on: true, away: false, rounds: 0, pages: 0, message: "" } });
-  await running.ask();
-  const open = offered();
-  open.env.pages = [{}];
-  await open.ask();
-  assert.deepEqual([running.installs, running.env.reloads, open.installs, open.env.reloads], [0, 0, 0, 0]);
-});
-
-test("a failed update says why, doesn't reload, and isn't tried again at every ask", async () => {
-  const s = offered();
-  s.update.genuine = async () => { throw new Error("background.js isn't the published one, so it was refused."); };
-  await s.ask();
-  assert.match(s.store.update_status.message, /refused/);
-  s.update.genuine = async () => {};
-  await s.ask();
-  assert.deepEqual([s.installs, s.env.reloads], [0, 0]);
-});
-
-test("without access to its folder it asks its owner instead", async () => {
-  const s = offered();
-  s.update.access = async () => "ask";
-  s.env.json.report_due = true;
-  await s.ask();
-  assert.equal(s.store.update_status.state, "waiting");
-  assert.equal(s.installs, 0);
-  assert.ok(s.calls.some((c) => c.url.includes("/api/lab/ping") || c.url.endsWith("/api/lab/machine")), "it still does its other work");
-});
-
 test("a first install goes on to connecting; an update, or a browser already connected, doesn't", async () => {
   for (const [reason, upload, opened] of [["install", null, ["http://nas:8000/devices?connect=1"]], ["update", null, []],
     ["install", { server: "http://nas:8000", token: "t" }, []]]) {
@@ -674,17 +627,15 @@ test("a page is left once it is quiet, and one that can't say gets the whole wai
   }
 });
 
-test("without its updater, taken away by a virus scanner, the extension still starts, asks for work and says it can't update", async () => {
-  const s = sandbox({ missing: ["lib/update.js"] });
-  Object.assign(s.store, { upload: { server: "http://pb:8000", token: "t" }, lab: { enabled: true, device: "PC" }, sites: ["reddit.com"],
-    update_status: { at: new Date().toISOString(), version: "0.9.9", message: "Not updated", state: "failed" } });
-  s.env.json = { open: false, extension_update: "0.9.9" };
+test("it never fetches program files or reloads itself, whatever version PathBrain offers", async () => {
+  const s = sandbox();
+  Object.assign(s.store, { upload: { server: "http://pb.lan:8000", token: "t" }, lab: { enabled: true, device: "PC" } });
+  s.env.json = { open: false, extension_update: "99.0.0" };
   s.listeners.alarm({ name: "pathbrain-lab" });
   await s.settle();
-  const ask = s.calls.find((c) => c.url.includes("/api/lab/window"));
-  assert.match(ask.url, /updates=none/);
+  assert.match(s.calls[0].url, /updates=none/);
+  assert.equal(s.calls.some((c) => c.url.includes("/extension/files")), false);
   assert.equal(s.env.reloads, 0);
-  s.send({ type: "pb-update-now" });
-  await s.settle();
-  assert.match(s.store.update_status.message, /updater file is missing/);
+  const code = fs.readdirSync(DIR, { recursive: true }).filter((f) => /\.js$/.test(f) && !/^(test|node_modules)/.test(f));
+  for (const f of code) assert.doesNotMatch(fs.readFileSync(path.join(DIR, f), "utf8"), /createWritable|showDirectoryPicker|runtime\.reload/, f);
 });

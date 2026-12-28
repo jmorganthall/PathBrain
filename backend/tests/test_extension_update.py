@@ -65,7 +65,7 @@ def test_the_files_are_this_builds_extension_with_its_commit(client):
     assert r.status_code == 200, r.text
     body = r.json()
     files = {f["path"]: f for f in body["files"]}
-    assert {"manifest.json", "background.js", "lib/update.js", "options.html"} <= files.keys()
+    assert {"manifest.json", "background.js", "lib/lab.js", "options.html"} <= files.keys()
     assert not any(p.startswith("test/") or p.endswith(".cmd") or p == "pathbrain.json" for p in files)
     assert body["version"] == json.loads(files["manifest.json"]["text"])["version"] == extension_package.version()
     for path, f in files.items():
