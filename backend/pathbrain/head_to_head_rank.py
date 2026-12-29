@@ -26,8 +26,8 @@ from statistics import mean, median
 from sqlalchemy.orm import Session
 
 from . import grade_rule, lab, lab_pairs, profile_names
-from .domain.head_to_head_rank import (MULTIPLIED, Behind, MetPair, PairAlone, PlacedPairs, Ranking, RankMeasure,
-                                      RankOption, RankRow, RuleMatch)
+from .domain.head_to_head_rank import (MULTIPLIED, Behind, MetPair, PairAlone, PairRead, PlacedPairs, Ranking, RankMeasure,
+                                      RankOption, RankRow, RuleMatch, SiteValues)
 from .domain.lab import SLOW_PAINTS, WindowReading
 from .domain.night import Placed
 from .lab_loads import _UNITS
@@ -157,34 +157,45 @@ class _System:
                 for fp in who for i in (self.at[fp],)}
 
 
-def _usual(windows: Sequence[WindowReading], rule: Sequence[RankMeasure]) -> Mapping[RankMeasure, float]:
+def _read_pair(x: WindowReading, y: WindowReading, rule: Sequence[RankMeasure]) -> PairRead:
+    a, b = (x, y) if x.fingerprint < y.fingerprint else (y, x)
+    met = rule_match([(a, b)], rule).met
+    return PairRead((a.fingerprint, b.fingerprint), x.condition, met[0] if met else None, {
+        w.window_id: {site: found for site in w.sites if (found := _values(w, site, rule)) is not None} for w in (a, b)})
+
+
+def _usual(tests: Sequence[SiteValues], rule: Sequence[RankMeasure]) -> Mapping[RankMeasure, float]:
     """What a page load usually takes: each site's median, averaged over the sites most tests loaded."""
     seen: dict[RankMeasure, dict[str, list[float]]] = {m: defaultdict(list) for m in rule}
-    for w in windows:
-        for site in w.sites:
-            if (values := _values(w, site, rule)) is not None:
-                for m in rule:
-                    seen[m][site].append(values[m])
+    for by_site in tests:
+        for site, values in by_site.items():
+            for m in rule:
+                seen[m][site].append(values[m])
     return {m: mean(median(v) for v in by_site.values() if 2 * len(v) >= max(map(len, by_site.values())))
             for m, by_site in seen.items()}
 
 
 def _read(session: Session, rule: Sequence[RankMeasure], days: int | None, condition: str | None, now: datetime | None,
-          ) -> tuple[dict[tuple[str, str], RuleMatch], list[tuple[str, str, float, MetPair]], list[WindowReading]]:
+          ) -> tuple[dict[tuple[str, str], RuleMatch], list[tuple[str, str, float, MetPair]], list[SiteValues]]:
     """The head-to-heads, every pair with its weight, and the tests behind them."""
     days = grade_rule.look_back(session) if days is None else days
     duels: dict[tuple[str, str], RuleMatch] = {}
     pairs: list[tuple[str, str, float, MetPair]] = []
-    tests: dict[int, WindowReading] = {}
+    tests: dict[int, SiteValues] = {}
     for why, weight in ((lab_pairs.JUDGED_WHY, 1.0), (("first_look",), LIGHT_WEIGHT)):
-        for key, met_in in lab_pairs.matches(session, days=days, condition=condition, why=why, now=now).items():
-            found = rule_match(met_in, rule)
+        matches: dict[tuple[str, str], list[PairRead]] = defaultdict(list)
+        for one in lab_pairs.from_each(session, tuple(rule), lambda x, y: _read_pair(x, y, rule), days=days, why=why, now=now):
+            if one.condition == condition:
+                matches[one.match].append(one)
+        for key, met_in in sorted(matches.items()):
+            found = RuleMatch(met=[one.met for one in met_in if one.met is not None])
             if not found.met:
                 continue
             if weight == 1.0:
                 duels[key] = found
             pairs += [(*key, weight, p) for p in found.met]
-            tests |= {w.window_id: w for two in met_in for w in two}
+            for one in met_in:
+                tests |= one.tests
     return duels, pairs, list(tests.values())
 
 

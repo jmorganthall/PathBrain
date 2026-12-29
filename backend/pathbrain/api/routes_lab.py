@@ -245,10 +245,11 @@ def lab_head_to_head(a: str, b: str, days: int | None = Query(default=None, ge=0
 
 @router.api_route("/lab/matchups", methods=["GET"], response_model=Matchups)
 def lab_matchups(days: int | None = Query(default=None, ge=0), condition: str = "ordinary", rule: LabRule | None = None,
+                 against: str | None = None,
                  session: Session = Depends(get_session)) -> Matchups:
     """Every two profiles that met back to back, each judged as in head-to-head, over the pairs
-    the crown is decided from unless ``days`` says otherwise (0: every pair)."""
-    found = lab.matchups(session, days=days, condition=_condition(condition), rule=rule)
+    the crown is decided from unless ``days`` says otherwise (0: every pair). ``against`` keeps one profile's."""
+    found = lab.matchups(session, days=days, condition=_condition(condition), rule=rule, against=against)
     found.names = profile_names.names_for(session, {fp for h in found.matchups for fp in (h.a, h.b)})
     return found
 

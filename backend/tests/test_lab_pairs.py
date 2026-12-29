@@ -19,7 +19,7 @@ from pathbrain.domain.head_to_head_rank import GradeRule
 from pathbrain.domain.lab import PAIR_GAP_MINUTES, LabBatch, LabTurn
 from pathbrain.models import AppConfig, Duel, FirstLookPass, FirstLookTurn, LabPair, LabSample, Run, RunStatus
 
-from tests.test_lab import AUTH, NOW, _rec, token  # noqa: F401 — the fixture
+from tests.test_lab import AUTH, NOW, _race, _rec, _window, token  # noqa: F401 — the fixture
 
 EDGE = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
         "Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0")
@@ -357,3 +357,50 @@ def test_the_kept_readings_never_mix_the_device_on_trial_with_the_pc():
 
         for _ in range(2):  # the second round is answered from what was kept
             assert max(paints(False)) < 500 and paints(True) == {1800}
+
+
+def test_a_kept_answer_is_asked_again_only_when_a_test_of_its_pair_changes():
+    """Profile standings took about 28 s: six parts of the page each read every pair ever run again."""
+    from pathbrain import head_to_head_rank
+
+    a = _window("kept-a", NOW - timedelta(hours=60), fcp=200, lcp=400)
+    b = _window("kept-b", NOW - timedelta(hours=60) + timedelta(minutes=5), fcp=220, lcp=440)
+    asked = []
+
+    def ask(x, y):
+        asked.append((x.window_id, y.window_id))
+        return x.sites["wikipedia.org"]["first_paint"], y.sites["wikipedia.org"]["first_paint"]
+
+    def answers():
+        with session_scope() as s:
+            return lab_pairs.from_each(s, "kept-test", ask)
+
+    assert (200, 220) in answers() and (a, b) in asked
+    asked.clear()
+    assert (200, 220) in answers() and asked == []
+    with session_scope() as s:
+        before = head_to_head_rank.scale(s)
+        extra = lab.LabRecord.model_validate(_rec(fcp=260, lcp=500, at=NOW - timedelta(hours=60) + timedelta(minutes=6)))
+        for rid, fcp in ((a, 200), (b, 260)):
+            at = NOW - timedelta(hours=60) + timedelta(minutes=1 if rid == a else 6)
+            s.add(LabSample(run_id=rid, seq=7, record=extra.model_copy(update={"recorded_at": at.isoformat(), "fcp_ms": fcp})))
+        s.commit()
+    assert (200, 240) in answers() and asked == [(a, b)]  # b's median of 220 and 260
+    with session_scope() as s:
+        lab_pairs._answers.clear()
+        lab._read.clear()
+        afresh = head_to_head_rank.scale(s)
+    assert afresh != before
+    with session_scope() as s:
+        assert head_to_head_rank.scale(s) == afresh  # kept answers and new ones are the same
+        s.get(Run, b).status = RunStatus.FAILED
+        s.commit()
+    assert all(pair != (200, 240) for pair in answers())
+
+
+def test_one_profiles_matchups_are_the_same_as_in_the_whole_list():
+    _race("only-a", "only-b", 2, {"fcp": 200, "lcp": 400}, {"fcp": 220, "lcp": 430}, hours_ago=70)
+    with session_scope() as s:
+        whole = lab.matchups(s).matchups
+        mine = lab.matchups(s, against="only-b").matchups
+    assert mine and mine == [h for h in whole if "only-b" in (h.a, h.b)]

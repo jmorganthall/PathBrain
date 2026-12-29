@@ -15,21 +15,24 @@ First-look pairs are kept like any other, and never pick a winner (``JUDGED_WHY`
 from __future__ import annotations
 
 import re
-from collections import defaultdict
-from collections.abc import Collection, Mapping, Sequence
+from collections import OrderedDict, defaultdict
+from collections.abc import Callable, Collection, Hashable, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
+from threading import Lock
+from typing import Any, TypeVar
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from . import lab
 from .config_store import get_config
-from .domain.lab import PAIR_GAP_MINUTES, PairWhy, SiteList, WindowReading
+from .domain.lab import PAIR_GAP_MINUTES, PairWhy, ReadingKey, SiteList, WindowReading
 from .logging_config import get_logger
 from .models import AppConfig, Duel, FirstLookTurn, LabPair, LabSample, Run, RunStatus
 from .settings_overrides import effective_fingerprint
 
 log = get_logger("lab_pairs")
+T = TypeVar("T")
 
 #: The pairs that may pick a winner.
 JUDGED_WHY: tuple[PairWhy, ...] = ("race", "all_day", "night")
@@ -96,34 +99,78 @@ def record_race(session: Session, run_ids: Sequence[int]) -> int:
 # ── Reading ─────────────────────────────────────────────────────────────────────────────
 
 
-def stored(session: Session, *, days: int = 0, why: Collection[PairWhy] = JUDGED_WHY,
-           profiles: set[str] | None = None, now: datetime | None = None,
-           ) -> list[tuple[WindowReading, WindowReading]]:
-    """The pairs of the last ``days`` (0: all) that compare like with like, as (the test that ran
-    first, the second), oldest first, each cut to the loads both have. ``profiles`` keeps the ones
-    between those."""
+def _asked(session: Session, *, days: int, why: Collection[PairWhy], profiles: set[str] | None = None,
+           now: datetime | None = None) -> tuple[list[tuple[int, int]], Mapping[int, ReadingKey]]:
+    """The pairs of the last ``days`` (0: all), oldest first, and what their tests' readings are made from."""
     since = (now or datetime.now(timezone.utc)) - timedelta(days=days)
     asked = select(LabPair.first_run_id, LabPair.second_run_id).where(LabPair.why.in_(why))
     if days:
         asked = asked.where(LabPair.at >= since)
     rows = session.execute(asked.order_by(LabPair.at, LabPair.id)).all()
     if not rows:
-        return []
+        return [], {}
     statuses = {s for w in why for s in ((RunStatus.FIRST_LOOK,) if w == "first_look" else lab.JUDGED)}
     # A day more than asked, so a pair at the edge has both its halves.
-    tests = {w.window_id: w for w in lab.window_readings(
-        session, profiles, days=days + 1 if days else 0, now=now, statuses=statuses)}
-    both = ((tests[x], tests[y]) for x, y in rows if x in tests and y in tests)
-    return [pair for x, y in both if (pair := lab.comparable(x, y)) is not None]
+    keys = lab.reading_keys(session, profiles, days=days + 1 if days else 0, now=now, statuses=statuses)
+    return [(x, y) for x, y in rows if x in keys and y in keys], keys
+
+
+def _pairs(session: Session, rows: Sequence[tuple[int, int]], keys: Mapping[int, ReadingKey],
+           ) -> Mapping[tuple[int, int], tuple[WindowReading, WindowReading]]:
+    """These pairs' tests, cut to the loads both have. One that doesn't compare like with like isn't in it."""
+    tests = {w.window_id: w for w in lab.readings(session, {rid: keys[rid] for two in rows for rid in two})}
+    return {(x, y): pair for x, y in rows
+            if x in tests and y in tests and (pair := lab.comparable(tests[x], tests[y])) is not None}
+
+
+def stored(session: Session, *, days: int = 0, why: Collection[PairWhy] = JUDGED_WHY,
+           profiles: set[str] | None = None, against: str | None = None, now: datetime | None = None,
+           ) -> list[tuple[WindowReading, WindowReading]]:
+    """The pairs of the last ``days`` (0: all) that compare like with like, as (the test that ran
+    first, the second), oldest first, each cut to the loads both have. ``profiles`` keeps the ones
+    between those, ``against`` the ones with that profile in them."""
+    rows, keys = _asked(session, days=days, why=why, profiles=profiles, now=now)
+    if against is not None:
+        rows = [two for two in rows if against in (keys[two[0]].fingerprint, keys[two[1]].fingerprint)]
+    pairs = _pairs(session, rows, keys)
+    return [pairs[two] for two in rows if two in pairs]
+
+
+#: How many different questions' answers are kept (`from_each`).
+QUESTIONS_KEPT = 8
+#: By question: each pair's answer, with what its two tests' readings were made from.
+_answers: OrderedDict[Hashable, dict[tuple[int, int], tuple[tuple[ReadingKey, ReadingKey], Any]]] = OrderedDict()
+_answering = Lock()
+
+
+def from_each(session: Session, question: Hashable, ask: Callable[[WindowReading, WindowReading], T], *, days: int = 0,
+              why: Collection[PairWhy] = JUDGED_WHY, now: datetime | None = None) -> list[T]:
+    """``ask`` of every pair `stored` gives, in its order. A pair is asked once: its answer is kept under
+    ``question`` until one of its two tests changes, so a page's cost doesn't grow with every pair ever run.
+    ``ask`` must depend on the pair and the question alone."""
+    rows, keys = _asked(session, days=days, why=why, now=now)
+    with _answering:  # several parts of a page ask at the same moment
+        kept = _answers.setdefault(question, {})
+        _answers.move_to_end(question)
+        while len(_answers) > QUESTIONS_KEPT:
+            _answers.popitem(last=False)
+        new = [two for two in rows if two not in kept or kept[two][0] != (keys[two[0]], keys[two[1]])]
+        for i in range(0, len(new), 200):
+            some = new[i:i + 200]
+            pairs = _pairs(session, some, keys)
+            for two in some:
+                kept[two] = (keys[two[0]], keys[two[1]]), ask(*pairs[two]) if two in pairs else None
+        return [kept[two][1] for two in rows if kept[two][1] is not None]
 
 
 def matches(session: Session, *, days: int = 0, condition: str | None = lab.CROWN_CONDITION,
-            why: Collection[PairWhy] = JUDGED_WHY, profiles: set[str] | None = None, now: datetime | None = None,
+            why: Collection[PairWhy] = JUDGED_WHY, profiles: set[str] | None = None, against: str | None = None,
+            now: datetime | None = None,
             ) -> Mapping[tuple[str, str], list[tuple[WindowReading, WindowReading]]]:
     """Every matchup's pairs under one load ``condition``: ``{(a, b): [(a's test, b's test), …]}``,
     oldest first, with a before b in the alphabet whichever of them ran first."""
     out: dict[tuple[str, str], list[tuple[WindowReading, WindowReading]]] = defaultdict(list)
-    for x, y in stored(session, days=days, why=why, profiles=profiles, now=now):
+    for x, y in stored(session, days=days, why=why, profiles=profiles, against=against, now=now):
         if x.condition == condition:
             a, b = (x, y) if x.fingerprint < y.fingerprint else (y, x)
             out[a.fingerprint, b.fingerprint].append((a, b))

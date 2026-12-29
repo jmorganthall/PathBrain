@@ -755,7 +755,8 @@ export const api = {
   disconnectPc: (device: string) => request<void>("/devices/disconnect", { method: "POST", body: JSON.stringify({ device }) }),
   forceTestStop: () => request<ForcedTest | null>("/devices/force/stop", { method: "POST" }),
   labStatus: () => request<LabStatus>("/lab/status"),
-  labMatchups: () => request<LabMatchups>("/lab/matchups"),
+  /** `against`: only that profile's. */
+  labMatchups: (against?: string) => request<LabMatchups>(`/lab/matchups${against ? `?against=${encodeURIComponent(against)}` : ""}`),
   labArrivals: () => request<LabArrivals>("/lab/arrivals"),
   labLoads: (days: number, metric: string | null) =>
     request<LabLoads>(`/lab/loads?days=${days}${metric ? `&metric=${encodeURIComponent(metric)}` : ""}`),

@@ -53,6 +53,7 @@ from .domain.lab import (
     Matchups,
     MetricMatch,
     PairResult,
+    ReadingKey,
     SiteCall,
     SiteList,
     WindowReading,
@@ -319,7 +320,7 @@ def _matched(x: WindowReading, y: WindowReading) -> tuple[WindowReading, WindowR
 #: Each finished test's reading, as JSON, with what it was read from. Page loads are append-only,
 #: so it holds until another load arrives for that test or its run is changed.
 #: By run and whose loads: a trial night's run has the PC's and those of the device on trial.
-_read: dict[tuple[int, bool], tuple[tuple, str]] = {}
+_read: dict[tuple[int, bool], tuple[ReadingKey, str]] = {}
 
 
 def once(rows: Iterable[Row]) -> Iterator[Row]:
@@ -342,6 +343,15 @@ def window_readings(session: Session, fingerprints: set[str] | None, *, days: in
     (`summary`'s rules) go into a median. ``days`` 0 reads all of them. Read from raw; nothing
     derived is stored that a later change could make stale. ``trial``: those of the device on trial
     instead."""
+    return readings(session, reading_keys(session, fingerprints, days=days, now=now, statuses=statuses, run_ids=run_ids,
+                                          trial=trial), trial=trial)
+
+
+def reading_keys(session: Session, fingerprints: set[str] | None, *, days: int = 0, now: datetime | None = None,
+                 statuses: Collection[RunStatus] = JUDGED, run_ids: Collection[int] | None = None,
+                 trial: bool = False) -> Mapping[int, ReadingKey]:
+    """`window_readings`' tests without reading a load: what each one's reading would be made from. While that
+    stays the same, so does anything worked out from the reading."""
     fp = effective_fingerprint().label("fp")
     tests = (select(Run.id, Run.status, Run.finished_at, fp, func.count(LabSample.id), func.max(LabSample.id))
              .join(LabSample, LabSample.run_id == Run.id).where(Run.status.in_(statuses), LabSample.trial.is_(trial)).group_by(Run.id))
@@ -350,8 +360,13 @@ def window_readings(session: Session, fingerprints: set[str] | None, *, days: in
     if run_ids is not None:
         tests = tests.where(Run.id.in_(run_ids))
     unstamped = sites_before_stamps(session)
-    keys = {row[0]: (*row[1:], *unstamped) for row in session.execute(tests)
+    return {row[0]: ReadingKey(row.fp, (*row[1:], *unstamped)) for row in session.execute(tests)
             if row.fp and (fingerprints is None or row.fp in fingerprints)}
+
+
+def readings(session: Session, keys: Mapping[int, ReadingKey], *, trial: bool = False) -> list[WindowReading]:
+    """The readings of these tests (`reading_keys`), oldest first."""
+    unstamped = sites_before_stamps(session)
     new = [rid for rid, key in keys.items() if (rid, trial) not in _read or _read[rid, trial][0] != key]
     for i in range(0, len(new), 200):
         batch = new[i:i + 200]
@@ -582,9 +597,9 @@ def head_to_head(session: Session, a: str, b: str, *, days: int | None = None, c
 
 def matchups(session: Session, *, days: int | None = None, condition: str | None = CROWN_CONDITION,
              rule: LabRule | None = None, grade: Sequence[RankMeasure] | None = None,
-             now: datetime | None = None) -> Matchups:
+             against: str | None = None, now: datetime | None = None) -> Matchups:
     """Every two profiles with stored pairs under ``condition``, each judged as in
-    `head_to_head`. ``grade`` tries a grading rule (empty: the standard one); None takes the one
+    `head_to_head`; with ``against``, only that profile's. ``grade`` tries a grading rule (empty: the standard one); None takes the one
     in force, and the same goes for ``days`` (0: every pair)."""
     from . import grade_rule, lab_pairs
 
@@ -593,7 +608,7 @@ def matchups(session: Session, *, days: int | None = None, condition: str | None
         grade = grade_rule.current(session) if rule is None else ()
     smoothness, rule = _smoothness(session, None), rule or _rule(session)
     out = Matchups(days=days, condition=condition, grade=list(grade))
-    for (a, b), pairs in lab_pairs.matches(session, days=days, condition=condition, now=now).items():
+    for (a, b), pairs in lab_pairs.matches(session, days=days, condition=condition, against=against, now=now).items():
         out.matchups.append(_judge(pairs, a, b, days=days, condition=condition, smoothness=smoothness,
                                    rule=rule, grade=grade))
     return out
