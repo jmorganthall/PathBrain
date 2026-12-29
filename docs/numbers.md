@@ -89,6 +89,7 @@ It never picks the winner.
 | Standard errors a gap must clear | 3 | `results_table.CLEAR_SIGMA` | Against SQM off |
 | Tests needed on each side | 8 | `results_table.MIN_TESTS` | |
 | Rankings whose worked-out pairs are kept in memory | 8 | `lab_pairs.QUESTIONS_KEPT` | One per combination of measures. A ninth drops the one used longest ago, which is then worked out again when asked for. Changes only how fast a page is |
+| Tests read from their page loads before what was read is written to the file a restart starts from | 50 | `kept_reads.SAVE_EVERY` | A restart reads at most this many tests again, well under a second. The file is about 20 MB and takes 0.2 s to write. Changes only how fast the first page after a restart is |
 | Loads before one can be marked an outlier | 8 | `lab_loads.MIN_FOR_SPREAD` | Marked, and still counted |
 
 ## Decided by Josh
