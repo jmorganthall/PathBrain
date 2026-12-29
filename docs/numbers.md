@@ -20,6 +20,7 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 | Share of a profile's tests its shape covers | 0.8 | `spread_of_tests.KEPT_SHARE` | The rest, furthest from the dot, are left out as outliers |
 | Fewest tests that make a shape | 5 | `spread_of_tests.MIN_TESTS` | |
 | Standard errors a dot is given to move each way | 1.64 | `spread_of_tests.SURE_SIGMA` | About 9 in 10 stay inside. It gives "more tests could put it #1 to #6" |
+| Longest a site may take to start answering before its head-to-head is run again, in ms | 2000 | `lab.STALLED_MS` | On JM-HPDT sites usually start after 60 to 400 ms. 1,000 would catch the same 7 of 1,203 pairs, 3,000 one fewer |
 | Longest gap inside a pair, in minutes | 30 | `domain.lab.PAIR_GAP_MINUTES` | Two tests further apart than this are not a pair |
 
 ## Who is tested, and how much

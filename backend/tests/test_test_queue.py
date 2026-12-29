@@ -248,3 +248,39 @@ def test_the_hourly_check_does_not_take_the_time_an_update_needs(rig, wants, mon
             assert not test_queue.goes_first(s)
         finally:
             save_config(s, {"lab": {"decides_crown": False}})
+
+
+@pytest.mark.parametrize("bad, ran", [
+    ([], "abba"), ([0], "abbaab"), ([1], "abbaba"), ([0, 1, 2, 3], "abbaabba")], ids=["fine", "first", "second", "always"])
+def test_a_pair_in_which_a_page_failed_runs_again_once(monkeypatch, bad, ran):
+    counts = iter(range(9))
+    monkeypatch.setattr(test_queue.lab_pairs, "record", lambda *_a: next(counts) not in bad)
+    tests = test_queue.there_and_back("a", "b", {"a": [], "b": []}, {"a": "A", "b": "B"}, why="night", label="Night", device="PC")
+    seen, want = "", next(tests)
+    try:
+        while True:
+            seen += want.fingerprint
+            want = tests.send(test_queue.Outcome(run_id=len(seen)))
+    except StopIteration:
+        pass
+    assert seen == ran
+
+
+@pytest.mark.parametrize("bad, tests_run, switches", [
+    ([], 4, 2), ([0], 6, 4), ([1], 6, 4), ([0, 1, 2, 3], 8, 4)], ids=["fine", "first", "second", "always"])
+def test_running_a_failed_pair_again_costs_two_switches_at_most(rig, monkeypatch, bad, tests_run, switches):  # noqa: F811
+    counts = iter(range(9))
+    monkeypatch.setattr(test_queue.lab_pairs, "record", lambda *_a: next(counts) not in bad)
+    settings = {rig.home: normalize(rig.discover())}
+    settings[rig.rival] = [{**p, "quantum": 3000} if i == 0 else p for i, p in enumerate(settings[rig.home])]
+
+    class Meeting(Asked):
+        def due(self, session, now):
+            return self.ask
+
+        def tests(self, home, device):
+            yield from test_queue.there_and_back(rig.home, rig.rival, settings, {fp: fp for fp in settings}, why="night",
+                                                 label="Night", device=device)
+
+    _serve(monkeypatch, Meeting())
+    assert (len(rig.legs), rig.reconfigures, _quantum()) == (tests_run, switches, BASE)

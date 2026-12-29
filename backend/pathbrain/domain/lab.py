@@ -435,6 +435,7 @@ class WindowReading(BaseModel):
     #: first), so a pair can leave out both halves of a bad load (`lab._matched`).
     passes: dict[str, dict[str, dict[int, float]]] = Field(default_factory=dict)
     latency_under_load: Optional[float] = None  # None means no latency probe ran
+    hiccup: Optional[str] = None  # the first page that failed or stalled. None: all went well
 
 
 class ReadingKey(NamedTuple):
