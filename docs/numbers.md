@@ -88,6 +88,7 @@ It never picks the winner.
 | --- | --- | --- | --- |
 | Standard errors a gap must clear | 3 | `results_table.CLEAR_SIGMA` | Against SQM off |
 | Tests needed on each side | 8 | `results_table.MIN_TESTS` | |
+| Rankings whose worked-out pairs are kept in memory | 8 | `lab_pairs.QUESTIONS_KEPT` | One per combination of measures. A ninth drops the one used longest ago, which is then worked out again when asked for. Changes only how fast a page is |
 | Loads before one can be marked an outlier | 8 | `lab_loads.MIN_FOR_SPREAD` | Marked, and still counted |
 
 ## Decided by Josh

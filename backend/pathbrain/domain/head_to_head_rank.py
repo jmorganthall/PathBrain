@@ -1,9 +1,10 @@
 """The shapes of a ranking read from stored head-to-head pairs (`pathbrain.head_to_head_rank`)."""
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from statistics import mean, median
-from typing import Literal, Optional
+from typing import Literal, NamedTuple, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -29,6 +30,19 @@ class MetPair:
     @property
     def gap(self) -> float:
         return mean(self.slower.values())
+
+
+#: What one test measured on each site that measured the whole rule.
+SiteValues = Mapping[str, Mapping[RankMeasure, float]]
+
+
+class PairRead(NamedTuple):
+    """What a rule needs of one stored pair."""
+
+    match: tuple[str, str]
+    condition: str | None  # None: an ordinary link
+    met: MetPair | None  # None: no site measured the whole rule on both sides
+    tests: Mapping[int, SiteValues]
 
 
 @dataclass

@@ -713,11 +713,12 @@ export default function Settings() {
   useEffect(() => {
     if (!byLab) return;
     let live = true;
-    api.labMatchups().then((m) => live && setMet(m)).catch(() => live && setMet(null));
+    if (!bestFingerprint) { setMet(null); return; }
+    api.labMatchups(bestFingerprint).then((m) => live && setMet(m)).catch(() => live && setMet(null));
     return () => {
       live = false;
     };
-  }, [byLab, verdict]); // a landed test brings a new verdict, so the matches are read again
+  }, [byLab, bestFingerprint, verdict]); // a landed test brings a new verdict, so the matches are read again
   // Profiles statistically tied with the crown (within run-to-run noise). Flagged "tied"
   // so a co-leader isn't mistaken for decisively behind the crown.
   const [pooledTies, setCoLeaders] = useState<Set<string>>(new Set());
@@ -828,7 +829,11 @@ export default function Settings() {
   const onLanded = useRef<() => void>(() => undefined);
   const { table: loads, running: runningNow, failed: loadsFailed, reload: reloadLoads } = useLiveResults(pcOnly ? "desktop" : loadSource, () => onLanded.current());
   const vary = useTestSpread(pcOnly ? loads : null);
-  const profiles = useMemo(() => nasProfiles && (pcDecides ? withPcOnly(nasProfiles, loads) : nasProfiles), [nasProfiles, loads, pcDecides]);
+  // The PC's results stand by themselves: the page opens on them while the NAS's own are still on their way.
+  const profiles = useMemo(
+    () => (pcDecides && loads?.source === "desktop" ? withPcOnly(nasProfiles ?? [], loads) : nasProfiles),
+    [nasProfiles, loads, pcDecides],
+  );
   const loadRows = useMemo(() => new Map((loads?.rows ?? []).map((r) => [r.fingerprint, r])), [loads]);
   const [landed, setLanded] = useState<Map<string, Change>>(new Map());
   // Row order kept while tests run, so arriving numbers never move a row being read.
@@ -978,20 +983,23 @@ export default function Settings() {
     [sortedProfiles, page, rowsPerPage]
   );
 
-  const load = useCallback(async () => {
+  const readVerdict = useCallback(() => {
+    api
+      .verdict(1)
+      .then((v) => setVerdict(v.verdict))
+      .catch(() => setVerdict((was) => was ?? null)); // keep the last answer over none
+  }, []);
+  useEffect(readVerdict, [readVerdict]);
+
+  // Everything the NAS says. PathBrain works on one answer at a time, so asking for these beside the
+  // results a person came for would only hold those up.
+  const load = useCallback(async (verdictToo = true) => {
+    if (verdictToo) readVerdict();
     try {
-      const [p, i, d] = await Promise.all([
-        api.settingsProfiles(completeOnly),
-        api.settingsImpact(completeOnly),
-        api.settingsDiagnostics(),
-      ]);
+      const p = await api.settingsProfiles(completeOnly);
       setProfiles(p.profiles);
       setBestDiff(p.best_diff);
       setMinIterations(p.min_iterations);
-      api
-        .verdict(1)
-        .then((v) => setVerdict(v.verdict))
-        .catch(() => setVerdict((was) => was ?? null)); // keep the last answer over none
       setOverallMetrics(p.overall_metrics ?? []);
       setCoLeaders(new Set(p.co_leaders ?? []));
       setCurrentFingerprint(p.current_fingerprint);
@@ -1011,8 +1019,6 @@ export default function Settings() {
       setRingRated(p.ring_rated_count ?? 0);
       setSeeded(p.seeded_count ?? 0);
       setSeedInfo(p.seeded ?? null);
-      setImpact(i);
-      setDiag(d);
       setError(null);
       return p.profiles;
     } catch (e) {
@@ -1020,18 +1026,31 @@ export default function Settings() {
     } finally {
       setLoading(false);
     }
-  }, [completeOnly]);
+  }, [completeOnly, readVerdict]);
 
+  const resultsIn = loads != null || loadsFailed;
   useEffect(() => {
-    load();
-  }, [load]);
+    if (resultsIn) void load(false);
+  }, [load, resultsIn]);
+
+  // What the NAS's runs say about themselves, last of all: the slowest reads, over its whole history.
+  const nasIn = nasProfiles != null;
+  const wantsOld = !pcDecides || showOld;
+  useEffect(() => {
+    if (nasIn) api.settingsDiagnostics().then(setDiag).catch(() => undefined);
+  }, [nasIn]);
+  useEffect(() => {
+    if (nasIn && wantsOld) api.settingsImpact(completeOnly).then(setImpact).catch(() => undefined);
+  }, [nasIn, wantsOld, completeOnly]);
 
   // How did that test change the view? Read everything again and compare with what was shown.
   onLanded.current = async () => {
     if (!profiles) return;
     const before = snapshot(profiles, loads);
     setHeld((h) => h ?? (sortedProfiles ?? []).map((p) => p.fingerprint));
-    const [now, table] = await Promise.all([load(), reloadLoads()]);
+    // A PC's test changes nothing the NAS measured, so with only the PC's results in view those aren't read again.
+    if (pcOnly) readVerdict();
+    const [table, now] = [await reloadLoads(), pcOnly ? (nasProfiles ?? []) : await load()];
     if (!now || !table) return; // the page says it could not refresh; there is nothing to compare
     const moved = changes(before, snapshot(pcDecides ? withPcOnly(now, table) : now, table));
     if ([...moved.values()].some((c) => c.tested)) setLanded(moved);
@@ -1419,7 +1438,7 @@ export default function Settings() {
     return () => clearInterval(t);
   }, [activeRefresh, load]);
 
-  if (loading) return <Loading label="Loading settings analysis…" />;
+  if (loading && !(pcDecides && loads?.source === "desktop")) return <Loading label="Loading settings analysis…" />;
 
   const isOff = (fp: string) => !!profiles?.some((p) => p.fingerprint === fp && p.is_sqm_off);
   const nameOf = (fp: string) => {

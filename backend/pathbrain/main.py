@@ -7,6 +7,7 @@ this server, so CORS is permitted for localhost.
 from __future__ import annotations
 
 import os
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
@@ -102,6 +103,11 @@ async def lifespan(app: FastAPI):
     restore_queue()
     note_restored(profile_tests=resume_queued(), runs=resume_pending_runs())
     from .updates import verify_pending_updates
+
+    # The first look at the results after a start reads every stored page load. Do it now, not when somebody waits.
+    from . import results_table
+
+    threading.Thread(target=results_table.read_ahead, name="results-read-ahead", daemon=True).start()
 
     # A self-update recreates this container, so startup is the moment of truth: compare the
     # build that was running when "Update now" was pressed against the one running now.

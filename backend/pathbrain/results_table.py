@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import threading
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import date, datetime, timedelta, timezone
 from math import hypot
 from statistics import mean, median, quantiles
@@ -34,6 +34,8 @@ from sqlalchemy.orm import Session
 from . import coordinator, duel, grade_rule, head_to_head_rank, lab, lab_loads, profile_names
 from .background_load import condition_of
 from .config_store import get_config
+from .database import session_scope
+from .domain.head_to_head_rank import RuleMatch
 from .domain.results import (Load, Measure, OnScale, ProfileRow, Reading, Record, ResultsTable, RunningNow,
                              SiteLoad, SiteLoads, SiteRow, Source)
 from .interpret.derive import derive
@@ -142,13 +144,22 @@ def _nas(session: Session, since: datetime) -> tuple[list[Load], int]:
 #: they hold until another load arrives for that test or its run is changed. Only what the last read
 #: asked for is kept.
 _tests: dict[int, tuple[tuple, list[Load]]] = {}
+_reading_tests = threading.Lock()
+_loads: list[Load] = []  # those of `_tests`, the same list until one of them changes
+#: The table's rows worked out from ``_loads``, so asking again between two tests is cheap.
+_rows: tuple[list[Load], list[str], list[ProfileRow]] | None = None
 
 
 def _desktop(session: Session, days: int, smoothness: str | None) -> list[Load]:
     """Every load that counts (`lab.why_not_counted`), in one entry with all its measures. Loads made
     while someone may have been using the PC are shown too, and compared only with SQM off's made the
     same way."""
-    global _tests
+    with _reading_tests:  # a second viewer waits for the first one's reading instead of repeating it
+        return _read_desktop(session, days, smoothness)
+
+
+def _read_desktop(session: Session, days: int, smoothness: str | None) -> list[Load]:
+    global _tests, _loads
     since = datetime.now(timezone.utc) - timedelta(days=days)
     counted = (LabSample.received_at >= since, LabSample.trial.is_(False))
     unstamped = lab.sites_before_stamps(session)
@@ -167,8 +178,19 @@ def _desktop(session: Session, days: int, smoothness: str | None) -> list[Load]:
         for sample, run, fp in lab.once(rows):
             if (load := _load(sample, run, fp, smoothness, unstamped)) is not None:
                 now[run.id][1].append(load)
-    _tests = now
-    return [load for rid in sorted(now) for load in now[rid][1]]
+    if new or len(now) != len(had):
+        _tests, _loads = now, [load for rid in sorted(now) for load in now[rid][1]]
+    return _loads
+
+
+def _desktop_rows(loads: list[Load]) -> tuple[list[str], list[ProfileRow]]:
+    """`rows_from` for `_desktop`'s loads. The rows are the caller's to fill in; their sites are shared."""
+    global _rows
+    with _reading_tests:
+        if _rows is None or _rows[0] is not loads:
+            _rows = (loads, *rows_from(loads))
+        _of, sites, rows = _rows
+    return sites, [r.model_copy() for r in rows]
 
 
 def _load(sample: LabSample, run: Run, fp: str | None, smoothness: str | None, unstamped: list[str]) -> Load | None:
@@ -241,15 +263,24 @@ def _measure(loads: list[Load], m: Measure, sites: list[str]):
         shared = set.intersection(*(set(away[fp, s]) if (fp, s) in away else set() for s in sites)) if sites else set()
         whole[fp] = {rid: mean(away[fp, s][rid] for s in sites) for rid in shared}
 
-    def against_off(mine: Mapping[int, float], off: list[Mapping[int, float]]) -> Reading:
+    def by_day(tested: Iterable[Mapping[int, float]]) -> Mapping[tuple[date, str, bool], list[float]]:
+        out: dict[tuple[date, str, bool], list[float]] = defaultdict(list)
+        for one in tested:
+            for rid, v in one.items():
+                out[day[rid]].append(v)
+        return out
+
+    def against_off(mine: Mapping[int, float], off: Mapping[tuple[date, str, bool], list[float]]) -> Reading:
         days = {day[rid] for rid in mine}
-        return _judge(list(mine.values()), [v for one in off for rid, v in one.items() if day[rid] in days])
+        return _judge(list(mine.values()), [v for d in days if d in off for v in off[d]])
+
+    off_site = {site: by_day(away[f, site] for f in off if (f, site) in away) for site in sites}
+    off_whole = by_day(whole[f] for f in off)
 
     per_site: dict[tuple[str, str], Reading] = defaultdict(Reading)
     for (fp, site), gaps in away.items():
         if not is_sqm_off_profile(fp):
-            per_site[fp, site] = against_off(
-                gaps, [away[f, site] for f in off if (f, site) in away])
+            per_site[fp, site] = against_off(gaps, off_site[site])
         per_site[fp, site].value = median(values[fp, site])
     per_profile: dict[str, Reading] = defaultdict(Reading)
     for fp, gaps in whole.items():
@@ -257,7 +288,7 @@ def _measure(loads: list[Load], m: Measure, sites: list[str]):
         if len(medians) < len(sites):
             continue  # an average over fewer sites is not the same number
         if not is_sqm_off_profile(fp):
-            per_profile[fp] = against_off(gaps, [whole[f] for f in off])
+            per_profile[fp] = against_off(gaps, off_whole)
         per_profile[fp].value = mean(medians)
     return per_profile, per_site
 
@@ -300,30 +331,30 @@ def rows_from(loads: list[Load]) -> tuple[list[str], list[ProfileRow]]:
 # ── The page ──────────────────────────────────────────────────────────────────────────
 
 
-def _records(session: Session, source: Source) -> Mapping[str, Record]:
+def _records(source: Source, met: Mapping[tuple[str, str], RuleMatch]) -> Mapping[str, Record]:
     out: dict[str, Record] = defaultdict(Record)
     if source == "nas":
         for r in duel.standings()["standings"]:
             out[r["fingerprint"]] = Record(won=r["wins"], lost=r["losses"], unsettled=r["draws"])
         return out
-    for h in lab.crown_matchups(session).matchups:
-        for side, fp in (("a", h.a), ("b", h.b)):
-            if h.leader is None:
+    for (a, b), match in met.items():
+        for fp, ahead in ((a, match.gap), (b, -match.gap)):
+            if ahead == 0:
                 out[fp].unsettled += 1
-            elif h.leader == side:
+            elif ahead > 0:
                 out[fp].won += 1
             else:
                 out[fp].lost += 1
     return out
 
 
-def _on_scale(session: Session) -> Mapping[str, OnScale]:
-    """Every compared profile's place under the rule in force, and its paints on the same scale."""
+def _on_scale(session: Session) -> tuple[Mapping[tuple[str, str], RuleMatch], Mapping[str, OnScale]]:
+    """The head-to-heads under the rule in force, and every compared profile's place and paints on its scale."""
     rule = tuple(grade_rule.current(session)) or head_to_head_rank.DEFAULT_RULE
-    placed = head_to_head_rank.scale(session, rule)[1]
+    met, placed = head_to_head_rank.scale(session, rule)
     paints = placed if set(lab.PAINTS) <= set(rule) else head_to_head_rank.scale(session)[1]
     at = {p.fingerprint: p.at for p in paints}
-    return {p.fingerprint: OnScale(place=i, pairs=p.pairs, first_paint=at[p.fingerprint]["first_paint"],
+    return met, {p.fingerprint: OnScale(place=i, pairs=p.pairs, first_paint=at[p.fingerprint]["first_paint"],
                                    largest_paint=at[p.fingerprint]["largest_paint"])
             for i, p in enumerate(placed, 1) if p.fingerprint in at}
 
@@ -372,10 +403,10 @@ def build(session: Session, *, source: Source | None = None, days: int = 7) -> R
     desktop = _desktop(session, days, lab_metric)
     chosen: Source = source or ("desktop" if len({x.fingerprint for x in desktop}) > 1 else "nas")
     loads, unread = (desktop, 0) if chosen == "desktop" else _nas(session, since)
-    sites, rows = rows_from(loads)
+    sites, rows = _desktop_rows(loads) if chosen == "desktop" else rows_from(loads)
 
-    records = _records(session, chosen)
-    on_scale = _on_scale(session) if chosen == "desktop" else {}
+    met, on_scale = _on_scale(session) if chosen == "desktop" else ({}, {})
+    records = _records(chosen, met)
     # Said here, because a profile only a PC has measured is in no NAS ranking to look it up in.
     names = profile_names.names_for(session, [r.fingerprint for r in rows])
     settings = _settings_of(session, [r.fingerprint for r in rows])
@@ -393,4 +424,14 @@ def build(session: Session, *, source: Source | None = None, days: int = 7) -> R
         rows=rows, unread_tests=unread, running=running(session))
 
 
-__all__ = ["CLEAR_SIGMA", "MIN_TESTS", "build", "read_in", "rows_from", "running", "site_loads"]
+def read_ahead() -> None:
+    """Read the stored tests in, so the first person to look doesn't wait for it."""
+    try:
+        with session_scope() as session:
+            if lab.lab_config(get_config(session)).decides_crown:
+                build(session, source="desktop")
+    except Exception:  # noqa: BLE001 - only a head start: the page reads them itself
+        log.warning("The stored tests could not be read ahead", exc_info=True)
+
+
+__all__ = ["CLEAR_SIGMA", "MIN_TESTS", "build", "read_ahead", "read_in", "rows_from", "running", "site_loads"]

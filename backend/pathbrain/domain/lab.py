@@ -437,6 +437,13 @@ class WindowReading(BaseModel):
     latency_under_load: Optional[float] = None  # None means no latency probe ran
 
 
+class ReadingKey(NamedTuple):
+    """A test's profile, and everything else its `WindowReading` is made from."""
+
+    fingerprint: str
+    made_from: tuple
+
+
 class LabLoad(BaseModel):
     """One page load for one metric, as measured."""
 
