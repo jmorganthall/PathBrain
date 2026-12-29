@@ -88,7 +88,7 @@ def test_the_places_solve_the_pairs_exactly():
 
     r = Random(1)
     fps = [f"p{i:03}" for i in range(120)]
-    pairs = [(*r.sample(fps, 2), r.choice((0.5, 1.0)), MetPair(runs=(0, 0), slower={"x": r.gauss(0, 5)}, apart={}))
+    pairs = [(*r.sample(fps, 2), r.choice((0.5, 1.0)), MetPair(runs=(0, 0), slower={"x": r.uniform(-5, 5)}, apart={}))
              for _ in range(400)]
     at = hr._System(pairs).places(lambda p: p.gap)
     for fp in at:
@@ -97,6 +97,23 @@ def test_the_places_solve_the_pairs_exactly():
             if fp in (a, b):
                 left += w * (at[b] - at[a] - p.gap) * (1 if fp == b else -1)
         assert left == pytest.approx(0, abs=1e-6)
+
+
+def test_one_stalled_page_cannot_carry_a_profile_to_the_front():
+    """``rk-good`` beats the anchor by a little every time. ``rk-lucky`` is no faster than it, but once the
+    anchor's page stalled for seconds. That pair still counts, for a usual gap or a few."""
+    from pathbrain.domain.head_to_head_rank import MetPair
+
+    def pair(gap):
+        return MetPair(runs=(0, 0), slower={"x": gap}, apart={"x": 10 * gap})
+
+    pairs = [("rk-anchor", "rk-good", 1.0, pair(-2.0)) for _ in range(20)]
+    pairs += [("rk-anchor", "rk-lucky", 1.0, pair(gap)) for gap in (1.0, -1.0) * 10]
+    calm = hr._System(pairs).places(lambda p: p.gap)
+    stalled = hr._System([*pairs, ("rk-anchor", "rk-lucky", 1.0, pair(-85.0))])
+    for places in (stalled.places(lambda p: p.gap), stalled.places(lambda p: p.apart["x"])):
+        assert min(places, key=places.__getitem__) == "rk-good"
+    assert stalled.places(lambda p: p.gap)["rk-lucky"] < calm["rk-lucky"]
 
 
 def test_every_pair_alone_says_where_it_would_put_the_profile():

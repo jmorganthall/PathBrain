@@ -45,6 +45,7 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 | Seconds after which the shares of testing time are counted afresh | 86400 | `matchmaking.COUNT_S` | |
 | Pairs in the middle every profile starts with | 16 | `head_to_head_rank.PULL` | A profile with 4 pairs keeps about a fifth of the lead they show, one with 50 about three quarters. It keeps one lucky test from winning. Larger trusts results less. Tried from 0 to a million on 216 real pairs, 2026-12-27: none predicted a hidden pair better than another |
 | What a light test's pair weighs against a head-to-head's | 0.5 | `head_to_head_rank.LIGHT_WEIGHT` | Each light test sits in two pairs, so at a half every test counts once |
+| The most one pair can move a profile, in usual gaps | 4 | `head_to_head_rank.MOST` | The usual gap is the median of all pairs that differ. Every pair still counts, but a page that stalled for seconds counts as a big gap, not a huge one. Smaller also trims ordinary big gaps |
 | Firewall errors in a row that end a night | 3 | `night.ERRORS` | |
 | Nights between SQM off races | 3 | `config_store.DEFAULT_CONFIG.duel.sqm_off_every_nights` | |
 

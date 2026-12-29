@@ -11,7 +11,7 @@ root of the product), which keeps its size readable. A matchup's gap is the medi
 :func:`scale` puts every profile on one scale: if A is 5% faster than B and B 3% faster than C, A is
 about 8% faster than C. Every pair counts, light tests too. A pair's two halves ran minutes apart, so
 a profile tested mostly in slow hours isn't pushed back for it. A profile is trusted more the more
-pairs it has (`PULL`), so one lucky test doesn't win. **Whoever is in front is the winner**, by any
+pairs it has (`PULL`), and no pair pulls harder than `MOST` allows, so one lucky test doesn't win. **Whoever is in front is the winner**, by any
 margin (`verdict`), and the table and the charts show the same places (`Placed.at`), so they can't
 disagree. A person looking at another rule here moves nothing (`grade_rule`).
 """
@@ -44,6 +44,9 @@ PULL = 16.0
 #: What a light test's pair weighs against a head-to-head's. A light test is compared with the one before
 #: it and the one after, so at a half each test counts once.
 LIGHT_WEIGHT = 0.5
+#: No pair pulls harder than this many times the usual gap. Every pair counts, but one page that stalled
+#: for seconds can't carry a profile past the others by itself.
+MOST = 4.0
 
 
 class RuleRefused(ValueError):
@@ -144,9 +147,12 @@ class _System:
     def places(self, gap: Callable[[MetPair], float]) -> Mapping[str, float]:
         """Per profile (below 0: better than the middle), the numbers that fit the pairs' gaps best."""
         want = [0.0] * len(self.at)
-        for a, b, weight, pair in self.pairs:
-            want[self.at[a]] -= weight * gap(pair)
-            want[self.at[b]] += weight * gap(pair)
+        gaps = [gap(pair) for _a, _b, _w, pair in self.pairs]
+        most = MOST * median([abs(g) for g in gaps if g] or [0.0])
+        for (a, b, weight, _pair), g in zip(self.pairs, gaps):
+            pull = weight * max(-most, min(most, g))
+            want[self.at[a]] -= pull
+            want[self.at[b]] += pull
         found = _solve(self.links, self.own, want)
         return {fp: found[i] for fp, i in self.at.items()}
 
@@ -295,4 +301,4 @@ def ranking(session: Session, measures: Collection[RankMeasure] = DEFAULT_RULE, 
         pairs=sum(len(m.met) for m in matches.values()), rows=rows)
 
 
-__all__ = ["DEFAULT_RULE", "LIGHT_WEIGHT", "PULL", "RuleRefused", "each_pair", "offered", "percent", "ranking", "scale"]
+__all__ = ["DEFAULT_RULE", "LIGHT_WEIGHT", "MOST", "PULL", "RuleRefused", "each_pair", "offered", "percent", "ranking", "scale"]
