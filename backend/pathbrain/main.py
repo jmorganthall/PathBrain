@@ -104,9 +104,11 @@ async def lifespan(app: FastAPI):
     note_restored(profile_tests=resume_queued(), runs=resume_pending_runs())
     from .updates import verify_pending_updates
 
-    # The first look at the results after a start reads every stored page load. Do it now, not when somebody waits.
-    from . import results_table
+    # The first look at the results after a start needs every stored page load. Take what was read before the
+    # restart, and read the rest now, not when somebody waits.
+    from . import kept_reads, results_table
 
+    kept_reads.restore()
     threading.Thread(target=results_table.read_ahead, name="results-read-ahead", daemon=True).start()
 
     # A self-update recreates this container, so startup is the moment of truth: compare the

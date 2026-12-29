@@ -148,6 +148,17 @@ _reading_tests = threading.Lock()
 _loads: list[Load] = []  # those of `_tests`, the same list until one of them changes
 #: The table's rows worked out from ``_loads``, so asking again between two tests is cheap.
 _rows: tuple[list[Load], list[str], list[ProfileRow]] | None = None
+_tests_read = 0  # since the start, from their page loads
+#: Each profile's settings. Its fingerprint is made from them, so one that was found holds.
+_settings: dict[str, list] = {}
+
+
+def tests_read() -> int:
+    return _tests_read
+
+
+def in_order(tests: Mapping[int, tuple[tuple, list[Load]]]) -> list[Load]:
+    return [load for rid in sorted(tests) for load in tests[rid][1]]
 
 
 def _desktop(session: Session, days: int, smoothness: str | None) -> list[Load]:
@@ -159,7 +170,7 @@ def _desktop(session: Session, days: int, smoothness: str | None) -> list[Load]:
 
 
 def _read_desktop(session: Session, days: int, smoothness: str | None) -> list[Load]:
-    global _tests, _loads
+    global _tests, _loads, _tests_read
     since = datetime.now(timezone.utc) - timedelta(days=days)
     counted = (LabSample.received_at >= since, LabSample.trial.is_(False))
     unstamped = lab.sites_before_stamps(session)
@@ -179,7 +190,8 @@ def _read_desktop(session: Session, days: int, smoothness: str | None) -> list[L
             if (load := _load(sample, run, fp, smoothness, unstamped)) is not None:
                 now[run.id][1].append(load)
     if new or len(now) != len(had):
-        _tests, _loads = now, [load for rid in sorted(now) for load in now[rid][1]]
+        _tests, _loads = now, in_order(now)
+        _tests_read += len(new)
     return _loads
 
 
@@ -361,10 +373,12 @@ def _on_scale(session: Session) -> tuple[Mapping[tuple[str, str], RuleMatch], Ma
 
 def _settings_of(session: Session, fps: list[str]) -> Mapping[str, list]:
     """Each profile's settings, from its newest run that stored them."""
-    newest = (select(func.max(Run.id)).where(effective_fingerprint().in_(fps), effective_settings().is_not(None))
-              .group_by(effective_fingerprint()))
-    return {fp: settings for fp, settings in session.execute(
-        select(effective_fingerprint(), effective_settings()).where(Run.id.in_(newest)))}
+    if new := [fp for fp in fps if fp not in _settings]:  # this goes through every run there is
+        newest = (select(func.max(Run.id)).where(effective_fingerprint().in_(new), effective_settings().is_not(None))
+                  .group_by(effective_fingerprint()))
+        _settings.update({fp: settings for fp, settings in session.execute(
+            select(effective_fingerprint(), effective_settings()).where(Run.id.in_(newest)))})
+    return {fp: _settings[fp] for fp in fps if fp in _settings}
 
 
 def running(session: Session) -> RunningNow | None:
@@ -398,6 +412,8 @@ def _smoothness_words(source: Source, lab_metric: str | None) -> tuple[str | Non
 def build(session: Session, *, source: Source | None = None, days: int = 7) -> ResultsTable:
     """The table for one ``source``; without one, the desktop as soon as it has two profiles
     to compare, else PathBrain's own browser."""
+    from . import kept_reads  # it imports this module
+
     since = datetime.now(timezone.utc) - timedelta(days=days)
     lab_metric = lab.lab_config(get_config(session)).smoothness_metric
     desktop = _desktop(session, days, lab_metric)
@@ -417,6 +433,8 @@ def build(session: Session, *, source: Source | None = None, days: int = 7) -> R
         stored = settings[r.fingerprint] if r.fingerprint in settings else None
         r.label = summarize(stored) if stored else ""
         r.is_sqm_off = is_sqm_off_profile(r.fingerprint, stored)
+    if chosen == "desktop":
+        kept_reads.save_if_grown()
     label, unit = _smoothness_words(chosen, lab_metric)
     return ResultsTable(
         source=chosen, sources=(["desktop"] if desktop else []) + ["nas"], days=days, sites=sites,
