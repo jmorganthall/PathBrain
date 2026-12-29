@@ -26,18 +26,18 @@ def _clean():
         s.query(LabSample).delete()
 
 
-def _window(fp: str, minute: int, loads: list[tuple[str, float | None, list[str]]], way: str | None = None) -> None:
-    """One completed run and its loads, as (host, largest paint, flags) in the order loaded."""
+def _window(fp: str, minute: int, loads: list[tuple], way: str | None = None) -> None:
+    """One completed run and its loads, as (host, largest paint, flags, first byte) in the order loaded."""
     start = START + timedelta(minutes=minute)
     with session_scope() as s:
         run = Run(label="lab", status=RunStatus.COMPLETE, settings_fingerprint=fp, started_at=start,
                   finished_at=start + timedelta(minutes=4))
         s.add(run)
         s.flush()
-        for i, (host, lcp, flags) in enumerate(loads):
+        for i, (host, lcp, flags, *first_byte) in enumerate(loads):
             s.add(LabSample(run_id=run.id, seq=i, record=LabRecord(
                 v=1, host=host, recorded_at=(start + timedelta(seconds=10 * i + 1)).isoformat(),
-                fcp_ms=100.0, lcp_ms=lcp, flags=flags, way=way)))
+                ttfb_ms=next(iter(first_byte), 50.0), fcp_ms=100.0, lcp_ms=lcp, flags=flags, way=way)))
 
 
 def _pairs(a: str, b: str):
@@ -49,25 +49,30 @@ def _pairs(a: str, b: str):
         return found[a, b] if found else []
 
 
-def test_a_flagged_load_takes_its_match_out_of_the_pair():
-    """The second visit went wrong for a, so b's second visit is left out too; its 9000 would
-    otherwise decide b's slowest load."""
-    _window("fl-a", 0, [("reddit.com", 400, []), ("reddit.com", 50, ["blocked"]), ("reddit.com", 420, [])])
+@pytest.mark.parametrize("went_wrong", [
+    [("reddit.com", 400, []), ("youtube.com", 50, ["blocked"])],
+    [("reddit.com", 400, []), ("youtube.com", None, ["timeout"])],
+    [("reddit.com", 400, []), ("youtube.com", 700, [], 2500.0)],
+], ids=["blocked", "timeout", "stalled"])
+def test_a_head_to_head_counts_only_when_every_page_loaded_in_both(went_wrong):
+    """Josh: "if all the tests don't run successfully, the head to head shouldn't count"."""
+    fine = [("reddit.com", 500, []), ("youtube.com", 9000, [], 1900.0)]  # slow, but nothing went wrong
+    _window("fl-a", 0, fine)
+    _window("fl-b", 5, fine)
+    assert len(_pairs("fl-a", "fl-b")) == 1
+    _window("fl-c", 40, went_wrong)
+    _window("fl-d", 45, fine)
+    assert _pairs("fl-c", "fl-d") == []
+
+
+def test_a_page_the_pc_drew_too_slowly_only_takes_its_match_out():
+    """It did load. The second visit is left out on both sides; b's 9000 would otherwise be its slowest load."""
+    _window("fl-a", 0, [("reddit.com", 400, []), ("reddit.com", 50, ["slow_drawing"]), ("reddit.com", 420, [])])
     _window("fl-b", 5, [("reddit.com", 500, []), ("reddit.com", 9000, []), ("reddit.com", 520, [])])
     [(a, b)] = _pairs("fl-a", "fl-b")
     assert a.sites["reddit.com"]["largest_paint"] == 410 and b.sites["reddit.com"]["largest_paint"] == 510
     assert a.slowest["reddit.com"]["largest_paint_slowest"] == 420
     assert b.slowest["reddit.com"]["largest_paint_slowest"] == 520
-
-
-def test_a_site_with_no_match_left_drops_out_and_so_does_a_pair_with_no_site():
-    _window("fl-c", 0, [("reddit.com", 400, ["offline"]), ("youtube.com", 700, [])])
-    _window("fl-d", 5, [("reddit.com", 500, []), ("youtube.com", 800, [])])
-    [(c, d)] = _pairs("fl-c", "fl-d")
-    assert set(c.sites) == set(d.sites) == {"youtube.com"}
-    _window("fl-e", 20, [("reddit.com", 400, ["offline"])])
-    _window("fl-f", 25, [("reddit.com", 500, [])])
-    assert _pairs("fl-e", "fl-f") == []
 
 
 def test_failures_are_counted_by_profile_and_a_slow_load_is_not_one(client):

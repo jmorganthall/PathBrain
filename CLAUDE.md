@@ -144,6 +144,10 @@ docker compose up --build   # -> http://localhost:8000
 - **Pairs stay fair:** same device, same connection, same way of opening pages, same load on the
   line, close in time, equal numbers of loads (`lab_pairs.py`, `test_lab_flags.py`,
   `test_lab.py::test_loaded_and_ordinary_windows_never_mix`).
+- **A head-to-head counts only if every page loaded in both tests** (Josh, 2026-12-28). A page that failed
+  or stalled (`lab.STALLED_MS`) leaves the pair out, and it is run again once (`lab.hiccup`,
+  `test_queue.there_and_back`, `test_lab_flags.py`). The good loads still count for
+  their profile. A page the PC only drew too slowly did load: that load and its match are left out, not the pair.
 - **Measures are judged apart** (`test_lab.py::test_each_metric_is_judged_on_its_own_and_a_split_is_a_trade_off`).
   What a person is shown and what wins is the rule in force, and nothing changes the rule in force but Josh's press
   (`grade_rule.use`, `test_head_to_head_rank.py`).

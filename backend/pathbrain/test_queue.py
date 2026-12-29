@@ -413,8 +413,12 @@ def there_and_back(a: str, b: str, settings: Mapping[str, list[dict]], names: Ma
                    why: PairWhy, label: str, device: str | None, only_back: bool = False,
                    on_pair: Callable[[str], None] | None = None) -> Generator[Want, Outcome, tuple[str, Outcome] | None]:
     """Two pairs for two switches: a, b, b, a, so each goes first once, each written down as it is
-    measured. ``only_back``: just the second. Returns the profile and outcome that ended it early."""
-    for first, second in ((b, a),) if only_back else ((a, b), (b, a)):
+    measured. ``only_back``: just the second. A pair in which a page failed or stalled doesn't count, so
+    it is run again, once. Returns the profile and outcome that ended it early."""
+    due = [(b, a)] if only_back else [(a, b), (b, a)]
+    again = set(due)
+    while due:
+        first, second = due.pop(0)
         tested: list[int] = []
         for fp, partner in ((first, second), (second, None)):
             got = yield Want(fingerprint=fp, settings=settings[fp], partner=partner, completes=partner is None,
@@ -424,7 +428,11 @@ def there_and_back(a: str, b: str, settings: Mapping[str, list[dict]], names: Ma
                 return fp, got
             tested.append(got.run_id)
         with session_scope() as session:
-            lab_pairs.record(session, tested[0], tested[1], why)
+            counts = lab_pairs.record(session, tested[0], tested[1], why)
+        if not counts and (first, second) in again:
+            again.remove((first, second))
+            due.append((first, second))
+            log.info("%s: a page load went wrong, so %s and %s race again", label, names[first], names[second])
         if on_pair is not None:
             on_pair(second)
     return None

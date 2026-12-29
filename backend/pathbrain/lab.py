@@ -218,6 +218,21 @@ def why_not_counted(rec: LabRecord, run: Run, fingerprint: str | None) -> str | 
     return None
 
 
+#: A site that takes this long to start answering has stalled. Usually it is 0.06 to 0.4 s.
+STALLED_MS = 2000.0
+
+
+def hiccup(rec: LabRecord, run: Run, fingerprint: str | None) -> str | None:
+    """Why the test this load is from can't be half of a head-to-head, or None when all is well: the load
+    failed (`why_not_counted`) or its site stalled. A page the PC only drew too slowly did load, so just
+    that load and its match are left out (`_matched`): pairs with one agree as well as those without."""
+    if rec.flags and set(rec.flags) == {"slow_drawing"}:
+        rec = rec.model_copy(update={"flags": []})
+    if (why := why_not_counted(rec, run, fingerprint)) is not None:
+        return why
+    return "the site took too long to answer" if rec.ttfb_ms is not None and rec.ttfb_ms > STALLED_MS else None
+
+
 def summary(session: Session, *, days: int = 7, now: datetime | None = None) -> LabSummary:
     """Median FCP and LCP per (profile, load condition) over the last ``days``.
 
@@ -387,11 +402,14 @@ def _read_tests(session: Session, run_ids: Collection[int], unstamped: list[str]
     values: dict[int, dict[str, dict[str, dict[int, float]]]] = defaultdict(
         lambda: defaultdict(lambda: defaultdict(dict)))
     place: Counter[tuple[int, str]] = Counter()
+    hiccups: dict[int, str] = {}
     for sample, run, fp in once(rows):
         rec = sample.record
         site = _site_of(rec.host, sample.sites or unstamped)
         nth = place[(run.id, site)]
         place[(run.id, site)] += 1  # a load that doesn't count still takes its place
+        if (why := hiccup(rec, run, fp)) is not None:
+            hiccups.setdefault(run.id, f"{site}: {why}")
         if why_not_counted(rec, run, fp):
             continue
         runs[run.id] = (run, fp, sample)
@@ -406,16 +424,20 @@ def _read_tests(session: Session, run_ids: Collection[int], unstamped: list[str]
             window_id=run_id, fingerprint=fp, condition=load_condition(run, sample),
             started_at=as_utc(run.started_at), device=sample.device, link=sample.link, way=sample.record.way,
             stamp=LoadStamp(extension_version=sample.extension_version, browser=sample.browser, sites=sample.sites),
-            latency_under_load=median(probe) if probe else None), values[run_id]))
+            latency_under_load=median(probe) if probe else None,
+            hiccup=hiccups[run_id] if run_id in hiccups else None), values[run_id]))
     return out
 
 
 def comparable(x: WindowReading, y: WindowReading) -> tuple[WindowReading, WindowReading] | None:
     """Two tests cut to the loads both have, or None when their gap would not be the profiles'.
     Both must come from the same PC, connected the same way, under one condition, measured by the
-    same extension, browser and site list. A version nobody recorded is no known difference, so
-    pairs from before the stamps count like any other."""
+    same extension, browser and site list, and every page must have loaded in both: when one
+    failed or stalled (`hiccup`), the pair is out and is run again. A version nobody recorded is no known
+    difference, so pairs from before the stamps count like any other."""
     if (x.device, x.link, x.way, x.condition) != (y.device, y.link, y.way, y.condition) or x.stamp.differs(y.stamp):
+        return None
+    if x.hiccup or y.hiccup:
         return None
     x, y = _matched(x, y)
     return (x, y) if set(x.sites) & set(y.sites) else None
