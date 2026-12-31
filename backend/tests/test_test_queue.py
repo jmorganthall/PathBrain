@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from pathbrain import allday, coordinator, desktop, extension_package, first_look, nas_trial, night, stagger_trial, test_queue
+from pathbrain import allday, coordinator, desktop, extension_package, first_look, nas_trial, night, off_match, stagger_trial, test_queue
 from pathbrain.database import session_scope
 from pathbrain.domain.lab import LabConfig
 from pathbrain.domain.test_queue import Ask, Want
@@ -58,7 +58,7 @@ def _serve(monkeypatch, *sources) -> bool:
 
 def test_what_a_person_asked_for_goes_first_and_all_day_testing_last():
     assert [s.NAME for s in test_queue._sources()] == [
-        first_look.NAME, nas_trial.NAME, stagger_trial.NAME, night.NAME, allday.NAME]
+        first_look.NAME, nas_trial.NAME, stagger_trial.NAME, off_match.NAME, night.NAME, allday.NAME]
 
 
 def test_a_source_that_can_be_served_is_not_held_up_by_one_that_cannot(rig, wants, monkeypatch):  # noqa: F811
