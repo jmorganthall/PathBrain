@@ -5463,6 +5463,16 @@ export interface StaggerTrialView {
   loads: { staggered: boolean; loads: number; usable: number }[];
 }
 
+/** GET /sqm-off-match: SQM off against the profiles in front. */
+export interface OffMatchView {
+  state: "none" | "waiting" | "testing" | "done";
+  says: string;
+  pairs: number;
+  pairs_planned: number;
+  compared: number; // comparisons the gaps rest on, earlier matches included
+  gaps: { measure: "first_paint" | "largest_paint"; slower_ms: number; faster_in: number }[];
+}
+
 /** GET/PUT /testing-time — how testing time on a PC is shared out. Shares are parts of the time. */
 export interface TestingTime {
   rest_hours: number; // the same two profiles meet at most once in this many hours

@@ -21,6 +21,7 @@ import ForceTestDialog from "../components/ForceTestDialog";
 import ConnectBrowser, { JustConnected } from "../components/ConnectBrowser";
 import AlldayCard from "../components/AlldayCard";
 import FirstLook from "../components/FirstLook";
+import OffMatch from "../components/OffMatch";
 import StaggerTrial from "../components/StaggerTrial";
 import DeviceRow, { forcing } from "../components/DeviceRow";
 import { ExtensionDownloadIcon } from "../components/ExtensionDownload";
@@ -198,6 +199,7 @@ export default function Devices() {
           <NightCard onError={setToast} />
           <FirstLook onError={setToast} />
           <StaggerTrial />
+          <OffMatch />
           <AlldayCard onError={setToast} />
           <TestingTimeCard onError={setToast} />
           <LabArrivalsCard compact />

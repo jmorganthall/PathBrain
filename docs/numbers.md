@@ -41,6 +41,7 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 | Failed tries before a NAS trial leaves a matchup for the night | 3 | `nas_trial.TRIES` | |
 | Time between page starts in the staggered loading test, in ms | 2000 | `stagger_trial.STAGGER_MS` | Josh: "maybe 2 seconds each" |
 | Rounds in the staggered loading test | 12 | `stagger_trial.ROUNDS` | Every profile is measured both ways once a round |
+| Profiles in front that SQM off meets in its match | 20 | `off_match.OPPONENTS` | Two pairs each, so 40. One pair is off by about 4.4% on FCP x LCP; 40 bring the average to about 0.7%. The 4 light comparisons so far had SQM off 35 ms (3%) behind on largest paint |
 | Untried profiles in one turn of light tests | 10 | `night.CHAIN` | Then the shares are looked at again |
 | Seconds one matchup follows another by day before your settings go back for a moment | 3600 | `allday.SESSION_S` | So monitoring and Auto-apply get their turn |
 | Seconds after which the shares of testing time are counted afresh | 86400 | `matchmaking.COUNT_S` | |
