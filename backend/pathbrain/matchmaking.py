@@ -13,7 +13,8 @@ When number one has met them all, number two takes its place, then number three,
 profile that can't be used then is passed over.
 
 The same two meet at most once in ``rest_hours``. A group with nothing left to play gives its time to
-the others, so a free PC always has work while any two may still meet.
+the others, so a free PC always has work while any two may still meet. The profiles written for the
+line-up race only there (`line_up.kept_apart`).
 
 It only says where to look. Who wins is `lab.decide`'s.
 """
@@ -91,9 +92,11 @@ def met_lately(session: Session) -> Counter[frozenset[str]]:
 def next_turn(session: Session, able: Callable[[str], bool], when: When, *, untested: bool = False) -> Turn | None:
     """What to test next. ``able``: may this profile be used now? ``untested``: is there one to give a
     light test? None: every two that may meet have met lately, and nothing is untested."""
-    cfg = settings(session)
+    from . import line_up  # it imports this module
+
+    cfg, apart = settings(session), line_up.kept_apart(session)
     shares = cfg.day if when == "day" else cfg.night
-    ready = [p.fingerprint for p in standings(session) if able(p.fingerprint)]
+    ready = [p.fingerprint for p in standings(session) if p.fingerprint not in apart and able(p.fingerprint)]
     if ready[1:] and is_sqm_off_profile(ready[0]):
         ready[:2] = ready[1], ready[0]  # SQM off is a yardstick, so it never leads the field
     top, rest = ready[:cfg.top], ready[cfg.top:]

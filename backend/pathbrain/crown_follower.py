@@ -16,8 +16,9 @@ design below) it will
    writable fields via ``provider.apply()`` under the coordination lock. This is a
    one-way write, exactly like the Settings-Impact "Apply this profile" button — there
    is no baseline to restore, because *being on the crown* is the desired steady state.
-   Two profiles are never auto-applied: the collapsed **"SQM off"** profile (the follower
-   must not disable shaping — that's the baseline test's supervised job) and any profile
+   Three profiles are never auto-applied: the collapsed **"SQM off"** profile (the follower
+   must not disable shaping — that's the baseline test's supervised job), one that would run a pipe
+   **slower** than it runs now (that slows every download, so it waits for a person's press) and any profile
    **unreachable** from the live environment (differs in a non-writable field, the same
    ``environment_signature`` guard the challenger race uses).
 
@@ -78,6 +79,7 @@ from .domain.churn import Churn, ChurnEntry
 from .models import CrownEvent
 from .profile_test import _apply_all
 from .providers import get_provider
+from .shaper_fields import rate_bits
 from .settings_profile import (
     SQM_OFF_FINGERPRINT,
     environment_signature,
@@ -570,6 +572,8 @@ def _do_check() -> dict:  # noqa: PLR0912, PLR0915 — one linear decision ladde
                 skip = "SQM is currently off on a pipe — the follower never toggles shaping on/off"
             elif not target:
                 skip = "crown profile has no stored settings"
+            elif any(_slows(c) for c in pending):
+                skip = "the winner runs the line slower than now, so it waits for you to apply it"
             elif not same_env:
                 skip = "unreachable: the crown differs in a non-writable field"
             else:
@@ -667,6 +671,14 @@ def _do_check() -> dict:  # noqa: PLR0912, PLR0915 — one linear decision ladde
     _cache_standings(field, meth_version, best, result)
     _state["last_result"] = result
     return result
+
+
+def _slows(change: dict) -> bool:
+    """Would this write run a pipe slower than it runs now?"""
+    if change["param"] != "download_bandwidth":
+        return False
+    now, new = rate_bits(change["from"]), rate_bits(change["to"], like=change["from"])
+    return now is None or new is None or new < now
 
 
 def _cache_standings(field: dict, meth_version: str, best: dict | None, result: dict | None) -> None:

@@ -275,6 +275,18 @@ def test_sqm_off_crown_is_never_applied(monkeypatch):
     assert "quantum" not in _OVERRIDES
 
 
+def test_a_winner_that_slows_the_line_waits_for_a_press(monkeypatch):
+    _enable()
+    target = copy.deepcopy(_live_norm())
+    target[0]["download_bandwidth"] = "500Mbit"
+    monkeypatch.setattr(crown_follower, "_compute_field", lambda s: _field_for(_profile(target)))
+    result = crown_follower.check()
+    assert result["applied"] is False and "slower" in result["apply_skipped"]
+    assert "download_bandwidth" not in _OVERRIDES
+    _OVERRIDES["download_bandwidth"] = "300Mbit"  # back up is no such matter
+    assert crown_follower.check()["applied"] is True
+
+
 def test_unreachable_crown_is_skipped(monkeypatch):
     _enable()
     target = copy.deepcopy(_live_norm())
