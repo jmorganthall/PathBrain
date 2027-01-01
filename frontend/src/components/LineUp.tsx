@@ -44,12 +44,13 @@ export default function LineUp() {
       </Typography>
       {view.entrants.length > 0 && (
         <TableContainer>
+          <Typography variant="caption" color="text.secondary">Typical gap to the others, head to head</Typography>
           <Table size="small" aria-label="Each profile against all the others">
             <TableHead>
               <TableRow>
                 <TableCell>Profile</TableCell>
-                <TableCell>First paint against the others</TableCell>
-                <TableCell>Largest paint against the others</TableCell>
+                <TableCell>First paint</TableCell>
+                <TableCell>Largest paint</TableCell>
                 <TableCell align="right">Comparisons</TableCell>
               </TableRow>
             </TableHead>
