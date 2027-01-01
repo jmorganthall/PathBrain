@@ -6,14 +6,15 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from pathbrain import coordinator, desktop, lab, lab_loads, nas_trial, scheduler, test_queue
+from pathbrain import coordinator, desktop, first_look, lab, lab_loads, matchmaking, nas_trial, scheduler, test_queue
 from pathbrain import session_runtime as rt
 from pathbrain.config_store import save_config
 from pathbrain.database import session_scope
-from pathbrain.domain.lab import HeadToHead, LabRecord
+from pathbrain.domain.lab import LabRecord
+from pathbrain.domain.night import Placed
 from pathbrain.domain.test_queue import Home
 from pathbrain.models import AlldayPair, LabSample, NasTrialNight, NasTrialPair, PcKey, Run, RunStatus
-from pathbrain.settings_profile import normalize
+from pathbrain.settings_profile import SQM_OFF_FINGERPRINT, normalize
 
 from tests.test_allday import BASE, _quantum, _until, rig  # noqa: F401 — the fixture
 
@@ -74,10 +75,8 @@ def nas(rig, monkeypatch):  # noqa: F811
         clean(s)
 
 
-def _settled(monkeypatch, rig):  # noqa: F811
-    a, b = sorted((rig.home, rig.rival))
-    monkeypatch.setattr(nas_trial, "_settled", lambda session: [HeadToHead(
-        a=a, b=b, days=7, metrics=[], judged_on=["first_paint"], pairs=9, enough_pairs=8, outcome="won", winner="a" if a == rig.rival else "b")])
+def _apart(monkeypatch, rig):  # noqa: F811
+    monkeypatch.setattr(nas_trial, "_far_apart", lambda session, home: [(rig.rival, rig.home)])
 
 
 def _tonight(client):
@@ -125,10 +124,10 @@ def test_the_night_starts_with_one_profile_against_itself_on_each_device_in_turn
 
 
 @pytest.mark.parametrize("gap, says", [(40, "same"), (-40, "opposite"), (0, "unclear")])
-def test_then_the_settled_matchups_and_whether_the_nas_names_the_same_winner(client, nas, monkeypatch, gap, says):
+def test_then_profiles_far_apart_and_whether_the_nas_names_the_same_winner(client, nas, monkeypatch, gap, says):
     nas.nas_gap = gap
     monkeypatch.setattr(nas_trial, "SAME_PAIRS", 0)
-    _settled(monkeypatch, nas)
+    _apart(monkeypatch, nas)
     _tonight(client)
     _go(nas, monkeypatch, 12)
     assert {d for d, _q in nas.turns[::2]} == {"PC"} and {d for d, _q in nas.turns[1::2]} == {NAS}
@@ -143,9 +142,22 @@ def test_then_the_settled_matchups_and_whether_the_nas_names_the_same_winner(cli
     assert match["nas_first_paint"]["ms"] == pytest.approx(gap, abs=8)
 
 
+@pytest.mark.parametrize("profiles, wanted", [
+    (["p1", "p2", "stuck", "p4", "p5", "p6", "p7"], [("p1", "p7"), ("p2", "p6")]),  # the one in the middle meets nobody
+    (["p1", "stuck"], []), (["p1"], []), ([], [])])
+def test_the_fastest_on_the_pc_meet_the_slowest_it_can_switch_to(monkeypatch, profiles, wanted):
+    monkeypatch.setattr(nas_trial, "MATCHUPS", 2)
+    monkeypatch.setattr(matchmaking, "standings", lambda session: [
+        Placed(fingerprint=fp, behind_pct=i, pairs=9) for i, fp in enumerate([*profiles, SQM_OFF_FINGERPRINT])])
+    monkeypatch.setattr(first_look, "_settings_to_reach", lambda fp, home: ([], "no" if fp == "stuck" else None))
+    home = Home(live=[], baseline=[], fingerprint="p1", sqm_off=False)
+    with session_scope() as s:
+        assert nas_trial._far_apart(s, home) == wanted
+
+
 def test_nothing_from_a_trial_night_reaches_a_head_to_head(client, nas, monkeypatch):
     monkeypatch.setattr(nas_trial, "SAME_PAIRS", 0)
-    _settled(monkeypatch, nas)
+    _apart(monkeypatch, nas)
     _tonight(client)
     _go(nas, monkeypatch, 2)
     with session_scope() as s:
@@ -157,7 +169,7 @@ def test_nothing_from_a_trial_night_reaches_a_head_to_head(client, nas, monkeypa
 
 def test_a_failure_part_way_puts_the_settings_back_and_shows_as_unfinished(client, nas, monkeypatch):
     monkeypatch.setattr(nas_trial, "SAME_PAIRS", 0)
-    _settled(monkeypatch, nas)
+    _apart(monkeypatch, nas)
     _tonight(client)
     nas.on_leg = lambda n: "not_started" if n == 4 else "measured"
     _go(nas, monkeypatch, 5)
@@ -206,7 +218,7 @@ def test_it_says_why_it_cannot_be_booked(client, nas):
 
 def test_a_matchup_that_keeps_breaking_off_is_left_for_the_night(client, nas, monkeypatch):
     monkeypatch.setattr(nas_trial, "SAME_PAIRS", 0)
-    _settled(monkeypatch, nas)
+    _apart(monkeypatch, nas)
     _tonight(client)
     a, b = sorted((nas.home, nas.rival))
     with session_scope() as s:
@@ -238,7 +250,7 @@ def test_the_real_turn_goes_to_the_nas_only_when_it_is_named(nas, monkeypatch):
 @pytest.mark.parametrize("lands", [False, True])
 def test_a_switch_that_times_out_ends_with_the_live_settings(client, nas, monkeypatch, lands):
     monkeypatch.setattr(nas_trial, "SAME_PAIRS", 0)
-    _settled(monkeypatch, nas)
+    _apart(monkeypatch, nas)
     _tonight(client)
     nas.on_leg = lambda n: nas.fail_next("timeout", land=lands) or "measured" if n == 2 else "measured"
     _go(nas, monkeypatch, 1)
@@ -246,7 +258,7 @@ def test_a_switch_that_times_out_ends_with_the_live_settings(client, nas, monkey
 
 def test_a_firewall_that_reboots_gets_the_settings_when_it_returns(client, nas, monkeypatch):
     monkeypatch.setattr(nas_trial, "SAME_PAIRS", 0)
-    _settled(monkeypatch, nas)
+    _apart(monkeypatch, nas)
     _tonight(client)
     nas.on_leg = lambda n: nas.dark(500) or "measured" if n == 4 else "measured"
     test_queue._not_before = 0.0
@@ -266,7 +278,7 @@ def test_a_firewall_that_reboots_gets_the_settings_when_it_returns(client, nas, 
 
 def test_a_night_gives_way_inside_a_pair_and_does_not_blame_the_matchup(client, nas, monkeypatch):
     monkeypatch.setattr(nas_trial, "SAME_PAIRS", 0)
-    _settled(monkeypatch, nas)
+    _apart(monkeypatch, nas)
     _tonight(client)
     monkeypatch.setattr(test_queue, "_may_go_on", lambda *_: len(nas.turns) < 2)
     test_queue.hurry()

@@ -72,12 +72,12 @@ function Results({ view }: { view: NasTrialView }) {
   const pc = view.sides.find((s) => s.device === "pc");
   if (!nas || !pc) return null;
   const judged = view.matches.filter((m) => m.enough);
-  const agree = judged.filter((m) => m.nas_says === "same").length;
+  const agree = judged.filter((m) => m.nas_says === m.pc_says).length;
   return (
     <Box sx={{ mt: 1.5 }}>
       {judged.length > 0 && (
         <Typography variant="body2" sx={{ fontWeight: 700 }}>
-          The NAS named the PC&apos;s winner in {agree} of {judged.length} matchup{judged.length === 1 ? "" : "s"}.
+          The NAS and the PC gave the same answer in {agree} of {judged.length} matchup{judged.length === 1 ? "" : "s"}.
         </Typography>
       )}
       <Beside label="Side by side" rows={[
@@ -145,7 +145,7 @@ export default function NasTrial() {
         <DialogContent>
           <Typography variant="body2">
             {view.night_from && view.night_to && `${fmtDateTime(view.night_from)} to ${fmtDateTime(view.night_to)}, instead of the nightly race. `}
-            The PC and the NAS take turns, never at the same time. First your live profile against itself, {view.same_target} times, to see how much each machine varies on its own. Then matchups the PC has already settled.
+            The PC and the NAS take turns, never at the same time. First your live profile against itself, {view.same_target} times, to see how much each machine varies on its own. Then your fastest profiles against your slowest, to see whether the NAS names the same winners.
           </Typography>
           <Alert severity="info" sx={{ mt: 1.5 }}>
             Your firewall settings change during the matchups and go back at the end. Nothing from this night can change your winner.

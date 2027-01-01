@@ -5271,7 +5271,7 @@ export interface TrialGap {
   wins: number;
 }
 
-/** A matchup the PC had settled, run again on both. */
+/** Two profiles that were far apart on the PC, run again on both. */
 export interface TrialMatch {
   winner: AlldayProfile;
   loser: AlldayProfile;
