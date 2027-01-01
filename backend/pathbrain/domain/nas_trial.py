@@ -31,9 +31,9 @@ class TrialGap(BaseModel):
 
 
 class TrialMatch(BaseModel):
-    """A matchup the PC had settled, run again on both."""
+    """Two profiles that were far apart on the PC, run again on both."""
 
-    winner: AlldayProfile  # the one the PC had already found better
+    winner: AlldayProfile  # the one that was faster on the PC's scale
     loser: AlldayProfile
     pairs: int
     enough: bool  # could this many pairs settle it at all?

@@ -36,7 +36,8 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 | Days a first look shows and orders by | 30 | `first_look.DAYS` | |
 | Failed tries before a first look skips a profile | 3 | `first_look.TRIES` | Also the most light tests one profile gets in a night |
 | Same-profile pairs that open a NAS trial | 20 | `nas_trial.SAME_PAIRS` | How much the NAS and the PC each vary on their own |
-| Pairs per settled matchup in a NAS trial | 20 | `nas_trial.MATCH_PAIRS` | Then the next matchup starts |
+| Matchups in a NAS trial | 5 | `nas_trial.MATCHUPS` | The fastest profiles on the PC against the slowest, so there is a winner to agree on |
+| Pairs per matchup in a NAS trial | 20 | `nas_trial.MATCH_PAIRS` | Then the next matchup starts |
 | Days a NAS trial's pairs count | 30 | `nas_trial.DAYS` | |
 | Failed tries before a NAS trial leaves a matchup for the night | 3 | `nas_trial.TRIES` | |
 | Time between page starts in the staggered loading test, in ms | 2000 | `stagger_trial.STAGGER_MS` | Josh: "maybe 2 seconds each" |

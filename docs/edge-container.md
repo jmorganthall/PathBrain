@@ -44,7 +44,7 @@ stack up with orphans removed, and press Disconnect on the Devices page.
 
 **Book a trial night** in its row on the Devices page takes the nightly race's hours once
 (`nas_trial.py`). The PC and the NAS test the same profile one after the other, never at once: first the
-live profile against itself, 20 times, then the matchups the PC has already settled, 20 pairs each.
+live profile against itself, 20 times, then profiles that are far apart on the PC, the fastest against the slowest, 20 pairs each.
 The row then shows both side by side: usable page loads, how far apart two tests of the same settings
 land, and whether the NAS names the same winner. If the NAS is offline when the race is due, the race
 runs as usual.

@@ -5,8 +5,9 @@ measure the same profile one after the other, never at once:
 
 1. **One profile against itself**, `SAME_PAIRS` times: how far apart two tests of the same
    settings land is each machine's own noise.
-2. **Matchups the PC has already settled**, `MATCH_PAIRS` times each, clearest first: does the NAS
-   name the same winner?
+2. **Profiles far apart on the PC**, `MATCH_PAIRS` times each: the one in front against the last, the
+   second against the one before it, and so on. Does the NAS name the same winner? Two profiles that are
+   nearly alike can't tell, because then either answer is luck.
 
 Both machines work through the same pairs, so what the network did that night hits both alike.
 In a pair each machine's two halves are equally far apart: PC, NAS, switch, PC, NAS.
@@ -22,23 +23,24 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
-from itertools import chain
+from itertools import chain, islice
 from statistics import median
 from typing import Literal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import desktop, first_look, lab, pc_keys, profile_names, test_queue
+from . import desktop, first_look, lab, matchmaking, pc_keys, profile_names, test_queue
 from .config_store import get_config
 from .database import session_scope
 from .domain.allday import AlldayProfile
-from .domain.lab import HeadToHead, LabCheckIn, LeftOut, WindowReading
+from .domain.lab import LabCheckIn, LeftOut, WindowReading
 from .domain.nas_trial import NasTrialView, TrialGap, TrialMatch, TrialSide
 from .domain.test_queue import Ask, Home, Outcome, Tests, Want
 from .logging_config import get_logger
 from .models import LabSample, NasTrialNight, NasTrialPair, Run, RunStatus
 from .settings_overrides import effective_fingerprint
+from .settings_profile import is_sqm_off_profile
 
 log = get_logger("nas_trial")
 
@@ -46,7 +48,9 @@ NAME = "The NAS trial"
 
 #: Pairs of one profile against itself before the matchups begin.
 SAME_PAIRS = 20
-#: Pairs of a settled matchup before the next one begins. Eight could settle one only if every
+#: Matchups: this many profiles from the front of the PC's scale, against as many from the back.
+MATCHUPS = 5
+#: Pairs of a matchup before the next one begins. Eight could settle one only if every
 #: pair agreed; this leaves room for a few that don't.
 MATCH_PAIRS = 20
 #: Pairs older than this no longer count, and no longer show.
@@ -142,10 +146,16 @@ def _whole(p: NasTrialPair) -> bool:
     return None not in (p.pc_a, p.nas_a, p.pc_b, p.nas_b)
 
 
-def _settled(session: Session) -> list[HeadToHead]:
-    """The matchups the PC has settled, clearest first."""
-    return sorted((h for h in lab.crown_matchups(session).matchups if h.winner is not None),
-                  key=lambda h: -abs(h.paint_distance_pct or 0.0))
+def _far_apart(session: Session, home: Home) -> list[tuple[str, str]]:
+    """Matchups of (the faster, the slower) by the PC's own scale, the widest first."""
+    order = [p.fingerprint for p in matchmaking.standings(session) if not is_sqm_off_profile(p.fingerprint)]
+    half = len(order) // 2
+
+    def reachable(fps: list[str]) -> list[str]:
+        able = (fp for fp in fps if first_look._settings_to_reach(fp, home)[1] is None)
+        return list(islice(able, MATCHUPS))
+
+    return list(zip(reachable(order[:half]), reachable(order[::-1][:half])))
 
 
 def _next(session: Session, night_id: int, home: Home) -> tuple[Wanted, bool]:
@@ -159,10 +169,10 @@ def _next(session: Session, night_id: int, home: Home) -> tuple[Wanted, bool]:
     if sum(n for (a, b), n in done.items() if a == b) < SAME_PAIRS:
         return same, False
     wanted: list[Wanted] = []
-    for h in _settled(session):
-        if broken[(h.a, h.b)] < TRIES and all(
-                first_look._settings_to_reach(fp, home)[1] is None for fp in (h.a, h.b)):
-            wanted.append((h.a, h.b, h.a if h.winner == "a" else h.b))
+    for faster, slower in _far_apart(session, home):
+        a, b = sorted((faster, slower))
+        if broken[(a, b)] < TRIES:
+            wanted.append((a, b, faster))
     if not wanted:
         return same, False
     # One matchup is finished before the next begins; when all are, they go round again.
