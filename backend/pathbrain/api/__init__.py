@@ -11,6 +11,7 @@ from . import (
     routes_allday,
     routes_first_look,
     routes_nas_trial,
+    routes_line_up,
     routes_off_match,
     routes_stagger_trial,
     routes_devices,
@@ -53,6 +54,7 @@ api_router.include_router(routes_allday.router, tags=["devices"])
 api_router.include_router(routes_first_look.router, tags=["devices"])
 api_router.include_router(routes_nas_trial.router, tags=["devices"])
 api_router.include_router(routes_stagger_trial.router, tags=["devices"])
+api_router.include_router(routes_line_up.router, tags=["devices"])
 api_router.include_router(routes_off_match.router, tags=["devices"])
 api_router.include_router(routes_night.router, tags=["devices"])
 api_router.include_router(routes_testing_time.router, tags=["devices"])

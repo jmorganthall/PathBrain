@@ -42,6 +42,8 @@ reviewed in one sitting. A change that adds or alters one updates this list in t
 | Time between page starts in the staggered loading test, in ms | 2000 | `stagger_trial.STAGGER_MS` | Josh: "maybe 2 seconds each" |
 | Rounds in the staggered loading test | 12 | `stagger_trial.ROUNDS` | Every profile is measured both ways once a round |
 | Profiles in front that SQM off meets in its match | 20 | `off_match.OPPONENTS` | Two pairs each, so 40. One pair is off by about 4.4% on FCP x LCP; 40 bring the average to about 0.7%. The 4 light comparisons so far had SQM off 35 ms (3%) behind on largest paint |
+| Rounds in the line-up of very different profiles | 8 | `line_up.ROUNDS` | Everyone meets everyone once a round, so 112 head-to-heads per profile. In a simulation with the PC's noise, a true lead of 1% then finishes first 85% of the time, and 2% nearly always |
+| Head-to-heads per matchup in a round | 2 | `line_up.PAIRS` | Each goes first once |
 | Untried profiles in one turn of light tests | 10 | `night.CHAIN` | Then the shares are looked at again |
 | Seconds one matchup follows another by day before your settings go back for a moment | 3600 | `allday.SESSION_S` | So monitoring and Auto-apply get their turn |
 | Seconds after which the shares of testing time are counted afresh | 86400 | `matchmaking.COUNT_S` | |
@@ -108,3 +110,7 @@ It never picks the winner.
 | Percent of the night for the top | 30 | `domain.matchmaking.TestingTime().night.top` | |
 | Percent of the night for challengers | 30 | `domain.matchmaking.TestingTime().night.challengers` | |
 | Percent of the night for untested profiles | 40 | `domain.matchmaking.TestingTime().night.untested` | |
+
+The six profiles written for the line-up (`line_up.MADE`: 300 to 880 Mbit, quantum 300 or 9000, target 2 to
+20 ms, interval 20 or 100 ms, limit 1024 or 10000) were our proposal too. "Yes, build and race all eight",
+2026-12-31. The other two are SQM off and number one.

@@ -5463,6 +5463,24 @@ export interface StaggerTrialView {
   loads: { staggered: boolean; loads: number; usable: number }[];
 }
 
+/** GET /line-up: very different profiles that all race each other, in rounds. */
+export interface LineUpView {
+  state: "none" | "waiting" | "testing" | "stopped" | "done";
+  says: string;
+  round: number;
+  rounds: number;
+  matchups: number; // done in this round
+  matchups_planned: number; // in a round
+  entrants: {
+    name: string;
+    fingerprint: string;
+    what: string; // its settings in words
+    compared: number;
+    gaps: { measure: "first_paint" | "largest_paint"; faster_ms: number; faster_in: number }[];
+    skipped: string; // why it no longer races
+  }[];
+}
+
 /** GET /sqm-off-match: SQM off against the profiles in front. */
 export interface OffMatchView {
   state: "none" | "waiting" | "testing" | "done";

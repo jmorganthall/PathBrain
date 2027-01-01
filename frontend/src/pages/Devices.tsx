@@ -21,6 +21,7 @@ import ForceTestDialog from "../components/ForceTestDialog";
 import ConnectBrowser, { JustConnected } from "../components/ConnectBrowser";
 import AlldayCard from "../components/AlldayCard";
 import FirstLook from "../components/FirstLook";
+import LineUp from "../components/LineUp";
 import OffMatch from "../components/OffMatch";
 import StaggerTrial from "../components/StaggerTrial";
 import DeviceRow, { forcing } from "../components/DeviceRow";
@@ -200,6 +201,7 @@ export default function Devices() {
           <FirstLook onError={setToast} />
           <StaggerTrial />
           <OffMatch />
+          <LineUp />
           <AlldayCard onError={setToast} />
           <TestingTimeCard onError={setToast} />
           <LabArrivalsCard compact />
